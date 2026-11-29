@@ -967,13 +967,13 @@ mod tests {
 
     /// The database in its temporary folder, deleted at the end (the folder goes first: it is dropped later).
     fn database(name: &str) -> (crate::common::TempDir, Connection) {
-        let dir = crate::common::TempDir::new(&format!("resumen-{name}"));
+        let dir = crate::common::TempDir::new(&format!("summary-{name}"));
         let db = crate::db::open(&dir.join("o.db")).unwrap();
         (dir, db)
     }
 
     fn save_memory(db: &mut Connection, project: &str, kind: Kind, i: usize) -> (String, i64) {
-        let n = NewMemory { project: project.into(), kind: Some(kind), title: format!("nota {i}"), content: format!("texto {i}"), ..Default::default() };
+        let n = NewMemory { project: project.into(), kind: Some(kind), title: format!("note {i}"), content: format!("text {i}"), ..Default::default() };
         let m = memory::save(db, n, None).unwrap();
         let n: i64 = db.query_row("SELECT n FROM memory WHERE id = ?1", [&m.id], |row| row.get(0)).unwrap();
         (m.id, n)
@@ -1008,8 +1008,8 @@ mod tests {
     #[test]
     fn the_summary_gives_the_same_as_comparing_with_all() {
         let mut rng = Rng(0x9e3779b97f4a7c15);
-        let (_dir, db, centers) = with_vectors("igual", 1200, &mut rng);
-        let r = up_to_date_summary(&db).unwrap().expect("resumen");
+        let (_dir, db, centers) = with_vectors("same", 1200, &mut rng);
+        let r = up_to_date_summary(&db).unwrap().expect("summary");
         assert_eq!(r.count, 1200);
         let mean: Vec<f32> = r.sum.iter().map(|s| (*s / r.count as f64) as f32).collect();
         let scopes = [Scope::All, Scope::from_project(&db, "/p1").unwrap(), Scope::from_project(&db, "/p2").unwrap(), Scope::Space(None)];
@@ -1035,8 +1035,8 @@ mod tests {
     #[test]
     fn the_summary_follows_the_changes() {
         let mut rng = Rng(0x2545f4914f6cdd1d);
-        let (_dir, mut db, centers) = with_vectors("cambios", 300, &mut rng);
-        up_to_date_summary(&db).unwrap().expect("resumen");
+        let (_dir, mut db, centers) = with_vectors("changes", 300, &mut rng);
+        up_to_date_summary(&db).unwrap().expect("summary");
         // A vector changed with `INSERT OR REPLACE` (as when editing), another with `UPDATE`, one deleted by
         // hand, forgotten memories (their vectors go in cascade), a new one and another without a vector.
         let ns: Vec<i64> = {
@@ -1056,12 +1056,12 @@ mod tests {
         save_memory(&mut db, "/p1", Kind::Fact, 1001);
         // The new one reuses the `n` of the last forgotten one: a single record, with the previous vector.
         assert_eq!(count(&db, "SELECT count(*) FROM vec_cambio"), 6);
-        let r = up_to_date_summary(&db).unwrap().expect("resumen");
+        let r = up_to_date_summary(&db).unwrap().expect("summary");
         assert_eq!(count(&db, "SELECT count(*) FROM vec_cambio"), 0);
-        assert_eq!(missing_count(&db).unwrap(), 2, "la del vector borrado y la nueva sin vector");
+        assert_eq!(missing_count(&db).unwrap(), 2, "the one whose vector was deleted and the new one without a vector");
         let incremental = blocks(&db);
         // The same as rebuilding it fully.
-        let full = rebuild(&db).unwrap().expect("resumen");
+        let full = rebuild(&db).unwrap().expect("summary");
         assert_eq!(r.count, full.count);
         assert_eq!(r.count, count(&db, "SELECT count(*) FROM memory_vec"));
         for (a, b) in r.sum.iter().zip(&full.sum) {
@@ -1073,7 +1073,7 @@ mod tests {
     #[test]
     fn without_the_local_tables_compares_with_all() {
         let mut rng = Rng(7);
-        let (_dir, db, _) = with_vectors("sin-locales", 20, &mut rng);
+        let (_dir, db, _) = with_vectors("no-local", 20, &mut rng);
         db.execute_batch("DROP TABLE vec_bloque").unwrap();
         assert!(up_to_date_summary(&db).unwrap().is_none());
         assert_eq!(missing_count(&db).unwrap(), 0);
@@ -1106,8 +1106,8 @@ mod tests {
     #[test]
     fn local_pieces_are_rebuilt_if_any_is_missing() {
         let mut rng = Rng(11);
-        let (_dir, mut db, centers) = with_vectors("rehacer", 30, &mut rng);
-        up_to_date_summary(&db).unwrap().expect("resumen");
+        let (_dir, mut db, centers) = with_vectors("rebuild", 30, &mut rng);
+        up_to_date_summary(&db).unwrap().expect("summary");
         let path = std::path::PathBuf::from(db.path().unwrap());
         db.execute_batch("DROP TRIGGER memory_cuenta_mas; DROP TRIGGER vec_cambio_pon;").unwrap();
         let (_, n) = save_memory(&mut db, "/p1", Kind::Fact, 99);
@@ -1116,6 +1116,6 @@ mod tests {
         let db = crate::db::open(&path).unwrap();
         assert_eq!(memory::count(&db, &Scope::All).unwrap(), 31);
         assert!(read_summary(&db).unwrap().is_none());
-        assert_eq!(up_to_date_summary(&db).unwrap().expect("resumen").count, 31);
+        assert_eq!(up_to_date_summary(&db).unwrap().expect("summary").count, 31);
     }
 }

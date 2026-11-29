@@ -58,7 +58,7 @@ use tiny_http::{Header, Method, Response, Server};
 pub const PORT: u16 = 7438;
 
 fn json(status: u16, body: String) -> Response<std::io::Cursor<Vec<u8>>> {
-    let header = Header::from_bytes("Content-Type", "application/json; charset=utf-8").expect("cabecera");
+    let header = Header::from_bytes("Content-Type", "application/json; charset=utf-8").expect("header");
     Response::from_string(body).with_status_code(status).with_header(header)
 }
 
@@ -77,8 +77,8 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
 
 fn asset(content_type: &str, data: &'static [u8]) -> Response<std::io::Cursor<Vec<u8>>> {
     Response::from_data(data.to_vec())
-        .with_header(Header::from_bytes("Content-Type", content_type).expect("cabecera"))
-        .with_header(Header::from_bytes("Cache-Control", "max-age=86400").expect("cabecera"))
+        .with_header(Header::from_bytes("Content-Type", content_type).expect("header"))
+        .with_header(Header::from_bytes("Cache-Control", "max-age=86400").expect("header"))
 }
 
 /// Where the view token goes in the page (see [`new_view_token`]).
@@ -99,9 +99,9 @@ fn new_view_token() -> Result<String> {
 }
 
 fn html(view_token: &str) -> Response<std::io::Cursor<Vec<u8>>> {
-    let header = Header::from_bytes("Content-Type", "text/html; charset=utf-8").expect("cabecera");
+    let header = Header::from_bytes("Content-Type", "text/html; charset=utf-8").expect("header");
     // The page must not be stored in any cache: it carries this run's token.
-    let no_cache = Header::from_bytes("Cache-Control", "no-store").expect("cabecera");
+    let no_cache = Header::from_bytes("Cache-Control", "no-store").expect("header");
     Response::from_string(PAGE.replace(VIEW_MARKER, view_token)).with_header(header).with_header(no_cache)
 }
 
@@ -834,15 +834,15 @@ mod tests {
     fn run_button_only_runs_what_the_view_proposes() {
         use super::allowed_command as o;
         assert_eq!(o("omoi projects merge tokimichi Tokimichi").unwrap(), ["projects", "merge", "tokimichi", "Tokimichi"]);
-        assert_eq!(o(r#"omoi projects distinct "Mi app" 'otra cosa'"#).unwrap(), ["projects", "distinct", "Mi app", "otra cosa"]);
+        assert_eq!(o(r#"omoi projects distinct "My app" 'other thing'"#).unwrap(), ["projects", "distinct", "My app", "other thing"]);
         assert_eq!(o("omoi projects move kumi --space acme --force").unwrap(), ["projects", "move", "kumi", "--space", "acme", "--force"]);
         assert!(o("omoi space unassign kumi --force").is_ok());
         assert!(o("omoi projects keep kumi").is_ok());
         // What the view doesn't propose, what has a placeholder or what changes the database: no.
         assert!(o("omoi forget 01M616P33818").is_err());
-        assert!(o("omoi projects move kumi <nueva-carpeta>").is_err());
-        assert!(o("omoi projects move kumi /otra/carpeta").is_err());
-        assert!(o("omoi projects merge a b --db /tmp/otra.db").is_err());
+        assert!(o("omoi projects move kumi <new-folder>").is_err());
+        assert!(o("omoi projects move kumi /other/folder").is_err());
+        assert!(o("omoi projects merge a b --db /tmp/other.db").is_err());
         assert!(o("omoi projects merge").is_err());
         assert!(o("ls; omoi projects merge a b").is_err());
         assert!(o("omoi recent --project a").is_err());
@@ -867,7 +867,7 @@ mod tests {
     #[test]
     fn view_javascript_compiles() {
         if std::process::Command::new("node").arg("--version").output().is_err() {
-            eprintln!("sin node: no se comprueba el JavaScript de la vista");
+            eprintln!("no node: the view's JavaScript is not checked");
             return;
         }
         let dir = crate::common::TempDir::new("webjs");
@@ -875,15 +875,15 @@ mod tests {
         let mut n = 0;
         while let Some(i) = rest.find("<script") {
             let after = &rest[i..];
-            let open_end = after.find('>').expect("<script sin cerrar") + 1;
-            let close_start = after.find("</script>").expect("falta </script>");
+            let open_end = after.find('>').expect("unclosed <script") + 1;
+            let close_start = after.find("</script>").expect("missing </script>");
             n += 1;
             let asset = dir.join(format!("web-{n}.js"));
             std::fs::write(&asset, &after[open_end..close_start]).unwrap();
             let output = std::process::Command::new("node").arg("--check").arg(&asset).output().unwrap();
-            assert!(output.status.success(), "el <script> {n} de web.html no compila:\n{}", String::from_utf8_lossy(&output.stderr));
+            assert!(output.status.success(), "<script> {n} of web.html does not compile:\n{}", String::from_utf8_lossy(&output.stderr));
             rest = &after[close_start..];
         }
-        assert!(n > 0, "web.html sin <script>");
+        assert!(n > 0, "web.html without <script>");
     }
 }

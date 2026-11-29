@@ -110,7 +110,6 @@ struct UpdateArgs {
     no_trade: bool,
     /// On a trade memory, who it is for: client (projects in a space), personal (projects in no space) or both.
     #[arg(long = "for", value_name = "WHO", conflicts_with = "no_trade")]
-    #[arg(id = "para")]
     audience: Option<String>,
     /// With a trade memory: save even if the leak check flags something you checked is a false positive (never an absolute path or a repository URL).
     #[arg(long)]
@@ -273,7 +272,6 @@ enum Commands {
         trades: Vec<String>,
         /// With --trade, who it is for: client (only projects in a space, a client's), personal (only projects in no space) or both (the default).
         #[arg(long = "for", value_name = "WHO", requires = "trades")]
-        #[arg(id = "para")]
         audience: Option<String>,
         /// Who saves it (for example "claude-code:<session>").
         #[arg(long, default_value = "cli")]
@@ -520,23 +518,23 @@ enum Commands {
         all: bool,
     },
     /// Import an `omoi export` file (exactly: same ids, dates, history and verdicts; newest wins, so it is safe to repeat), an engram export, an OKF bundle (--okf) or what was edited in an Obsidian vault (--obsidian).
-    #[command(group(clap::ArgGroup::new("carpeta_importada").args(["okf", "obsidian"])))]
+    #[command(group(clap::ArgGroup::new("imported_folder").args(["okf", "obsidian"])))]
     Import {
         /// The export file.
         #[arg(required_unless_present_any = ["okf", "obsidian"])]
-        #[arg(id = "fichero", value_name = "FICHERO")]
+        #[arg(value_name = "FILE")]
         file: Option<PathBuf>,
         /// Instead: an OKF v0.2 bundle (a folder of Markdown concepts, like a repository's knowledge/). Each concept updates the same memory when imported again. Into this folder's project, or with --space into that space.
-        #[arg(long, value_name = "FOLDER", conflicts_with = "fichero")]
+        #[arg(long, value_name = "FOLDER", conflicts_with = "file")]
         okf: Option<PathBuf>,
         /// Instead: bring back what was edited in a vault made by `omoi export --obsidian`. An edited note updates its memory (with history); a new note in a project's folder, with a `kind:`, becomes a new memory there. Then the vault is exported again.
-        #[arg(long, value_name = "VAULT", conflicts_with_all = ["fichero", "okf"])]
+        #[arg(long, value_name = "VAULT", conflicts_with_all = ["file", "okf"])]
         obsidian: Option<PathBuf>,
         /// With --obsidian: a note edited in Obsidian whose memory also changed here since the export (a conflict) keeps Obsidian's version (`obsidian`; Omoikane's stays in the history) or Omoikane's (`omoikane`; the note's change is lost). Without it, neither is touched.
         #[arg(long, requires = "obsidian", value_parser = ["obsidian", "omoikane"])]
         prefer: Option<String>,
         /// With --okf or --obsidian: into this space (a client), without a project. With --obsidian, the space the vault was exported from.
-        #[arg(long, requires = "carpeta_importada")]
+        #[arg(long, requires = "imported_folder")]
         space: Option<String>,
         /// With --okf: into the global memories (every project sees them). Needed to import from the home folder.
         #[arg(long, requires = "okf", conflicts_with = "space")]
@@ -593,7 +591,7 @@ enum Commands {
     /// Set up an agent to use Omoikane: claude, codex, gemini, cursor, opencode, qwen, kiro, copilot, windsurf, antigravity, kimi, pi, amp, kilo or grok.
     Setup {
         /// The agent: claude, codex, gemini, cursor, opencode, qwen, kiro, copilot, windsurf, antigravity, kimi, pi, amp, kilo or grok.
-        #[arg(id = "agente", value_name = "AGENTE")]
+        #[arg(value_name = "AGENT")]
         agent: String,
         /// Don't ask before changing anything.
         #[arg(short, long)]
@@ -630,7 +628,7 @@ enum Commands {
     #[command(hide = true)]
     Tool {
         /// The tool: remember, search, get, update, forget, history, context, recent or decisions.
-        #[arg(id = "nombre", value_name = "NOMBRE")]
+        #[arg(value_name = "NAME")]
         name: Option<String>,
     },
 }
@@ -642,11 +640,11 @@ enum ProjectsAction {
     /// The project now lives in another folder (it moved without a git remote to recognise it), or goes to a space: its memories follow it.
     Move {
         /// The project: its old folder, or its name or part of it.
-        #[arg(id = "proyecto", value_name = "PROYECTO")]
+        #[arg(value_name = "PROJECT")]
         project: String,
         /// Its new folder.
         #[arg(required_unless_present = "space")]
-        #[arg(id = "carpeta", value_name = "CARPETA")]
+        #[arg(value_name = "FOLDER")]
         folder: Option<PathBuf>,
         /// Put it in this space.
         #[arg(long, value_name = "SPACE")]
@@ -662,7 +660,7 @@ enum ProjectsAction {
     /// is that space's; if it is yours: `omoi space unassign <project> --force`).
     Keep {
         /// The project: its folder, or its name or part of it.
-        #[arg(id = "proyecto", value_name = "PROYECTO")]
+        #[arg(value_name = "PROJECT")]
         project: String,
     },
     /// Forget the projects without memories (a folder you work in again comes back by itself).
@@ -699,7 +697,6 @@ enum TradesAction {
     Add {
         /// Trades: android, web, wordpress, seo-geo…
         #[arg(required = true, value_name = "TRADE")]
-        #[arg(id = "oficios")]
         trades: Vec<String>,
         /// The project: its folder, or its name or part of it (by default, this folder's).
         #[arg(long, value_name = "PROJECT")]
@@ -709,7 +706,6 @@ enum TradesAction {
     Remove {
         /// Trades: android, web, wordpress, seo-geo…
         #[arg(required = true, value_name = "TRADE")]
-        #[arg(id = "oficios")]
         trades: Vec<String>,
         /// The project: its folder, or its name or part of it (by default, this folder's).
         #[arg(long, value_name = "PROJECT")]
@@ -719,7 +715,6 @@ enum TradesAction {
     Set {
         /// Trades: android, web, wordpress, seo-geo…
         #[arg(value_name = "TRADE")]
-        #[arg(id = "oficios")]
         trades: Vec<String>,
         /// The project: its folder, or its name or part of it (by default, this folder's).
         #[arg(long, value_name = "PROJECT")]
@@ -740,16 +735,16 @@ enum SpaceAction {
     /// Create a space.
     Add {
         /// Its name (a client, a product…).
-        #[arg(id = "nombre", value_name = "NOMBRE")]
+        #[arg(value_name = "NAME")]
         name: String,
     },
     /// Put a project in a space (by default, this folder's project).
     Assign {
         /// The space.
-        #[arg(id = "espacio", value_name = "ESPACIO")]
+        #[arg(value_name = "SPACE")]
         space: String,
         /// The project: its folder, or its name or part of it.
-        #[arg(id = "proyecto", value_name = "PROYECTO")]
+        #[arg(value_name = "PROJECT")]
         project: Option<String>,
         /// Move it even if it is already in another space, or if it is paused (its memories go to that
         /// space's repository).
@@ -759,7 +754,7 @@ enum SpaceAction {
     /// Take a project out of its space (by default, this folder's project).
     Unassign {
         /// The project: its folder, or its name or part of it.
-        #[arg(id = "proyecto", value_name = "PROYECTO")]
+        #[arg(value_name = "PROJECT")]
         project: Option<String>,
         /// Do it: without a space, its memories go to the general (personal) repository.
         #[arg(long)]
@@ -790,7 +785,7 @@ enum SyncAction {
     Join {
         /// The code printed by `omoi sync code` (`-` reads it from standard input, so it doesn't stay in
         /// the shell history; without it, the codes in OMOIKANE_SYNC_CODE).
-        #[arg(id = "codigo", value_name = "CODIGO")]
+        #[arg(value_name = "CODE")]
         code: Option<String>,
         /// Reach the same repository by another URL (for example SSH here and HTTPS on the other computer).
         #[arg(long)]
@@ -874,13 +869,13 @@ enum DocsAction {
     /// Add a folder of Markdown files and index it now. Nothing is copied into memory, and the files are never written.
     Add {
         /// The folder (docs/, a wiki, an Obsidian vault).
-        #[arg(id = "carpeta", value_name = "CARPETA")]
+        #[arg(value_name = "FOLDER")]
         folder: PathBuf,
     },
     /// Stop using a folder (its index goes too).
     Remove {
         /// The folder, as `omoi docs list` shows it.
-        #[arg(id = "carpeta", value_name = "CARPETA")]
+        #[arg(value_name = "FOLDER")]
         folder: String,
     },
     /// Bring the index up to date now (it also happens, on the side, when each session starts).
@@ -888,7 +883,7 @@ enum DocsAction {
     /// Which section recall would bring for this text, without noting it as given.
     Test {
         /// The prompt to try.
-        #[arg(id = "texto", value_name = "TEXTO")]
+        #[arg(value_name = "TEXT")]
         text: String,
     },
 }
@@ -1599,7 +1594,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 (Some(id), _) => memory::get(&db, &id)?,
                 (None, Some(k)) => memory::by_key(&db, &Scope::from_project(&db, &project_of(c)?)?, &k)?
                     .with_context(|| tr!("no memory with key «{}» here", "aquí no hay ninguna memoria con la clave «{}»", k.trim()))?,
-                (None, None) => unreachable!("clap pide id o --key"),
+                (None, None) => unreachable!("clap requires an id or --key"),
             };
             if c.json {
                 return json(&memory::with_data(&db, vec![m])?.remove(0));
@@ -4047,7 +4042,7 @@ fn sync(c: &Common, action: Option<SyncAction>, background: bool, pull: bool) ->
             let url = match (url, create) {
                 (Some(u), _) => u,
                 (None, Some(name)) => create_repository(&name)?,
-                (None, None) => unreachable!("clap exige url o --create"),
+                (None, None) => unreachable!("clap requires a url or --create"),
             };
             let e = choose(&choice)?;
             // The person: if this computer already syncs another repository, the one it already has; if this is the
@@ -4289,7 +4284,7 @@ fn in_spanish(c: Command) -> Command {
             ("global", "Vale para todos los proyectos, no solo para este."),
             ("space", "Vale para todos los proyectos de un espacio: el de este proyecto (`--space`) o el que nombres (`--space=<nombre>`)."),
             ("trades", "Memoria de oficio (android, web, wordpress…; se puede repetir): la ven todos los proyectos de ese oficio, de cualquier cliente, y ningún otro. Solo conocimiento del stack, nada de un proyecto ni de un cliente."),
-            ("para", "Con --trade, para quién es: client (solo proyectos en un espacio, de un cliente), personal (solo proyectos sin espacio) o both (por defecto)."),
+            ("audience", "Con --trade, para quién es: client (solo proyectos en un espacio, de un cliente), personal (solo proyectos sin espacio) o both (por defecto)."),
             ("source", "Quién la guarda (por ejemplo «claude-code:<sesión>»)."),
             ("force", "Guardarla aunque ya exista una muy parecida (no se salta el aviso de fugas de --trade)."),
             ("allow_leaks", "Con --trade: guardarla aunque el aviso de fugas marque algo que has comprobado que es un falso positivo (nunca deja pasar una ruta absoluta ni la URL de un repositorio)."),
@@ -4325,7 +4320,7 @@ fn in_spanish(c: Command) -> Command {
             ("global", "Hacerla global: vale para todos los proyectos."),
             ("space", "Llevarla a este espacio: vale para todos sus proyectos."),
             ("trades", "Hacerla de oficio (se puede repetir): la ven todos los proyectos de ese oficio. Una personal conserva su id, su historial y sus veredictos; la de un cliente (en un espacio) pasa a una memoria de oficio NUEVA y la original se queda."),
-            ("para", "En una memoria de oficio, para quién es: client (proyectos en un espacio), personal (proyectos sin espacio) o both."),
+            ("audience", "En una memoria de oficio, para quién es: client (proyectos en un espacio), personal (proyectos sin espacio) o both."),
             ("no_trade", "Deja de ser de oficio (se queda como global corriente, no vuelve a su proyecto)."),
             ("allow_leaks", "En una memoria de oficio: guardar aunque el aviso de fugas marque algo que has comprobado que es un falso positivo (nunca deja pasar una ruta absoluta ni la URL de un repositorio)."),
             ("reason", "Por qué cambia (se guarda con la versión anterior)."),
@@ -4427,7 +4422,7 @@ fn in_spanish(c: Command) -> Command {
         ("backup", "Copia la base ahora en <su carpeta>/backups/omoikane-<fecha>.db (también se hace sola una vez al día; se conservan OMOIKANE_BACKUPS copias, 7 por defecto).", &[("list", "Solo enseñar las copias que hay.")]),
         ("tui", "Ver, buscar, fijar y olvidar memorias en la terminal, y recuperarlas o borrarlas de la papelera.", &[("all", "Empezar con todos los proyectos que se ven desde aquí: su espacio (desde la carpeta de usuario, todos). Por defecto, este y las globales.")]),
         ("import", "Importa un fichero de `omoi export` (exacto: mismos ids, fechas, historial y veredictos; gana el más nuevo, así que se puede repetir), una exportación de engram, un bundle OKF (--okf) o lo editado en un vault de Obsidian (--obsidian).", &[
-            ("fichero", "El fichero exportado."),
+            ("file", "El fichero exportado."),
             ("okf", "En su lugar: un bundle OKF v0.2 (una carpeta de conceptos en Markdown, como el knowledge/ de un repositorio). Cada concepto pone al día la misma memoria si se importa otra vez. Al proyecto de esta carpeta o, con --space, a ese espacio."),
             ("obsidian", "En su lugar: traer lo editado en un vault hecho con `omoi export --obsidian`. Una nota editada pone al día su memoria (con historial); una nota nueva en la carpeta de un proyecto, con `kind:`, entra como memoria nueva allí. Después se vuelve a exportar el vault."),
             ("prefer", "Con --obsidian: una nota editada en Obsidian cuya memoria también cambió aquí desde la exportación (un conflicto) se queda con lo de Obsidian (`obsidian`; lo de Omoikane queda en el historial) o con lo de Omoikane (`omoikane`; el cambio de la nota se pierde). Sin esto, no se toca ninguna de las dos."),
@@ -4447,7 +4442,7 @@ fn in_spanish(c: Command) -> Command {
             ("memory", "Abrir (con --open) o escribir el enlace a esta memoria: su panel, con el botón Verificar (`http://127.0.0.1:7438/#/memoria/<id>`). Su id o el principio."),
         ]),
         ("setup", "Prepara un agente para usar Omoikane: claude, codex, gemini, cursor, opencode, qwen, kiro, copilot, windsurf, antigravity, kimi, pi, amp, kilo o grok.", &[
-            ("agente", "El agente: claude, codex, gemini, cursor, opencode, qwen, kiro, copilot, windsurf, antigravity, kimi, pi, amp, kilo o grok."),
+            ("agent", "El agente: claude, codex, gemini, cursor, opencode, qwen, kiro, copilot, windsurf, antigravity, kimi, pi, amp, kilo o grok."),
             ("yes", "No preguntar antes de cambiar nada."),
             ("dry_run", "Solo enseñar lo que se haría."),
             ("no_auto_update", "Claude Code: no encender la actualización automática (la diaria de Omoikane y la del plugin)."),
@@ -4472,6 +4467,11 @@ fn in_spanish(c: Command) -> Command {
     let c = texts.iter().fold(c, |c, (command, about, args)| {
         c.mut_subcommand(*command, |s| args.iter().fold(s.about(*about), |s, (arg, help_text)| s.mut_arg(*arg, |a| a.help(*help_text))))
     });
+    // The placeholders of these positional arguments, in Spanish.
+    let c = c
+        .mut_subcommand("import", |s| s.mut_arg("file", |a| a.value_name("FICHERO")))
+        .mut_subcommand("setup", |s| s.mut_arg("agent", |a| a.value_name("AGENTE")))
+        .mut_subcommand("tool", |s| s.mut_arg("name", |a| a.value_name("NOMBRE")));
     let c = spanish_headings(c)
         .disable_version_flag(true)
         .arg(Arg::new("version").short('V').long("version").action(ArgAction::Version).help("Muestra la versión."))
@@ -4509,23 +4509,23 @@ fn in_spanish(c: Command) -> Command {
             .mut_subcommand("list", |s| s.about("Las carpetas de documentación de este proyecto, con lo que tienen indexado (por defecto)."))
             .mut_subcommand("add", |s| {
                 s.about("Añade una carpeta de ficheros Markdown y la indexa ya. No se copia nada a la memoria ni se escribe nunca en los ficheros.")
-                    .mut_arg("carpeta", |a| a.help("La carpeta (docs/, una wiki, una bóveda de Obsidian)."))
+                    .mut_arg("folder", |a| a.help("La carpeta (docs/, una wiki, una bóveda de Obsidian).").value_name("CARPETA"))
             })
             .mut_subcommand("remove", |s| {
-                s.about("Deja de usar una carpeta (y se borra su índice).").mut_arg("carpeta", |a| a.help("La carpeta, como sale en `omoi docs list`."))
+                s.about("Deja de usar una carpeta (y se borra su índice).").mut_arg("folder", |a| a.help("La carpeta, como sale en `omoi docs list`.").value_name("CARPETA"))
             })
             .mut_subcommand("refresh", |s| s.about("Pone el índice al día ahora (también se hace al empezar cada sesión)."))
             .mut_subcommand("test", |s| {
-                s.about("Qué apartado traería el recall con este texto, sin apuntarlo como dado.").mut_arg("texto", |a| a.help("El mensaje que quieres probar."))
+                s.about("Qué apartado traería el recall con este texto, sin apuntarlo como dado.").mut_arg("text", |a| a.help("El mensaje que quieres probar.").value_name("TEXTO"))
             })
     });
     let project_help_es = |a: Arg| a.help("El proyecto: su carpeta, o su nombre o parte de él (por defecto, el de esta carpeta).").value_name("PROYECTO");
     let c = c.mut_subcommand("trades", |m| {
         m.subcommand_help_heading("Acciones")
             .mut_subcommand("list", |s| s.about("Los oficios de este proyecto y de dónde salen (por defecto); con --all, los de todos.").mut_arg("all", |a| a.help("Todos los proyectos, y cuántas memorias de oficio tiene cada oficio.")))
-            .mut_subcommand("add", |s| s.about("El proyecto tiene también estos oficios, aunque no se detecten.").mut_arg("oficios", |a| a.value_name("OFICIO").help("Oficios: android, web, wordpress, seo-geo…")).mut_arg("project", project_help_es))
-            .mut_subcommand("remove", |s| s.about("El proyecto no tiene estos oficios, aunque se detecten.").mut_arg("oficios", |a| a.value_name("OFICIO").help("Oficios: android, web, wordpress, seo-geo…")).mut_arg("project", project_help_es))
-            .mut_subcommand("set", |s| s.about("Exactamente estos oficios (sin ninguno, ninguno), y deja de detectarlos.").mut_arg("oficios", |a| a.value_name("OFICIO").help("Oficios: android, web, wordpress, seo-geo…")).mut_arg("project", project_help_es))
+            .mut_subcommand("add", |s| s.about("El proyecto tiene también estos oficios, aunque no se detecten.").mut_arg("trades", |a| a.value_name("OFICIO").help("Oficios: android, web, wordpress, seo-geo…")).mut_arg("project", project_help_es))
+            .mut_subcommand("remove", |s| s.about("El proyecto no tiene estos oficios, aunque se detecten.").mut_arg("trades", |a| a.value_name("OFICIO").help("Oficios: android, web, wordpress, seo-geo…")).mut_arg("project", project_help_es))
+            .mut_subcommand("set", |s| s.about("Exactamente estos oficios (sin ninguno, ninguno), y deja de detectarlos.").mut_arg("trades", |a| a.value_name("OFICIO").help("Oficios: android, web, wordpress, seo-geo…")).mut_arg("project", project_help_es))
             .mut_subcommand("auto", |s| s.about("Olvida lo puesto a mano y los vuelve a detectar en sus ficheros.").mut_arg("project", project_help_es))
     });
     let c = c.mut_subcommand("projects", |m| {
@@ -4533,14 +4533,14 @@ fn in_spanish(c: Command) -> Command {
             .mut_subcommand("list", |s| s.about("Los proyectos con memorias, primero los de actividad más reciente (por defecto)."))
             .mut_subcommand("move", |s| {
                 s.about("El proyecto vive ahora en otra carpeta (se movió sin un remoto git que lo reconozca), o pasa a un espacio: sus memorias lo siguen.")
-                    .mut_arg("proyecto", |a| a.help("El proyecto: su carpeta vieja, o su nombre o parte de él."))
-                    .mut_arg("carpeta", |a| a.help("Su carpeta nueva."))
+                    .mut_arg("project", |a| a.help("El proyecto: su carpeta vieja, o su nombre o parte de él.").value_name("PROYECTO"))
+                    .mut_arg("folder", |a| a.help("Su carpeta nueva.").value_name("CARPETA"))
                     .mut_arg("space", |a| a.help("Meterlo en este espacio.").value_name("ESPACIO"))
                     .mut_arg("force", |a| a.help("Juntarlo aunque la carpeta sea un proyecto de otro espacio, pasarlo de un espacio a otro, o meter en un espacio un proyecto en pausa (sus memorias cambian de espacio)."))
             })
             .mut_subcommand("keep", |s| {
                 s.about("Un proyecto en pausa se queda aquí donde está y vuelve a sincronizar: cuando otro equipo dice que está en otro espacio (para aceptarlo: `omoi projects move <proyecto> --space <espacio> --force`), o cuando esta carpeta se unió al proyecto de un espacio solo porque lo dice el repositorio de ese espacio (es de ese espacio; si es tuyo: `omoi space unassign <proyecto> --force`).")
-                    .mut_arg("proyecto", |a| a.help("El proyecto: su carpeta, o su nombre o parte de él."))
+                    .mut_arg("project", |a| a.help("El proyecto: su carpeta, o su nombre o parte de él.").value_name("PROYECTO"))
             })
             .mut_subcommand("prune", |s| s.about("Olvida los proyectos sin memorias (una carpeta en la que vuelvas a trabajar vuelve sola)."))
             .mut_subcommand("distinct", |s| {
@@ -4558,16 +4558,16 @@ fn in_spanish(c: Command) -> Command {
     let c = c.mut_subcommand("space", |m| {
         m.subcommand_help_heading("Acciones")
             .mut_subcommand("list", |s| s.about("Los espacios, con sus proyectos (por defecto)."))
-            .mut_subcommand("add", |s| s.about("Crea un espacio.").mut_arg("nombre", |a| a.help("Su nombre (un cliente, un producto…).")))
+            .mut_subcommand("add", |s| s.about("Crea un espacio.").mut_arg("name", |a| a.help("Su nombre (un cliente, un producto…).").value_name("NOMBRE")))
             .mut_subcommand("assign", |s| {
                 s.about("Mete un proyecto en un espacio (por defecto, el de esta carpeta).")
-                    .mut_arg("espacio", |a| a.help("El espacio."))
-                    .mut_arg("proyecto", |a| a.help("El proyecto: su carpeta, o su nombre o parte de él."))
+                    .mut_arg("space", |a| a.help("El espacio.").value_name("ESPACIO").display_order(0))
+                    .mut_arg("project", |a| a.help("El proyecto: su carpeta, o su nombre o parte de él.").value_name("PROYECTO").display_order(1))
                     .mut_arg("force", |a| a.help("Moverlo aunque ya esté en otro espacio, o aunque esté en pausa (sus memorias van al repositorio de ese espacio)."))
             })
             .mut_subcommand("unassign", |s| {
                 s.about("Saca un proyecto de su espacio (por defecto, el de esta carpeta).")
-                    .mut_arg("proyecto", |a| a.help("El proyecto: su carpeta, o su nombre o parte de él."))
+                    .mut_arg("project", |a| a.help("El proyecto: su carpeta, o su nombre o parte de él.").value_name("PROYECTO"))
                     .mut_arg("force", |a| a.help("Hacerlo: sin espacio, sus memorias van al repositorio general (personal)."))
             })
     });
@@ -4584,7 +4584,7 @@ fn in_spanish(c: Command) -> Command {
             })
             .mut_subcommand("join", |s| {
                 with_sync_options(s.about("Únete a un repositorio con el que ya sincroniza otro equipo, con el código de `omoi sync code`."))
-                    .mut_arg("codigo", |a| a.help("El código que escribe `omoi sync code` («-» lo lee de la entrada estándar, para que no quede en el historial de la terminal; sin él, los de OMOIKANE_SYNC_CODE).").value_name("CÓDIGO"))
+                    .mut_arg("code", |a| a.help("El código que escribe `omoi sync code` («-» lo lee de la entrada estándar, para que no quede en el historial de la terminal; sin él, los de OMOIKANE_SYNC_CODE).").value_name("CÓDIGO"))
                     .mut_arg("url", |a| a.help("Llegar al mismo repositorio por otra URL (por ejemplo, SSH aquí y HTTPS en el otro equipo)."))
                     .mut_arg("another_person", |a| {
                         a.help("Este equipo es de otra persona (un compañero): sus proyectos sin remoto git no se juntan con los de quien invita. Por defecto, un equipo que se une es de la misma persona.")

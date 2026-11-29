@@ -183,8 +183,8 @@ mod tests {
     #[test]
     fn replaces_with_the_most_used_existing() {
         let counts: HashMap<String, usize> = [("tests".to_string(), 5), ("test".to_string(), 2), ("open".to_string(), 3)].into();
-        let (t, c) = close_with(&counts, vec!["Tests".into(), "nueva".into(), "tests".into(), "opens".into(), "review:2027-01-01".into()]);
-        assert_eq!(t, ["tests", "nueva", "opens", "review:2027-01-01"]);
+        let (t, c) = close_with(&counts, vec!["Tests".into(), "new".into(), "tests".into(), "opens".into(), "review:2027-01-01".into()]);
+        assert_eq!(t, ["tests", "new", "opens", "review:2027-01-01"]);
         assert_eq!(c, [TagChange { from: "Tests".into(), to: "tests".into() }]);
     }
 

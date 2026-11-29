@@ -173,7 +173,7 @@ fn body(m: &Memory) -> String {
 }
 
 /// Whether the memory is in Spanish (the skill's fixed words go in its language, not in the
-/// CLI's): accents, eñes and opening marks, or more frequent Spanish words than English ones.
+/// CLI's): accents, ñ and opening marks, or more frequent Spanish words than English ones.
 fn in_spanish(m: &Memory) -> bool {
     let t = format!(" {} {} ", m.title, m.content).to_lowercase();
     let marks = t.chars().filter(|c| "áéíóúñ¿¡".contains(*c)).count();

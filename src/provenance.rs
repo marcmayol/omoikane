@@ -235,11 +235,11 @@ mod tests {
 
     #[test]
     fn reads_detached_head_branch_and_packed() {
-        let t = crate::common::TempDir::new("procedencia");
+        let t = crate::common::TempDir::new("provenance");
         let root = t.join("repo");
         let git = root.join(".git");
         std::fs::create_dir_all(git.join("refs").join("heads")).unwrap();
-        assert_eq!(head_commit(&root), None, "sin HEAD");
+        assert_eq!(head_commit(&root), None, "without HEAD");
         let a = "a".repeat(40);
         let b = "b".repeat(40);
         // Branch with its file.
@@ -247,11 +247,11 @@ mod tests {
         std::fs::write(git.join("refs").join("heads").join("main"), format!("{a}\n")).unwrap();
         assert_eq!(head_commit(&root), Some((a.clone(), "main".into())));
         // Branch only in packed-refs.
-        std::fs::write(git.join("HEAD"), "ref: refs/heads/vieja\n").unwrap();
-        std::fs::write(git.join("packed-refs"), format!("# pack-refs with: peeled fully-peeled sorted\n{b} refs/heads/vieja\n")).unwrap();
-        assert_eq!(head_commit(&root), Some((b.clone(), "vieja".into())));
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/old\n").unwrap();
+        std::fs::write(git.join("packed-refs"), format!("# pack-refs with: peeled fully-peeled sorted\n{b} refs/heads/old\n")).unwrap();
+        assert_eq!(head_commit(&root), Some((b.clone(), "old".into())));
         // Branch without commits.
-        std::fs::write(git.join("HEAD"), "ref: refs/heads/nueva\n").unwrap();
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/new\n").unwrap();
         assert_eq!(head_commit(&root), None);
         // Detached HEAD.
         std::fs::write(git.join("HEAD"), format!("{a}\n")).unwrap();
@@ -265,7 +265,7 @@ mod tests {
         std::fs::write(gitdir.join("commondir"), "../..\n").unwrap();
         std::fs::write(gitdir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
         assert_eq!(head_commit(&wt), Some((a, "main".into())));
-        assert_eq!(head_commit(&t.join("no-existe")), None);
+        assert_eq!(head_commit(&t.join("missing")), None);
     }
 
     #[test]

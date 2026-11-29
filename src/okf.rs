@@ -2766,7 +2766,7 @@ mod tests {
     /// (in files or bytes) is rejected entirely with a clear error.
     #[test]
     fn bundle_index_and_limits() {
-        let t = crate::common::TempDir::new("okf-topes");
+        let t = crate::common::TempDir::new("okf-limits");
         let root = t.join("b");
         std::fs::create_dir_all(root.join("sub")).unwrap();
         std::fs::write(root.join("index.md"), format!("---\nokf_version: \"0.2\"\nx: [{}]\n---\n", "1, ".repeat(400_000))).unwrap();

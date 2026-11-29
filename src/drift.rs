@@ -705,7 +705,7 @@ mod tests {
     /// stored is still what was read.
     #[test]
     fn the_cache_does_not_overwrite_newer_data() {
-        let t = crate::common::TempDir::new("deriva-cache");
+        let t = crate::common::TempDir::new("drift-cache");
         let db = crate::db::open(&t.join("o.db")).unwrap();
         let mut old = Saved::new();
         old.insert("A".into(), ("2026-01-01".into(), String::new()));
@@ -713,11 +713,11 @@ mod tests {
         let read = raw(&db).unwrap();
         // Meanwhile, `refresh` stores today's.
         let mut new = Saved::new();
-        new.insert("A".into(), ("2026-01-01".into(), "cambió mucho".into()));
+        new.insert("A".into(), ("2026-01-01".into(), "changed a lot".into()));
         save_cache(&db, "2026-11-08", &new).unwrap();
         let now = raw(&db).unwrap();
         assert!(!save_if_unchanged(&db, read.as_deref(), "2026-11-01", &old).unwrap());
-        assert_eq!(raw(&db).unwrap(), now, "lo más nuevo se queda");
+        assert_eq!(raw(&db).unwrap(), now, "the newest one stays");
         assert!(save_if_unchanged(&db, now.as_deref(), "2026-11-08", &old).unwrap());
         // And `context` does not compute it the first time: with nothing stored, it does not wait.
         let empty = crate::db::open(&t.join("v.db")).unwrap();

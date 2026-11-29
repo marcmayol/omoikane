@@ -536,7 +536,7 @@ pub(crate) fn path_text(p: &Path) -> String {
     if b.len() >= 2 && b[1] == b':' {
         b[0] = b[0].to_ascii_uppercase();
     }
-    String::from_utf8(b).expect("ruta UTF-8")
+    String::from_utf8(b).expect("UTF-8 path")
 }
 
 #[cfg(not(windows))]
@@ -627,7 +627,7 @@ fn decide(db: &Connection, path: &str, person: &str) -> Result<Decision> {
     // name can be different things: it only joins a project that has no folder of its own here (the
     // one from another computer of the same person), or one whose git repository it is a worktree of.
     // A folder moved without `origin` is fixed with `omoi projects move` (Review shows it as
-    // «ya no está»).
+    // «gone»).
     if key.starts_with("git:") || own_folders(db, id)? == 0 || same_repo(id)? {
         return Ok(Decision::Join(id, space));
     }
@@ -1604,8 +1604,8 @@ mod tests {
 
     #[test]
     fn git_root_from_a_subfolder() {
-        let base = crate::common::TempDir::new("proyecto");
-        let sub = base.join("repo").join("src").join("dentro");
+        let base = crate::common::TempDir::new("project");
+        let sub = base.join("repo").join("src").join("inside");
         std::fs::create_dir_all(&sub).unwrap();
         std::fs::create_dir_all(base.join("repo").join(".git")).unwrap();
         let from_sub = of_dir(&sub).unwrap();
@@ -1613,9 +1613,9 @@ mod tests {
         assert_eq!(from_sub, from_root);
         assert!(from_root.ends_with("repo"));
         // Without git, the folder itself.
-        let loose = base.join("suelta");
+        let loose = base.join("loose");
         std::fs::create_dir_all(&loose).unwrap();
-        assert!(of_dir(&loose).unwrap().ends_with("suelta"));
+        assert!(of_dir(&loose).unwrap().ends_with("loose"));
     }
 
     #[test]
@@ -1623,7 +1623,7 @@ mod tests {
         assert_eq!(dir_key_in_space("dir:ana/web", "acme").as_deref(), Some("dir:ana/acme/web"));
         assert_eq!(dir_key_in_space("dir:ana/web~2", "acme").as_deref(), Some("dir:ana/acme/web"));
         assert_eq!(dir_key_in_space("dir:ana/v~1.2", "acme").as_deref(), Some("dir:ana/acme/v~1.2"));
-        assert_eq!(dir_key_in_space("dir:ana/acme/web", "beta"), None, "ya lleva espacio");
+        assert_eq!(dir_key_in_space("dir:ana/acme/web", "beta"), None, "it already has a space");
         assert_eq!(dir_key_in_space("git:github.com/acme/web", "acme"), None);
         assert_eq!(dir_key_in_space("dir:ana/web", ""), None);
         assert_eq!(space_in_dir_key("dir:ana/acme/web"), Some("acme"));
@@ -1635,42 +1635,42 @@ mod tests {
     #[test]
     fn general_folder() {
         let base = crate::common::TempDir::new("general");
-        let home = base.join("usuario");
+        let home = base.join("user");
         std::fs::create_dir_all(home.join("repo").join(".git")).unwrap();
-        std::fs::create_dir_all(home.join("suelta")).unwrap();
+        std::fs::create_dir_all(home.join("loose")).unwrap();
         let t = |p: &Path| of_dir(p).unwrap();
         let home_c = PathBuf::from(t(&home));
         assert!(general_in(&t(&home), &home_c));
-        assert!(general_in(&t(&base), &home_c), "una carpeta por encima del usuario también");
+        assert!(general_in(&t(&base), &home_c), "a folder above the user one too");
         assert!(!general_in(&t(&home.join("repo")), &home_c));
-        assert!(!general_in(&t(&home.join("suelta")), &home_c), "una carpeta suelta sigue siendo su proyecto");
+        assert!(!general_in(&t(&home.join("loose")), &home_c), "a loose folder is still its own project");
         assert!(!general_in("", &home_c));
     }
 
     #[test]
     fn repo_of_a_path() {
-        let base = crate::common::TempDir::new("rutas");
+        let base = crate::common::TempDir::new("paths");
         let repo = base.join("web");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         std::fs::create_dir_all(repo.join("src")).unwrap();
         let home = PathBuf::from(of_dir(&base).unwrap());
         let expected = of_dir(&repo).unwrap();
         let r = |s: &str| repo_of_path(s, &home);
-        let inside = repo.join("src").join("no-existe-aun.rs");
+        let inside = repo.join("src").join("not-there-yet.rs");
         assert_eq!(r(&format!("{}.", inside.display())), Some(expected.clone()));
         assert_eq!(r(&repo.display().to_string()), Some(expected.clone()));
         assert_eq!(r("~/web/src"), Some(expected));
-        assert_eq!(r(&base.display().to_string()), None, "fuera de un repositorio");
-        assert_eq!(r("src/main.rs"), None, "las relativas no dicen el proyecto");
+        assert_eq!(r(&base.display().to_string()), None, "outside a repository");
+        assert_eq!(r("src/main.rs"), None, "relative ones don't tell the project");
         assert_eq!(r(&format!("{}?", repo.display())), Some(of_dir(&repo).unwrap()));
         let clone = base.join(".claude").join("plugins").join("x");
         std::fs::create_dir_all(clone.join(".git")).unwrap();
-        assert_eq!(r(&clone.display().to_string()), None, "un clon en una carpeta oculta no es un proyecto");
+        assert_eq!(r(&clone.display().to_string()), None, "a clone in a hidden folder is not a project");
     }
 
     #[test]
     fn paths_with_spaces() {
-        let base = crate::common::TempDir::new("espacios");
+        let base = crate::common::TempDir::new("spaces");
         let repo = base.join("the codex");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         std::fs::create_dir_all(repo.join("app")).unwrap();
@@ -1688,18 +1688,18 @@ mod tests {
 
     #[test]
     fn paths_relative_to_the_repo() {
-        let base = crate::common::TempDir::new("relativas");
+        let base = crate::common::TempDir::new("relative");
         let repo = base.join("web");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         std::fs::create_dir_all(repo.join("src")).unwrap();
-        std::fs::create_dir_all(base.join("fuera")).unwrap();
+        std::fs::create_dir_all(base.join("outside")).unwrap();
         let home = PathBuf::from(of_dir(&base).unwrap());
         let root = of_dir(&repo).unwrap();
         let r = |s: &Path| relative_to(&s.display().to_string(), &root, &home);
-        assert_eq!(r(&repo.join("src").join("pages").join("index.astro")), "src/pages/index.astro", "aunque aún no exista");
+        assert_eq!(r(&repo.join("src").join("pages").join("index.astro")), "src/pages/index.astro", "even if it doesn't exist yet");
         assert_eq!(r(&repo.join("src")), "src");
-        let outside = base.join("fuera").join("a.txt").display().to_string();
-        assert_eq!(relative_to(&outside, &root, &home), outside, "fuera del repo, tal cual");
+        let outside = base.join("outside").join("a.txt").display().to_string();
+        assert_eq!(relative_to(&outside, &root, &home), outside, "outside the repo, as is");
         assert_eq!(relative_to("src/main.rs", &root, &home), "src/main.rs");
         assert_eq!(relative_to("~/web/src/a.rs", &root, &home), "src/a.rs");
     }
@@ -1709,7 +1709,7 @@ mod tests {
         // In a worktree, `.git` is a file, not a folder.
         let base = crate::common::TempDir::new("worktree");
         std::fs::create_dir_all(base.join("a")).unwrap();
-        std::fs::write(base.join(".git"), "gitdir: /otro/sitio").unwrap();
+        std::fs::write(base.join(".git"), "gitdir: /other/place").unwrap();
         assert_eq!(of_dir(&base.join("a")).unwrap(), of_dir(&base).unwrap());
     }
 
@@ -1718,7 +1718,7 @@ mod tests {
     /// at it took about 21 s to fail and along the way handed over the person's NTLM hash.
     #[test]
     fn a_network_path_is_not_looked_at() {
-        let t = crate::common::TempDir::new("red");
+        let t = crate::common::TempDir::new("network");
         let db = crate::db::open(&t.join("o.db")).unwrap();
         for r in [r"\\10.255.255.1\x", "//10.255.255.1/x", r"\/10.255.255.1\x", r"\\?\UNC\10.255.255.1\x", r"\??\UNC\10.255.255.1\x", "/??/UNC/10.255.255.1/x", r"\\.\pipe\x"] {
             let start = std::time::Instant::now();
@@ -1740,19 +1740,19 @@ mod tests {
     #[test]
     fn project_from_the_sessions_network_folder() {
         let start = std::time::Instant::now();
-        note_work_folder(Path::new(r"\\10.255.255.1\sesion-prueba\repo\src"));
-        assert_eq!(comparison_form(Path::new(r"\\?\UNC\10.255.255.1\Sesion-Prueba\repo\src\")).as_deref(), Some(r"\\10.255.255.1\sesion-prueba\repo\src"));
-        assert_eq!(comparison_form(Path::new("//10.255.255.1/sesion-prueba//repo/src")).as_deref(), Some(r"\\10.255.255.1\sesion-prueba\repo\src"));
-        for r in [r"\\10.255.255.1\sesion-prueba\repo\src\..", r"\\10.255.255.1\sesion-prueba\.\repo", r"\\10.255.255.1", r"C:\x", r"\\.\pipe\x"] {
+        note_work_folder(Path::new(r"\\10.255.255.1\test-session\repo\src"));
+        assert_eq!(comparison_form(Path::new(r"\\?\UNC\10.255.255.1\Test-Session\repo\src\")).as_deref(), Some(r"\\10.255.255.1\test-session\repo\src"));
+        assert_eq!(comparison_form(Path::new("//10.255.255.1/test-session//repo/src")).as_deref(), Some(r"\\10.255.255.1\test-session\repo\src"));
+        for r in [r"\\10.255.255.1\test-session\repo\src\..", r"\\10.255.255.1\test-session\.\repo", r"\\10.255.255.1", r"C:\x", r"\\.\pipe\x"] {
             assert_eq!(comparison_form(Path::new(r)), None, "{r}");
         }
         for r in [
-            r"\\10.255.255.1\sesion-prueba\otro",
-            r"\\10.255.255.1\sesion-prueba\repo\src\dentro",
-            r"\\10.255.255.1\sesion-prueba\repo\src\..\..\otro",
-            r"\\10.255.255.2\sesion-prueba\repo\src",
-            r"\\10.255.255.1\otro-recurso\repo\src",
-            r"\??\UNC\10.255.255.1\sesion-prueba\repo\src",
+            r"\\10.255.255.1\test-session\other",
+            r"\\10.255.255.1\test-session\repo\src\inside",
+            r"\\10.255.255.1\test-session\repo\src\..\..\other",
+            r"\\10.255.255.2\test-session\repo\src",
+            r"\\10.255.255.1\other-share\repo\src",
+            r"\??\UNC\10.255.255.1\test-session\repo\src",
         ] {
             assert!(of_requested_dir(Path::new(r)).is_err(), "{r}");
             assert!(of_given_folder(Path::new(r)).is_err(), "{r}");
@@ -1760,7 +1760,7 @@ mod tests {
         assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
         // With a real network folder (the drive's administrative share, if this computer has it): the
         // work one and the root of its repository, written another way, give its project.
-        let t = crate::common::TempDir::new("project-red");
+        let t = crate::common::TempDir::new("project-network");
         std::fs::create_dir_all(t.join("repo").join(".git")).unwrap();
         std::fs::create_dir_all(t.join("repo").join("src")).unwrap();
         let local = of_dir(&t.join("repo").join("src")).unwrap();
@@ -1771,7 +1771,7 @@ mod tests {
             let net_root = format!(r"\\?\UNC\LOCALHOST\{}$\{}/", drive[..1].to_lowercase(), rest.trim_start_matches('\\').replace('\\', "/"));
             assert_eq!(of_requested_dir(Path::new(&net_root)).unwrap(), session, "{net_root}");
             assert_eq!(of_requested_dir(&net.join("src")).unwrap(), session);
-            assert!(of_requested_dir(&net.join("src").join("otra")).is_err());
+            assert!(of_requested_dir(&net.join("src").join("other")).is_err());
         }
     }
 
@@ -1808,7 +1808,7 @@ mod tests {
                 assert!(!is_local_path(Path::new(r)), "{r}");
             }
             // A real folder, as `canonicalize` gives it: `of_dir` reads it.
-            let t = crate::common::TempDir::new("extendida");
+            let t = crate::common::TempDir::new("extended");
             let c = std::fs::canonicalize(&*t).unwrap();
             assert!(c.to_string_lossy().starts_with(r"\\?\"));
             assert_eq!(of_dir(&c).unwrap(), of_dir(&t).unwrap());
@@ -1821,17 +1821,17 @@ mod tests {
     #[test]
     fn the_work_share_is_trusted() {
         let start = std::time::Instant::now();
-        let repo = Path::new(r"\\10.255.255.1\equipo-prueba\repo");
-        assert!(!readable(repo), "aún no es de trabajo");
+        let repo = Path::new(r"\\10.255.255.1\test-machine\repo");
+        assert!(!readable(repo), "not a work folder yet");
         note_work_folder(&repo.join("src"));
         if cfg!(windows) {
-            for r in [r"\\10.255.255.1\equipo-prueba\repo", r"\\10.255.255.1\EQUIPO-PRUEBA\repo\.git\HEAD", r"\\?\UNC\10.255.255.1\equipo-prueba\otro\.git"] {
+            for r in [r"\\10.255.255.1\test-machine\repo", r"\\10.255.255.1\TEST-MACHINE\repo\.git\HEAD", r"\\?\UNC\10.255.255.1\test-machine\other\.git"] {
                 assert!(readable(Path::new(r)), "{r}");
                 assert!(if_readable(PathBuf::from(r)).is_some(), "{r}");
             }
         }
         // Another share on the same server, another server, `\??\UNC\…` and `\\.\…`: no.
-        for r in [r"\\10.255.255.1\otro\repo", r"\\10.255.255.2\equipo-prueba\repo", r"\??\UNC\10.255.255.1\equipo-prueba\repo", r"\\.\pipe\equipo-prueba"] {
+        for r in [r"\\10.255.255.1\other\repo", r"\\10.255.255.2\test-machine\repo", r"\??\UNC\10.255.255.1\test-machine\repo", r"\\.\pipe\test-machine"] {
             assert!(!readable(Path::new(r)), "{r}");
         }
         // What comes from outside stays the same: `of_dir`, `canonical`, `is_dir`.
@@ -1870,7 +1870,7 @@ mod tests {
     // `//server` is a local folder, so those paths open no connection.
     #[cfg(windows)]
     fn tilde_followed_by_a_network_path_is_not_looked_at() {
-        let base = crate::common::TempDir::new("tilde-red");
+        let base = crate::common::TempDir::new("tilde-network");
         let home = PathBuf::from(of_dir(&base).unwrap());
         let bad = [
             r"~/\\10.255.255.1\x\a.rs",

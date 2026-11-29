@@ -958,7 +958,7 @@ mod tests {
 
     #[test]
     fn migrates_from_1_to_2_and_reindexes() {
-        let dir = crate::common::TempDir::new("db-migra");
+        let dir = crate::common::TempDir::new("db-migrate");
         let path = dir.join("o.db");
         {
             // A phase 1 database, by hand.
@@ -985,12 +985,12 @@ mod tests {
 
     #[test]
     fn without_a_prior_copy_it_does_not_migrate() {
-        let dir = crate::common::TempDir::new("db-sin-copia");
+        let dir = crate::common::TempDir::new("db-no-copy");
         let path = dir.join("o.db");
         open_at_schema(&path, 9).unwrap();
         let mut db = Connection::open(&path).unwrap();
         // A copy that can't be written (its folder doesn't exist): the database stays as it was.
-        let impossible = dir.join("no-existe").join("copia.db").display().to_string();
+        let impossible = dir.join("missing").join("copy.db").display().to_string();
         let e = migrate_with_backup(&mut db, SCHEMA_VERSION, Some(impossible)).unwrap_err();
         assert!(format!("{e:#}").contains("copia") || format!("{e:#}").contains("copy"), "{e:#}");
         assert_eq!(schema_version(&db).unwrap(), 9);
@@ -1004,9 +1004,9 @@ mod tests {
 
     #[test]
     fn redoes_a_half_written_prior_copy() {
-        let dir = crate::common::TempDir::new("db-copia-medias");
+        let dir = crate::common::TempDir::new("db-half-copy");
         let path = dir.join("o.db");
-        open_at_schema(&path, 9).unwrap().execute_batch("INSERT INTO meta(k, v) VALUES ('marca', 'de la 9')").unwrap();
+        open_at_schema(&path, 9).unwrap().execute_batch("INSERT INTO meta(k, v) VALUES ('mark', 'from 9')").unwrap();
         // A cut copy (from a version that copied straight to the final name): no tables.
         let backup = dir.join("o.db.antes-del-esquema-10");
         std::fs::write(&backup, b"").unwrap();
@@ -1014,10 +1014,10 @@ mod tests {
         assert_eq!(schema_version(&db).unwrap(), SCHEMA_VERSION);
         drop(db);
         let c = Connection::open(&backup).unwrap();
-        assert_eq!(schema_version(&c).unwrap(), 9, "la copia es la base de antes");
-        assert_eq!(c.query_row("SELECT v FROM meta WHERE k = 'marca'", [], |r| r.get::<_, String>(0)).unwrap(), "de la 9");
+        assert_eq!(schema_version(&c).unwrap(), 9, "the copy is the database from before");
+        assert_eq!(c.query_row("SELECT v FROM meta WHERE k = 'mark'", [], |r| r.get::<_, String>(0)).unwrap(), "from 9");
         drop(c);
-        assert!(!dir.join("o.db.antes-del-esquema-10.tmp").exists(), "sin el temporal");
+        assert!(!dir.join("o.db.antes-del-esquema-10.tmp").exists(), "without the temporary file");
     }
 
     #[test]
@@ -1041,12 +1041,12 @@ mod tests {
         let path = dir.join("o.db");
         let db = open(&path).unwrap();
         assert!(db.db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE).unwrap());
-        db.execute("INSERT INTO meta(k, v) VALUES ('prueba-wal', 'sí')", []).unwrap();
+        db.execute("INSERT INTO meta(k, v) VALUES ('wal-test', 'yes')", []).unwrap();
         drop(db);
         assert!(dir.join("o.db-wal").metadata().unwrap().len() > 0);
         let db = open(&path).unwrap();
-        let v: String = db.query_row("SELECT v FROM meta WHERE k = 'prueba-wal'", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, "sí");
+        let v: String = db.query_row("SELECT v FROM meta WHERE k = 'wal-test'", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, "yes");
         drop(db);
     }
 }

@@ -183,7 +183,7 @@ mod tests {
     fn compared_by_parts() {
         assert!(is_after(&format_stamp(5, 1, "a"), &format_stamp(5, 0, "b")));
         assert!(is_after(&format_stamp(6, 0, "a"), &format_stamp(5, 9, "z")));
-        assert!(is_after(&format_stamp(5, 1, "b"), &format_stamp(5, 1, "a")), "a igual tiempo decide el equipo");
+        assert!(is_after(&format_stamp(5, 1, "b"), &format_stamp(5, 1, "a")), "at the same time, the machine decides");
         assert_eq!(parts(&format_stamp(1234, 7, "pc-x")), (1234, 7, "pc-x"));
         assert_eq!(parts(""), (0, 0, ""));
         // An old stamp (4-digit counter) against a new one (10 digits): the number rules.
@@ -196,7 +196,7 @@ mod tests {
     fn old_stamps_to_current_format() {
         assert_eq!(normalized("1793189415788-0000-").as_deref(), Some("1793189415788-0000000000-"));
         assert_eq!(normalized("1793189415788-0012-pc-a1b2").as_deref(), Some("1793189415788-0000000012-pc-a1b2"));
-        assert_eq!(normalized(&format_stamp(5, 3, "x")), None, "ya está bien");
+        assert_eq!(normalized(&format_stamp(5, 3, "x")), None, "already right");
         assert_eq!(normalized(""), None);
         assert_eq!(normalized("basura"), None);
         // Comparing as text is already comparing stamps.
@@ -211,14 +211,14 @@ mod tests {
         let far = format_stamp(now_ms() + 10 * MAX_FUTURE_MS, 0, "otro");
         assert!(!receive(&db, &far).unwrap());
         let s = stamp(&db).unwrap();
-        assert!(parts(&s).0 <= now_ms() + 1000, "el reloj sigue en la hora de aquí: {s}");
+        assert!(parts(&s).0 <= now_ms() + 1000, "the clock stays at the local time: {s}");
         // But a change on a memory with that stamp still wins over it, without advancing the clock: the
         // next stamp goes back to the local time.
         let after = stamp_after(&db, &far).unwrap();
         assert!(is_after(&after, &far));
-        assert!(is_after(&stamp_after(&db, &after).unwrap(), &after), "y otro cambio sobre esa misma memoria, también");
+        assert!(is_after(&stamp_after(&db, &after).unwrap(), &after), "and another change on that same memory, too");
         let s = stamp(&db).unwrap();
-        assert!(parts(&s).0 <= now_ms() + 1000, "el reloj no se envenena: {s}");
+        assert!(parts(&s).0 <= now_ms() + 1000, "the clock isn't poisoned: {s}");
         // A nearby one is recorded.
         let near = format_stamp(now_ms() + 60_000, 3, "otro");
         assert!(receive(&db, &near).unwrap());
@@ -231,7 +231,7 @@ mod tests {
         db.execute_batch("CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);").unwrap();
         let a = machine_name(&db).unwrap();
         assert_eq!(machine_name(&db).unwrap(), a);
-        db.execute("UPDATE meta SET v = 'otro-sistema' WHERE k = 'equipo_host'", []).unwrap();
+        db.execute("UPDATE meta SET v = 'other-system' WHERE k = 'equipo_host'", []).unwrap();
         let b = machine_name(&db).unwrap();
         assert_ne!(a, b);
         assert_eq!(machine_name(&db).unwrap(), b);

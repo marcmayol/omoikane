@@ -40,7 +40,7 @@
 //! repository, in `sync-spaces/<space>/`: `sync.json`, `sync.key`, `repo/` (its clone) and `estado.json`
 //! (the pending marker and the lock are the database's: one sync goes through all of them). With
 //! a database not called `omoikane.db`, the names are prefixed with the database's
-//! (`trabajo.sync.json`, `trabajo.sync-spaces/`…), so that two databases in the same folder don't
+//! (`work.sync.json`, `work.sync-spaces/`…), so that two databases in the same folder don't
 //! share sync.
 
 use crate::embed::Model;
@@ -471,7 +471,7 @@ impl Cipher {
     }
 
     fn siv(key: &[u8]) -> Aes256Siv {
-        Aes256Siv::new_from_slice(key).expect("clave de 64 bytes")
+        Aes256Siv::new_from_slice(key).expect("64-byte key")
     }
 
     /// Encrypts with the current key, with its id in front.
@@ -480,7 +480,7 @@ impl Cipher {
     }
 
     fn encrypt_with(&self, id: u32, text: &str) -> Result<String> {
-        let key = self.keys.get(&id).context("clave")?;
+        let key = self.keys.get(&id).context("key")?;
         let c = Cipher::siv(key).encrypt([ASSOCIATED_DATA], text.as_bytes()).map_err(|_| anyhow!("AES-SIV"))?;
         Ok(format!("{}{}", key_prefix(id), base64::engine::general_purpose::STANDARD_NO_PAD.encode(c)))
     }
@@ -3571,7 +3571,7 @@ mod tests {
     fn deterministic_encryption_and_wrong_key() {
         let c = Cipher::single(1, (0..64).collect());
         let x = c.encrypt("{\"hola\":\"mundo, una línea\"}").unwrap();
-        assert_eq!(x, c.encrypt("{\"hola\":\"mundo, una línea\"}").unwrap(), "la misma línea cifra igual");
+        assert_eq!(x, c.encrypt("{\"hola\":\"mundo, una línea\"}").unwrap(), "the same line encrypts the same");
         assert_eq!(c.decrypt(&x).unwrap(), "{\"hola\":\"mundo, una línea\"}");
         let other = Cipher::single(1, (1..65).collect());
         assert!(other.decrypt(&x).is_err());
@@ -3599,9 +3599,9 @@ mod tests {
         assert_eq!(person_slug("  "), "");
         let e = SyncChoice { preferences: false, global: true, projects: vec![], spaces: vec![], author: Some(" ".into()) };
         let c = config_for("x", &e);
-        assert!(c.person.starts_with("u-") || !c.person.is_empty(), "nunca vacía: {}", c.person);
+        assert!(c.person.starts_with("u-") || !c.person.is_empty(), "never empty: {}", c.person);
         assert_eq!(config_with_person("x", &e, Some("Ana López"), "").person, "ana-lópez");
-        assert_eq!(config_with_person("x", &e, None, "u-1234abcd").person, "u-1234abcd", "sin autor, la persona local");
+        assert_eq!(config_with_person("x", &e, None, "u-1234abcd").person, "u-1234abcd", "without an author, the local person");
         assert!(valid_id("01M62EWVHRXM0000000000ABCD"));
         assert!(!valid_id("01m62ewvhrxm0000000000abcd") && !valid_id("CORTO") && !valid_id("01M62EWVHRXM0000000000ABCÑ"));
     }
@@ -3626,11 +3626,11 @@ mod tests {
     fn paths_per_database() {
         let a = paths(Path::new("/x/omoikane.db"));
         assert!(a.config.ends_with("sync.json") && a.clone_dir.ends_with("sync"));
-        let b = paths(Path::new("/x/trabajo.db"));
-        assert!(b.config.ends_with("trabajo.sync.json") && b.clone_dir.ends_with("trabajo.sync") && b.lock_file.ends_with("trabajo.sync.lock"));
-        let e = paths_for(Path::new("/x/trabajo.db"), Some("acme"));
-        assert!(e.config.ends_with("trabajo.sync-spaces/acme/sync.json") && e.clone_dir.ends_with("trabajo.sync-spaces/acme/repo"), "{}", e.config.display());
-        assert_eq!(e.lock_file, b.lock_file, "un solo cerrojo por base");
+        let b = paths(Path::new("/x/work.db"));
+        assert!(b.config.ends_with("work.sync.json") && b.clone_dir.ends_with("work.sync") && b.lock_file.ends_with("work.sync.lock"));
+        let e = paths_for(Path::new("/x/work.db"), Some("acme"));
+        assert!(e.config.ends_with("work.sync-spaces/acme/sync.json") && e.clone_dir.ends_with("work.sync-spaces/acme/repo"), "{}", e.config.display());
+        assert_eq!(e.lock_file, b.lock_file, "a single lock per database");
         assert_ne!(e.commit_key, b.commit_key);
         assert_eq!(valid_space_name(" Acme-2 ").unwrap(), "acme-2");
         assert!(valid_space_name("../x").is_err() && valid_space_name("").is_err() && valid_space_name("-x").is_err());
@@ -3648,11 +3648,11 @@ mod tests {
         assert!(!l1.contains(':'));
         let l2 = both.encrypt("hola").unwrap();
         assert!(l2.starts_with("k2:"), "{l2}");
-        assert_eq!(both.decrypt(&l1).unwrap(), "hola", "con las dos se lee lo viejo");
+        assert_eq!(both.decrypt(&l1).unwrap(), "hola", "with both, the old one is read");
         assert_eq!(both.decrypt(&l2).unwrap(), "hola");
-        assert!(old.decrypt(&l2).unwrap_err().to_string().contains("k2"), "sin la nueva no se lee, y lo dice");
-        assert_eq!(old.decrypt(&format!("k1:{l1}")).unwrap(), "hola", "`k1:` también vale");
-        assert!(both.decrypt(&format!("x9:{l1}")).is_err(), "una etiqueta desconocida es de un formato futuro");
+        assert!(old.decrypt(&l2).unwrap_err().to_string().contains("k2"), "without the new one it isn't read, and it says so");
+        assert_eq!(old.decrypt(&format!("k1:{l1}")).unwrap(), "hola", "`k1:` works too");
+        assert!(both.decrypt(&format!("x9:{l1}")).is_err(), "an unknown label belongs to a future format");
         assert_eq!(Cipher::single(2, k2.clone()).file("pc"), both.file("pc"));
         assert_eq!(both.old_files("pc"), vec![old.file("pc")]);
     }

@@ -207,10 +207,10 @@ mod tests {
     #[test]
     fn from_cli_parses_kind_and_detail() {
         assert_eq!(from_cli("tested: cargo test").unwrap(), ev(EvidenceKind::Tested, "cargo test"));
-        let d = from_cli("doc:https://x.dev/a dice que sí").unwrap();
-        assert_eq!((d.url.as_deref(), d.detail.as_str()), (Some("https://x.dev/a"), "dice que sí"));
-        assert!(from_cli("guess:algo").is_err());
-        assert!(from_cli("sin tipo").is_err());
+        let d = from_cli("doc:https://x.dev/a says yes").unwrap();
+        assert_eq!((d.url.as_deref(), d.detail.as_str()), (Some("https://x.dev/a"), "says yes"));
+        assert!(from_cli("guess:something").is_err());
+        assert!(from_cli("no kind").is_err());
     }
 
     #[test]

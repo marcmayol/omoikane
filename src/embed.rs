@@ -216,7 +216,7 @@ fn build_trie(mut pieces: Vec<(Vec<u8>, u32)>) -> Vec<Node> {
             queue.push_back((h as u32, depth + 1, lo, hi));
         }
     }
-    assert!(nodes.len() < NONE as usize, "el trie no cabe en 32 bits");
+    assert!(nodes.len() < NONE as usize, "the trie doesn't fit in 32 bits");
     // Margin so that `base + byte` never goes past the array.
     nodes.resize(nodes.len() + 256, FREE);
     nodes

@@ -75,7 +75,7 @@ pub fn package_manager(exe: &Path) -> Option<&'static str> {
         ("/scoop/", "Scoop"),
         ("/nix/store/", "Nix"),
         ("/snap/", "snap"),
-        ("/usr/bin/", "el sistema"),
+        ("/usr/bin/", if crate::lang::is_spanish() { "el sistema" } else { "the system" }),
         // Built right here (`cargo build`, the tests): never replaced.
         ("/target/debug/", "cargo build"),
         ("/target/release/", "cargo build"),
@@ -370,7 +370,7 @@ mod tests {
         assert!(should_upgrade("0.13.0", "v0.13.1"));
         assert!(!should_upgrade("0.13.0", "0.13.0"));
         assert!(!should_upgrade("0.14.0", "0.13.9"));
-        assert!(!should_upgrade("0.13.0", "1.0.0"), "otra versión mayor, a mano");
+        assert!(!should_upgrade("0.13.0", "1.0.0"), "another major version, by hand");
         assert!(!should_upgrade("0.13.0", "basura"));
     }
 
@@ -378,7 +378,7 @@ mod tests {
     fn managers() {
         assert_eq!(package_manager(Path::new("C:\\Users\\a\\.cargo\\bin\\omoi.exe")), Some("cargo"));
         assert_eq!(package_manager(Path::new("/opt/homebrew/bin/omoi")), Some("Homebrew"));
-        assert_eq!(package_manager(Path::new("/usr/bin/omoi")), Some("el sistema"));
+        assert_eq!(package_manager(Path::new("/usr/bin/omoi")), Some("the system"));
         assert_eq!(package_manager(Path::new("C:\\Users\\a\\AppData\\Local\\Programs\\omoikane\\omoi.exe")), None);
         assert_eq!(package_manager(Path::new("/home/a/.local/bin/omoi")), None);
         assert_eq!(package_manager(Path::new("/home/a/.omoikane/bin/omoi")), None);
@@ -395,26 +395,26 @@ mod tests {
         let hex: String = pair.public_key().as_ref().iter().map(|b| format!("{b:02x}")).collect();
         // SAFETY (tests): only this test touches the environment variables.
         unsafe { std::env::set_var("OMOIKANE_UPDATE_KEY", &hex) };
-        let data = b"binario nuevo";
+        let data = b"new binary";
         let sum: String = Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect();
-        let sums = format!("{sum}  omoi-x.zip\n0000  otro.tar.gz\n");
+        let sums = format!("{sum}  omoi-x.zip\n0000  other.tar.gz\n");
         let signature = pair.sign(sums.as_bytes());
         assert!(verify(sums.as_bytes(), signature.as_ref(), "omoi-x.zip", data).is_ok());
-        assert!(verify(sums.as_bytes(), signature.as_ref(), "omoi-x.zip", b"otro binario").is_err(), "suma distinta");
-        assert!(verify(sums.replace("otro", "Otro").as_bytes(), signature.as_ref(), "omoi-x.zip", data).is_err(), "sumas cambiadas tras firmar");
-        assert!(verify(sums.as_bytes(), signature.as_ref(), "no-esta.zip", data).is_err());
+        assert!(verify(sums.as_bytes(), signature.as_ref(), "omoi-x.zip", b"other binary").is_err(), "different sum");
+        assert!(verify(sums.replace("other", "Other").as_bytes(), signature.as_ref(), "omoi-x.zip", data).is_err(), "sums changed after signing");
+        assert!(verify(sums.as_bytes(), signature.as_ref(), "not-there.zip", data).is_err());
         unsafe { std::env::remove_var("OMOIKANE_UPDATE_KEY") };
     }
 
     #[test]
     fn replaces_and_keeps_the_old_one_aside() {
-        let d = crate::common::TempDir::new("reemplazar");
+        let d = crate::common::TempDir::new("replace");
         let exe = d.join(if cfg!(windows) { "omoi.exe" } else { "omoi" });
-        let new = d.join("nuevo");
-        std::fs::write(&exe, "viejo").unwrap();
-        std::fs::write(&new, "nuevo").unwrap();
+        let new = d.join("new");
+        std::fs::write(&exe, "old").unwrap();
+        std::fs::write(&new, "new").unwrap();
         replace(&exe, &new).unwrap();
-        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "nuevo");
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
     }
 
     #[test]

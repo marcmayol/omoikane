@@ -680,7 +680,7 @@ fn search_in_service(gemma: &Gemma, b: &SearchRequest) -> Result<Similar> {
         let i = Index::load(&c)?;
         ix.insert(path.clone(), (c, i));
     }
-    let (c, i) = ix.get_mut(&path).expect("recién puesto");
+    let (c, i) = ix.get_mut(&path).expect("just inserted");
     if fingerprint(c)? != i.fingerprint {
         *i = Index::load(c)?;
     }

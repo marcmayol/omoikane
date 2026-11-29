@@ -422,7 +422,7 @@ mod tests {
     }
 
     fn test_folder(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("omoi-modelos-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("omoi-models-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
     }
@@ -434,10 +434,10 @@ mod tests {
             let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n0123456789");
             let _ = s.flush();
         })]);
-        let d = test_folder("cuerpo");
+        let d = test_folder("body");
         let start = std::time::Instant::now();
         let e = download_files_with(&base, &["config.json"], &d, &mut |_| {}, fast()).unwrap_err();
-        assert!(start.elapsed() < Duration::from_secs(4), "tardó {:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(4), "took {:?}", start.elapsed());
         let e = format!("{e:#}");
         assert!(e.contains("config.json") && (e.contains("stalled") || e.contains("colgó")), "{e}");
         assert!(!d.join("config.json").exists() && !d.join("config.json.part").exists());
@@ -458,7 +458,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(300));
             }
         })]);
-        let d = test_folder("lenta");
+        let d = test_folder("slow");
         let start = std::time::Instant::now();
         download_files_with(&base, &["config.json"], &d, &mut |_| {}, fast()).unwrap();
         assert!(start.elapsed() >= Duration::from_secs(2), "{:?}", start.elapsed());
@@ -471,10 +471,10 @@ mod tests {
     fn a_server_that_never_answers_gives_a_clear_error() {
         // Accepts the connection and never answers.
         let base = server(vec![Box::new(|_| {})]);
-        let d = test_folder("respuesta");
+        let d = test_folder("answer");
         let start = std::time::Instant::now();
         let e = download_files_with(&base, &["config.json"], &d, &mut |_| {}, fast()).unwrap_err();
-        assert!(start.elapsed() < Duration::from_secs(4), "tardó {:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(4), "took {:?}", start.elapsed());
         let e = format!("{e:#}");
         assert!(e.contains("127.0.0.1") && (e.contains("in time") || e.contains("a tiempo")), "{e}");
         assert!(!d.join("config.json").exists() && !d.join("config.json.part").exists());
@@ -483,10 +483,10 @@ mod tests {
 
     #[test]
     fn light_model_checksums() {
-        let d = test_folder("sumas");
+        let d = test_folder("sums");
         std::fs::create_dir_all(&d).unwrap();
         for (f, _) in CHECKSUMS {
-            std::fs::write(d.join(f), b"no es el modelo").unwrap();
+            std::fs::write(d.join(f), b"not the model").unwrap();
         }
         let e = format!("{:#}", check_sums(&d, &CHECKSUMS).unwrap_err());
         assert!(e.contains("SHA-256"), "{e}");

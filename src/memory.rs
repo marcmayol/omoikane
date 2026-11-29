@@ -2203,7 +2203,7 @@ mod tests {
     /// the same order, as reading them one by one through the index.
     #[test]
     fn all_same_as_through_the_index() {
-        let dir = crate::common::TempDir::new("todas-paralelo");
+        let dir = crate::common::TempDir::new("all-parallel");
         let mut db = crate::db::open(&dir.join("o.db")).unwrap();
         db.execute_batch("PRAGMA synchronous = OFF").unwrap();
         let p = dir.join("p");
@@ -2212,7 +2212,7 @@ mod tests {
         for i in 0..300 {
             let project = if i % 3 == 0 { String::new() } else { key.clone() };
             let kind = Some(if i % 4 == 0 { Kind::Decision } else { Kind::Fact });
-            save(&mut db, NewMemory { project, kind, title: format!("memoria {i}"), content: format!("lo que dice la {i}"), ..Default::default() }, None).unwrap();
+            save(&mut db, NewMemory { project, kind, title: format!("memory {i}"), content: format!("what number {i} says"), ..Default::default() }, None).unwrap();
         }
         // Date ties (the id decides) and an `n` far from the others, so it is read in chunks.
         db.execute_batch(
@@ -2225,12 +2225,12 @@ mod tests {
             for kind in [None, Some(Kind::Decision)] {
                 let kind_filter = if kind.is_some() { "m.kind = ?1" } else { "?1 IS NULL" };
                 let sql = format!("SELECT {COLUMNS} FROM memory m WHERE {} AND {kind_filter}", scope.sql());
-                assert!(in_parallel(&db, &sql, kind).is_some(), "por trozos");
+                assert!(in_parallel(&db, &sql, kind).is_some(), "in chunks");
                 let by_index = json(recent(&db, &scope, kind, 1_000).unwrap());
                 assert!(by_index.len() > 50);
                 assert_eq!(json(recent(&db, &scope, kind, usize::MAX >> 1).unwrap()), by_index);
                 db.execute_batch("BEGIN").unwrap();
-                assert!(in_parallel(&db, &sql, kind).is_none(), "en una transacción, no");
+                assert!(in_parallel(&db, &sql, kind).is_none(), "not inside a transaction");
                 assert_eq!(json(recent(&db, &scope, kind, usize::MAX >> 1).unwrap()), by_index);
                 db.execute_batch("ROLLBACK").unwrap();
             }

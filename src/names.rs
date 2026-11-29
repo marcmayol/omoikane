@@ -479,12 +479,12 @@ mod tests {
 
     #[test]
     fn one_letter_apart() {
-        assert_eq!(similarity("Omoikane", "Omoikae"), Some(Similarity::OneLetter), "una de menos");
-        assert_eq!(similarity("Omoikane", "Onmoikane"), Some(Similarity::OneLetter), "una de más");
-        assert_eq!(similarity("Tokimichi", "tokimicho"), Some(Similarity::OneLetter), "una cambiada");
-        assert_eq!(similarity("Troba", "trova"), None, "con menos de 6 letras, no");
-        assert_eq!(similarity("Tokimichi", "tokimichi-web"), None, "un nombre dentro de otro no es parecido");
-        assert_eq!(similarity("Omoikane", "Omokiane"), None, "dos letras cambiadas de sitio son dos");
+        assert_eq!(similarity("Omoikane", "Omoikae"), Some(Similarity::OneLetter), "one letter fewer");
+        assert_eq!(similarity("Omoikane", "Onmoikane"), Some(Similarity::OneLetter), "one letter more");
+        assert_eq!(similarity("Tokimichi", "tokimicho"), Some(Similarity::OneLetter), "one letter changed");
+        assert_eq!(similarity("Troba", "trova"), None, "not with fewer than 6 letters");
+        assert_eq!(similarity("Tokimichi", "tokimichi-web"), None, "a name inside another is not similar");
+        assert_eq!(similarity("Omoikane", "Omokiane"), None, "two swapped letters count as two");
         assert!(!one_letter_apart_normalized("abc", "abc"));
         assert!(one_letter_apart_normalized("abcdef", "abcdefg"));
         assert!(one_letter_apart_normalized("xabcdef", "abcdef"));
@@ -497,10 +497,10 @@ mod tests {
         assert!(is_temp_folder("/tmp/x"));
         assert!(!is_temp_folder(r"D:\Omoikane"));
         assert!(!is_temp_folder(""));
-        let t = std::env::temp_dir().join("algo");
+        let t = std::env::temp_dir().join("something");
         assert!(is_temp_folder(&t.to_string_lossy()));
         // And as a project's path arrives: canonical (on Windows, with the long name).
-        let d = crate::common::TempDir::new("temporal");
+        let d = crate::common::TempDir::new("temporary");
         assert!(is_temp_folder(&project::of_dir(&d).unwrap()));
     }
 }

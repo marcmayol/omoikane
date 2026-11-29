@@ -506,7 +506,7 @@ impl Server {
     }
 
     fn model(&self) -> Result<Option<Arc<Model>>> {
-        let mut m = self.model.lock().expect("modelo");
+        let mut m = self.model.lock().expect("model");
         if m.is_none() {
             *m = models::open_current()?.map(Arc::new);
         }

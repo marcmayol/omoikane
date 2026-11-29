@@ -1298,7 +1298,7 @@ mod tests {
     /// that says «qatar» (before, the first one containing it was taken).
     #[test]
     fn a_leaks_field_is_by_words() {
-        let t = crate::common::TempDir::new("oficios-campo");
+        let t = crate::common::TempDir::new("trades-field");
         let db = crate::db::open(&t.join("o.db")).unwrap();
         crate::project::create_space(&db, "QA").unwrap();
         let fields = vec![("title", "Vuelos a Qatar".to_string()), ("content", "Lo vimos en QA ayer.".to_string())];
@@ -1333,7 +1333,7 @@ mod tests {
 
     #[test]
     fn detects_by_files() {
-        let t = crate::common::TempDir::new("oficios-detecta");
+        let t = crate::common::TempDir::new("trades-detect");
         let root = t.to_path_buf();
         let write = |r: &str, c: &str| {
             let p = root.join(r);
@@ -1349,46 +1349,46 @@ mod tests {
         write("web/sub/deep/Cargo.toml", "");
         assert_eq!(detect(&root), ["android", "node", "web"]);
         // Gradle without Android: JVM.
-        let t2 = crate::common::TempDir::new("oficios-jvm");
+        let t2 = crate::common::TempDir::new("trades-jvm");
         std::fs::write(t2.join("build.gradle"), "plugins { id 'java' }").unwrap();
         assert_eq!(detect(&t2), ["jvm"]);
         // A WordPress theme and a plugin.
-        let t3 = crate::common::TempDir::new("oficios-wp");
+        let t3 = crate::common::TempDir::new("trades-wp");
         std::fs::write(t3.join("style.css"), "/*\nTheme Name: Acme\n*/").unwrap();
         std::fs::write(t3.join("functions.php"), "<?php").unwrap();
         assert_eq!(detect(&t3), ["php", "wordpress"]);
-        let t4 = crate::common::TempDir::new("oficios-wp-plugin");
+        let t4 = crate::common::TempDir::new("trades-wp-plugin");
         std::fs::write(t4.join("mi-plugin.php"), "<?php\n/**\n * Plugin Name: Mi plugin\n */").unwrap();
         assert_eq!(detect(&t4), ["php", "wordpress"]);
         // React Native is not web.
-        let t5 = crate::common::TempDir::new("oficios-rn");
+        let t5 = crate::common::TempDir::new("trades-rn");
         std::fs::write(t5.join("package.json"), r#"{"dependencies":{"react":"18","react-native":"0.76"}}"#).unwrap();
         assert_eq!(detect(&t5), ["node", "react-native"]);
         // Electron with React: desktop, not web.
-        let t7 = crate::common::TempDir::new("oficios-electron");
+        let t7 = crate::common::TempDir::new("trades-electron");
         std::fs::write(t7.join("package.json"), r#"{"dependencies":{"react":"18"},"devDependencies":{"Electron":"30"}}"#).unwrap();
         std::fs::write(t7.join("vite.config.ts"), "").unwrap();
         assert_eq!(detect(&t7), ["escritorio-node", "node"]);
         // A Claude Code plugin in Rust (Omoikane), and an Alexa skill.
-        let t8 = crate::common::TempDir::new("oficios-plugin");
+        let t8 = crate::common::TempDir::new("trades-plugin");
         std::fs::create_dir_all(t8.join(".claude-plugin")).unwrap();
         std::fs::write(t8.join(".claude-plugin").join("plugin.json"), "{}").unwrap();
         std::fs::write(t8.join("Cargo.toml"), "").unwrap();
         assert_eq!(detect(&t8), ["plugin-claude", "rust"]);
-        let t9 = crate::common::TempDir::new("oficios-alexa");
+        let t9 = crate::common::TempDir::new("trades-alexa");
         std::fs::create_dir_all(t9.join("skill-package")).unwrap();
         std::fs::create_dir_all(t9.join("hooks")).unwrap();
         std::fs::write(t9.join("hooks").join("hooks.json"), "{}").unwrap();
         assert_eq!(detect(&t9), ["alexa", "plugin-claude"]);
         // Nothing to detect.
-        let t6 = crate::common::TempDir::new("oficios-nada");
-        std::fs::write(t6.join("notas.md"), "x").unwrap();
+        let t6 = crate::common::TempDir::new("trades-none");
+        std::fs::write(t6.join("notes.md"), "x").unwrap();
         assert!(detect(&t6).is_empty());
     }
 
     #[test]
     fn with_many_subfolders_always_looks_at_the_same() {
-        let t = crate::common::TempDir::new("oficios-subcarpetas");
+        let t = crate::common::TempDir::new("trades-subfolders");
         // 70 subfolders: the first 60 in alphabetical order are looked at, created in whatever order.
         for i in (0..70).rev() {
             std::fs::create_dir_all(t.join(format!("m{i:02}"))).unwrap();
@@ -1406,9 +1406,9 @@ mod tests {
 
     #[test]
     fn detected_is_cached_until_the_files_change() {
-        let t = crate::common::TempDir::new("oficios-guardado");
+        let t = crate::common::TempDir::new("trades-saved");
         // The database, outside the folder being looked at (its files change).
-        let tb = crate::common::TempDir::new("oficios-guardado-db");
+        let tb = crate::common::TempDir::new("trades-saved-db");
         let db = crate::db::open(&tb.join("o.db")).unwrap();
         let gradle = t.join("build.gradle");
         std::fs::write(&gradle, "plugins { id 'com.android.application' }").unwrap();
@@ -1417,10 +1417,10 @@ mod tests {
         let key = format!("{DETECTED_KEY}7");
         let v: String = db.query_row("SELECT v FROM meta WHERE k = ?1", [&key], |row| row.get(0)).unwrap();
         let (signature, _) = v.split_once('\t').unwrap();
-        db.execute("UPDATE meta SET v = ?2 WHERE k = ?1", params![key, format!("{signature}\t[\"guardado\"]")]).unwrap();
-        assert_eq!(detect_cached(&db, 7, &t), ["guardado"]);
+        db.execute("UPDATE meta SET v = ?2 WHERE k = ?1", params![key, format!("{signature}\t[\"saved\"]")]).unwrap();
+        assert_eq!(detect_cached(&db, 7, &t), ["saved"]);
         // The file changes (its size or date): it is read again.
-        std::fs::write(&gradle, "plugins { id 'java' } // sin el otro").unwrap();
+        std::fs::write(&gradle, "plugins { id 'java' } // without the other one").unwrap();
         assert_eq!(detect_cached(&db, 7, &t), ["jvm"]);
         // A new file too.
         std::fs::write(t.join("Cargo.toml"), "").unwrap();
@@ -1441,9 +1441,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn does_not_read_what_is_in_the_cloud() {
-        let t = crate::common::TempDir::new("oficios-nube");
+        let t = crate::common::TempDir::new("trades-cloud");
         // The database, outside the folder being looked at (its files change).
-        let tb = crate::common::TempDir::new("oficios-nube-db");
+        let tb = crate::common::TempDir::new("trades-cloud-db");
         let db = crate::db::open(&tb.join("o.db")).unwrap();
         let gradle = t.join("build.gradle");
         std::fs::write(&gradle, "plugins { id 'com.android.application' }").unwrap();

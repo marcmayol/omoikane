@@ -290,8 +290,9 @@ pub fn plan(agent: &str) -> Result<Vec<FileChange>> {
             let plugin = d.join("plugins").join("omoikane.ts");
             let new_plugin = opencode_plugin(&omoi);
             let current = std::fs::read_to_string(&plugin).ok();
-            // Only if there's none or it's an earlier one from Omoikane (it carries its header): someone else's isn't touched.
-            if current.as_deref().is_none_or(|t| t.starts_with("// Omoikane: recall automático en OpenCode") && t != new_plugin) {
+            // Only if there's none or it's an earlier one from Omoikane (it carries its header, in English or, as
+            // earlier versions wrote it, in Spanish): someone else's isn't touched.
+            if current.as_deref().is_none_or(|t| (t.starts_with("// Omoikane: automatic recall in OpenCode") || t.starts_with("// Omoikane: recall automático en OpenCode")) && t != new_plugin) {
                 v.push(FileChange { file: plugin, what: tr!("plugin: recall on each prompt and setting aside at the end", "plugin: recall en cada mensaje y apartar al cerrar"), content: new_plugin, delete: false });
             }
             if let Some(c) = with_instructions(&d.join("AGENTS.md"))? {
@@ -623,27 +624,27 @@ fn toml_string(s: &str) -> String {
 /// have their own format) and changing the text in `chat.message` no longer reaches the model.
 fn opencode_plugin(omoi: &str) -> String {
     format!(
-        r#"// Omoikane: recall automático en OpenCode. Lo creó `omoi setup opencode`; bórralo para quitarlo.
+        r#"// Omoikane: automatic recall in OpenCode. Created by `omoi setup opencode`; delete it to remove it.
 const OMOI = {omoi:?}
-const pendiente = new Map()
+const pending = new Map()
 
-// 7.5: al quedarse la sesión parada (como mucho una vez cada 10 min) y al compactar, la conversación
-// pasa a `omoi recall --session-end` como JSONL neutro ({{role, text}}), para apartar lo que valga.
-const apartadas = new Map()
-async function apartar($, client, directory, id) {{
+// 7.5: when the session goes idle (at most once every 10 min) and when it is compacted, the conversation
+// goes to `omoi recall --session-end` as neutral JSONL ({{role, text}}), to set aside what is worth it.
+const setAside = new Map()
+async function setAsideSession($, client, directory, id) {{
   try {{
     const r = await client.session.messages({{ path: {{ id }} }})
-    const mensajes = Array.isArray(r) ? r : (r?.data ?? [])
-    const lineas = mensajes.map((m) => JSON.stringify({{
+    const messages = Array.isArray(r) ? r : (r?.data ?? [])
+    const lines = messages.map((m) => JSON.stringify({{
       role: m.info?.role,
       text: (m.parts ?? []).filter((p) => p.type === "text" && !p.synthetic).map((p) => p.text).join("\n"),
     }}))
-    const fichero = `${{process.env.TEMP || process.env.TMPDIR || "/tmp"}}/omoikane-opencode-${{id}}.jsonl`
-    await Bun.write(fichero, lineas.join("\n"))
-    const evento = JSON.stringify({{ session_id: id, cwd: directory, transcript_path: fichero }})
-    await $`${{OMOI}} recall --session-end < ${{new Response(evento)}}`.quiet().nothrow()
+    const file = `${{process.env.TEMP || process.env.TMPDIR || "/tmp"}}/omoikane-opencode-${{id}}.jsonl`
+    await Bun.write(file, lines.join("\n"))
+    const event = JSON.stringify({{ session_id: id, cwd: directory, transcript_path: file }})
+    await $`${{OMOI}} recall --session-end < ${{new Response(event)}}`.quiet().nothrow()
   }} catch {{
-    // Lo peor es no apartar nada esta vez.
+    // The worst case is setting nothing aside this time.
   }}
 }}
 
@@ -651,33 +652,33 @@ export const Omoikane = async ({{ $, client, directory }}) => ({{
   event: async ({{ event }}) => {{
     const id = event?.properties?.sessionID ?? event?.properties?.info?.id
     if (!id) return
-    const ahora = Date.now()
-    if (event.type === "session.compacted" || (event.type === "session.idle" && ahora - (apartadas.get(id) ?? 0) > 10 * 60 * 1000)) {{
-      apartadas.set(id, ahora)
-      await apartar($, client, directory, id)
+    const now = Date.now()
+    if (event.type === "session.compacted" || (event.type === "session.idle" && now - (setAside.get(id) ?? 0) > 10 * 60 * 1000)) {{
+      setAside.set(id, now)
+      await setAsideSession($, client, directory, id)
     }}
   }},
   "chat.message": async (input, output) => {{
     const prompt = output.parts.filter((p) => p.type === "text" && !p.synthetic).map((p) => p.text).join(" ")
     if (!prompt.trim()) return
-    const evento = JSON.stringify({{ session_id: input.sessionID, cwd: directory, prompt }})
+    const event = JSON.stringify({{ session_id: input.sessionID, cwd: directory, prompt }})
     try {{
-      const salida = await $`${{OMOI}} recall < ${{new Response(evento)}}`.quiet().nothrow().text()
-      const contexto = salida.trim() ? JSON.parse(salida)?.hookSpecificOutput?.additionalContext : undefined
-      if (contexto) pendiente.set(input.sessionID, contexto)
-      else pendiente.delete(input.sessionID)
+      const out = await $`${{OMOI}} recall < ${{new Response(event)}}`.quiet().nothrow().text()
+      const context = out.trim() ? JSON.parse(out)?.hookSpecificOutput?.additionalContext : undefined
+      if (context) pending.set(input.sessionID, context)
+      else pending.delete(input.sessionID)
     }} catch {{
-      // Un recall que falla no debe estorbar al mensaje.
+      // A recall that fails must not get in the way of the message.
     }}
   }},
   "experimental.chat.system.transform": async (input, output) => {{
-    const contexto = input.sessionID && pendiente.get(input.sessionID)
-    // Vale para todas las peticiones del turno (OpenCode pide también el título de la sesión, y
-    // las vueltas con herramientas); el mensaje siguiente lo sustituye.
-    // Se junta al último bloque: con algunos proveedores, un bloque de sistema añadido aparte no le
-    // llegaba al modelo.
-    if (contexto && output.system.length) output.system[output.system.length - 1] += "\n\n" + contexto
-    else if (contexto) output.system.push(contexto)
+    const context = input.sessionID && pending.get(input.sessionID)
+    // It holds for every request of the turn (OpenCode also asks for the session title, and the
+    // rounds with tools); the next message replaces it.
+    // It is appended to the last block: with some providers, a system block added separately didn't
+    // reach the model.
+    if (context && output.system.length) output.system[output.system.length - 1] += "\n\n" + context
+    else if (context) output.system.push(context)
   }},
 }})
 "#

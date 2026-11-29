@@ -174,7 +174,7 @@ mod tests {
     /// A relative `OMOIKANE_HOME` is not valid; an absolute one, as is; `~/…`, from the home folder.
     #[test]
     fn home_absolute_or_with_tilde() {
-        assert_eq!(home_from("relativa/omoikane"), None);
+        assert_eq!(home_from("relative/omoikane"), None);
         assert_eq!(home_from(".omoikane"), None);
         let abs = std::env::temp_dir().join("omoi-casa");
         assert_eq!(home_from(&abs.to_string_lossy()), Some(abs));
