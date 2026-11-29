@@ -323,11 +323,40 @@ a.fl:hover, button.fl:hover { background: var(--panel2); }
 @media (max-width: 1100px) { .tres { grid-template-columns: repeat(2, minmax(0,1fr)); } }
 @media (max-width: 700px) { .tres { grid-template-columns: minmax(0,1fr); } .pan { padding: 18px 14px 30px; } }
 
+/* Graph (#/grafo) */
+.gr { display: grid; grid-template-columns: 230px minmax(0,1fr); height: 100%; }
+.gr.con-panel { grid-template-columns: 230px minmax(0,1fr) minmax(340px, 30%); }
+.gcv { position: relative; min-width: 0; min-height: 0; background: radial-gradient(ellipse at center, var(--bg2), var(--bg) 70%); }
+.gcv canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.gbar { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: color-mix(in srgb, var(--panel) 88%, transparent); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; backdrop-filter: blur(6px); }
+.gtime { flex: 1; min-width: 180px; display: flex; gap: 10px; align-items: center; font-size: 12.5px; color: var(--muted); }
+.gtime input { flex: 1; min-width: 80px; accent-color: var(--accent); }
+.gtime b { font: 500 12.5px var(--mono); color: var(--ink2); min-width: 92px; text-align: right; }
+.gtip { position: absolute; pointer-events: none; max-width: 340px; background: var(--panel); border: 1px solid var(--line2); border-radius: 9px; padding: 7px 10px; box-shadow: var(--shadow); font-size: 12.5px; display: flex; flex-direction: column; gap: 2px; z-index: 2; }
+.gtip[hidden] { display: none; }
+.gtip b { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; } .gtip span { color: var(--muted); display: flex; gap: 6px; align-items: center; }
+.gvacio { position: absolute; top: 40%; left: 0; right: 0; text-align: center; }
+.gnote { color: var(--faint); font-size: 12px; padding: 4px 8px; margin: 6px 0 0; }
+.gmin { display: block; color: var(--muted); font-size: 12px; padding: 6px 8px 0; }
+.gmin select { margin-top: 4px; }
+.gsh { width: 12px; height: 12px; flex: none; }
+.gsh .p { fill: var(--accent); } .gsh .t { fill: var(--glow); } .gsh .g { fill: var(--panel); stroke: var(--muted); stroke-width: 1.4; } .gsh .f { fill: var(--panel); stroke: var(--faint); stroke-width: 1.4; } .gsh .w { fill: var(--panel); stroke: var(--accent); stroke-width: 1.4; }
+.gr .panel .gsub { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.gr .panel .gfull { font-size: 12px; color: var(--faint); overflow-wrap: anywhere; }
+.glist { display: flex; flex-direction: column; gap: 6px; }
+.glist .mc .t { display: flex; gap: 6px; align-items: baseline; }
+.grafo .lb { display: flex; gap: 10px; align-items: baseline; }
+.grafo .ga { margin-left: auto; text-transform: none; letter-spacing: 0; font: 500 12px var(--sans); color: var(--muted); text-decoration: none; }
+.grafo .ga:hover { color: var(--accent); }
 #aviso { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 13px; z-index: 9; }
 
 @media (max-width: 900px) {
   body { overflow: auto; height: auto; }
-  .mem, .pp, .pp.con-panel { grid-template-columns: minmax(0,1fr); height: auto; }
+  .mem, .pp, .pp.con-panel, .gr, .gr.con-panel { grid-template-columns: minmax(0,1fr); height: auto; }
+  .gcv { height: 72vh; }
+  .gbar { left: 8px; right: 8px; bottom: 8px; }
+  .gtime { order: -1; flex-basis: 100%; }
+  .gtime span { white-space: nowrap; }
   .rail { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
   .feed { padding: 14px 14px 30px; overflow: visible; }
   .day { grid-template-columns: 1fr; }
@@ -346,7 +375,7 @@ a.fl:hover, button.fl:hover { background: var(--panel2); }
 <body>
 <header class="bar">
   <a class="brand" href="#/"><img src="/icono.png" alt=""><span class="word"><span class="kj">思兼</span>Omoikane</span></a>
-  <nav class="nav"><a id="nav-mem" href="#/"></a><a id="nav-pj" href="#/proyectos"></a><a id="nav-pan" href="#/panorama"></a><a id="nav-rev" href="#/revisar"><span></span><span class="cuenta" hidden></span></a><a id="nav-con" href="#/contradicciones"><span></span><span class="cuenta" hidden></span></a><a id="nav-pap" href="#/papelera"><span></span><span class="cuenta neutra" hidden></span></a></nav>
+  <nav class="nav"><a id="nav-mem" href="#/"></a><a id="nav-pj" href="#/proyectos"></a><a id="nav-gr" href="#/grafo"></a><a id="nav-pan" href="#/panorama"></a><a id="nav-rev" href="#/revisar"><span></span><span class="cuenta" hidden></span></a><a id="nav-con" href="#/contradicciones"><span></span><span class="cuenta" hidden></span></a><a id="nav-pap" href="#/papelera"><span></span><span class="cuenta neutra" hidden></span></a></nav>
   <label class="search"><input id="q" type="search" autocomplete="off"><span class="kbd">/</span></label>
   <span class="pill alc" id="alcance" hidden><span class="dot"></span><span></span></span>
   <span class="pill" id="sync" hidden><span class="dot"></span><span></span></span>
@@ -399,6 +428,16 @@ const T = ES ? {
     nadaOlv: 'Nada lleva tanto tiempo sin tocarse.', verRev: 'Ver en Revisar', verTodas: n => `y ${n} más`, sinEspacio: 'Sin espacio', sinEspacioSub: 'Proyectos que no son de ningún cliente.',
     global: n => `Además hay ${n} memoria${n === 1 ? '' : 's'} global${n === 1 ? '' : 'es'}, que no son de ningún cliente y no salen aquí.`, nada: 'Todavía no hay nada en ningún espacio.'
   },
+  gr: {
+    nav: 'Grafo', titulo: 'Grafo de la memoria', tipos: 'Tipo', nodos: 'Nodos', hubs: { project: 'Proyectos', trade: 'Oficios', tag: 'Etiquetas', file: 'Ficheros', web: 'Webs y repos' },
+    minimo: 'Etiquetas, ficheros y webs de al menos', minN: n => `${n} memoria${n === 1 ? '' : 's'}`, aisladas: 'Ocultar las que no se conectan',
+    tiempo: 'En el tiempo', tiempoT: 'Muestra las memorias que ya existían ese día. Su texto es el de hoy: lo de antes está en el historial de cada una.', hoy: 'hoy', play: 'Ver cómo ha crecido', pausa: 'Pausa', encajar: 'Encajar',
+    cuenta: (m, n, e) => `${m} memoria${m === 1 ? '' : 's'} · ${n} nodos · ${e} líneas`, busqueda: q => `Solo lo que encuentra «${q}».`, vacio: 'Nada que dibujar con estos filtros.',
+    abrir: 'Abrir en su proyecto', verMemorias: 'Ver en Memorias', verProyecto: 'Ir al proyecto', deN: n => `${n} memoria${n === 1 ? '' : 's'}`,
+    ayuda: 'Arrastra para moverte y usa la rueda para acercarte. Un clic en un nodo enciende sus conexiones; doble clic en una memoria la abre.',
+    tipoNodo: { project: 'proyecto', trade: 'oficio', tag: 'etiqueta', file: 'fichero', repo: 'repositorio', site: 'web' }, abrirGrafo: 'Abrir en el grafo'
+  },
+  comparten: 'Comparten ficheros o webs',
   guardarComo: 'Guardar como memoria', dejar: 'Descartar', enlaza: 'Enlaza con', laEnlazan: 'La enlazan', conexiones: 'Conexiones', kindCand: { decision: 'decisión', preference: 'preferencia', milestone: 'hito', subagent: 'subagente', recipe: 'receta' },
   quienDijo: a => { const q = a.author === 'user' ? 'tú' : a.author.startsWith('agent:') ? `el agente (${a.author.slice(6)})` : a.author === 'agent' ? 'el agente' : a.author; const via = a.via > 1 ? ` · pasando por ${a.via - 1} memoria${a.via > 2 ? 's' : ''} más` : ''; return (q ? `Lo dijo ${q}` : 'Sin autor') + (a.reason ? `: «${a.reason}»` : '') + via; },
   tipos: { secret: ['Secretos', 'Llevan algo que parece una clave, un token o una contraseña (se guardaron antes de la 0.19.0 o con OMOIKANE_REDACT=0). «Redactar» lo cambia por [redacted:<tipo>], también en su historial.'], review_date: ['Ha llegado su fecha', 'Al guardarlas se les puso una fecha de revisión (etiqueta review:AAAA-MM-DD): un token que caduca, una oferta, un plan con día. Mira si siguen valiendo; «Está bien así» la da por revisada.'], superseded: ['Sustituidas', 'El agente dijo que otra memoria las sustituye: si es así, olvida la vieja.'], contradicts: ['Se contradicen', 'El agente vio que dicen cosas distintas y no supo cuál vale.'], due: ['Toca revisarlas', 'Hace tiempo que no se tocan: decisiones y recetas a los 120 días, hechos y trampas a los 180. «Está bien así» vuelve a poner el reloj a cero.'], outdated: ['Pueden estar desfasadas', 'Otra memoria más nueva del mismo tema dice algo distinto.'], trade_duplicate: ['Memorias de oficio repetidas', 'Dos memorias del mismo oficio dicen lo mismo (lo mismo promovido desde dos clientes, por ejemplo). Júntalas con «Juntar», u olvida una; «Está bien así» las da por distintas.'], broken_link: ['Enlaces rotos', 'Tienen un [[enlace]] que no lleva a ninguna memoria.'], stale_status: ['Estados que se han quedado atrás', 'El proyecto ha cambiado después y hace días que no se tocan.'], code_drift: ['El código ha cambiado debajo', 'Los ficheros de los que hablan (sus rutas y los que nombran) han cambiado mucho desde que se escribieron o se revisaron: al menos la mitad de sus líneas según git, o en 5 sesiones fuera de git. Mira si siguen siendo verdad; «Está bien así» la da por revisada hasta que vuelvan a cambiar.'], broken_path: ['Rutas que ya no existen', 'La memoria apunta a ficheros que ya no están en este equipo.'], unused: ['Nunca se usan', 'Hace más de un mes que existen y el agente no las ha recibido ni buscado nunca.'], too_long: ['Demasiado largas', 'El recall solo lee los primeros 6.000 caracteres: conviene partirlas en varias.'] },
@@ -447,6 +486,16 @@ const T = ES ? {
     nadaOlv: 'Nothing has gone that long untouched.', verRev: 'Open Review', verTodas: n => `and ${n} more`, sinEspacio: 'No space', sinEspacioSub: 'Projects that belong to no client.',
     global: n => `There ${n === 1 ? 'is' : 'are'} also ${n} global memor${n === 1 ? 'y' : 'ies'}, which belong to no client and are not shown here.`, nada: 'Nothing in any space yet.'
   },
+  gr: {
+    nav: 'Graph', titulo: 'Memory graph', tipos: 'Kind', nodos: 'Nodes', hubs: { project: 'Projects', trade: 'Trades', tag: 'Tags', file: 'Files', web: 'Sites and repos' },
+    minimo: 'Tags, files and sites with at least', minN: n => `${n} memor${n === 1 ? 'y' : 'ies'}`, aisladas: 'Hide the unconnected ones',
+    tiempo: 'Over time', tiempoT: 'Shows the memories that already existed that day. Their text is today\'s: what it was before is in the history of each one.', hoy: 'today', play: 'Watch it grow', pausa: 'Pause', encajar: 'Fit',
+    cuenta: (m, n, e) => `${m} memor${m === 1 ? 'y' : 'ies'} · ${n} nodes · ${e} lines`, busqueda: q => `Only what “${q}” finds.`, vacio: 'Nothing to draw with these filters.',
+    abrir: 'Open in its project', verMemorias: 'See in Memories', verProyecto: 'Go to the project', deN: n => `${n} memor${n === 1 ? 'y' : 'ies'}`,
+    ayuda: 'Drag to move around and use the wheel to zoom. Click a node to light up its connections; double-click a memory to open it.',
+    tipoNodo: { project: 'project', trade: 'trade', tag: 'tag', file: 'file', repo: 'repository', site: 'website' }, abrirGrafo: 'Open in the graph'
+  },
+  comparten: 'Share files or sites',
   guardarComo: 'Save as a memory', dejar: 'Drop', enlaza: 'Links to', laEnlazan: 'Linked from', conexiones: 'Connections', kindCand: { decision: 'decision', preference: 'preference', milestone: 'milestone', subagent: 'subagent', recipe: 'recipe' },
   quienDijo: a => { const q = a.author === 'user' ? 'you' : a.author.startsWith('agent:') ? `the agent (${a.author.slice(6)})` : a.author === 'agent' ? 'the agent' : a.author; const via = a.via > 1 ? ` · through ${a.via - 1} more memor${a.via > 2 ? 'ies' : 'y'}` : ''; return (q ? `Said by ${q}` : 'No author') + (a.reason ? `: “${a.reason}”` : '') + via; },
   tipos: { secret: ['Secrets', 'They hold something that looks like a key, a token or a password (saved before 0.19.0 or with OMOIKANE_REDACT=0). "Redact" replaces it with [redacted:<type>], in their history too.'], review_date: ['Review date reached', 'They were saved with a review date (tag review:YYYY-MM-DD): a token that expires, an offer, a plan with a day. Check they still hold; "It\'s fine as it is" marks them reviewed.'], superseded: ['Superseded', 'The agent said another memory replaces them: if so, forget the old one.'], contradicts: ['They disagree', 'The agent saw they say different things and could not tell which holds.'], due: ['Due for review', 'Untouched for a while: decisions and procedures after 120 days, facts and gotchas after 180. "It\'s fine as it is" restarts the clock.'], outdated: ['May be outdated', 'A newer memory on the same subject says something different.'], trade_duplicate: ['Duplicated trade memories', 'Two memories of the same trade say the same thing (the same promoted from two clients, for instance). Merge them with "Merge", or forget one; "It\'s fine as it is" marks them as different.'], broken_link: ['Broken links', 'They have a [[link]] that leads to no memory.'], stale_status: ['Status left behind', 'The project changed afterwards and they have not been touched in days.'], code_drift: ['Code changed under them', 'The files they talk about (their paths and the ones they name) changed a lot since they were written or checked: at least half their lines according to git, or in 5 sessions outside git. Check they still hold; "It\'s fine as it is" marks them checked until the files change again.'], broken_path: ['Paths that no longer exist', 'The memory points at files that are no longer on this computer.'], unused: ['Never used', 'Over a month old and the agent has never received or searched them.'], too_long: ['Too long', 'Recall only reads the first 6,000 characters: consider splitting them.'] },
@@ -731,7 +780,7 @@ async function loadSync() {
   } catch (e) { /* no server: nothing to show */ }
 }
 
-/* ---------- Routes: #/ (memories), #/proyectos, #/revisar, #/contradicciones, #/papelera, #/proyecto/<folder>, #/memoria/<id> ---------- */
+/* ---------- Routes: #/ (memories), #/proyectos, #/grafo[/<folder>], #/revisar, #/contradicciones, #/papelera, #/proyecto/<folder>, #/memoria/<id> ---------- */
 function route() {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
   if (h.startsWith('memoria/')) return { vista: 'memoria', id: h.slice('memoria/'.length) };
@@ -740,6 +789,8 @@ function route() {
   if (h === 'contradicciones') return { vista: 'contradicciones' };
   if (h === 'papelera') return { vista: 'papelera' };
   if (h === 'panorama') return { vista: 'panorama' };
+  if (h === 'grafo') return { vista: 'grafo' };
+  if (h.startsWith('grafo/')) return { vista: 'grafo', p: h.slice('grafo/'.length) === '@global' ? '' : h.slice('grafo/'.length) };
   if (h.startsWith('proyecto/')) return { vista: 'proyecto', p: h.slice('proyecto/'.length) === '@global' ? '' : h.slice('proyecto/'.length) };
   return { vista: 'memorias' };
 }
@@ -753,6 +804,8 @@ function render() {
   $('nav-con').setAttribute('aria-current', r.vista === 'contradicciones' ? 'page' : 'false');
   $('nav-pap').setAttribute('aria-current', r.vista === 'papelera' ? 'page' : 'false');
   $('nav-pan').setAttribute('aria-current', r.vista === 'panorama' ? 'page' : 'false');
+  $('nav-gr').setAttribute('aria-current', r.vista === 'grafo' ? 'page' : 'false');
+  if (r.vista !== 'grafo' && graph) { cancelAnimationFrame(graph.raf); graphStopPlay(); graph = null; }
   $('q').placeholder = r.vista === 'proyecto' ? T.buscarEn(displayName(r.p)) : T.buscar;
   // Review and Trash are fully repainted after each button: without this, the list went back to the top and
   // what had just been opened («Open») was left off screen, as if the button did nothing.
@@ -767,6 +820,7 @@ function renderView(r) {
   else if (r.vista === 'contradicciones') renderContradictions();
   else if (r.vista === 'papelera') renderTrash();
   else if (r.vista === 'panorama') renderOverview();
+  else if (r.vista === 'grafo') renderGraph(r.p);
   else if (r.vista === 'proyectos') renderProjects();
   else if (r.vista === 'proyecto') renderProject(r.p);
   else if (r.vista === 'memoria') renderMemory(r.id);
@@ -932,6 +986,7 @@ function detailHTML(m, vertical) {
         ${onHold.has(m.id) ? `<span>${T.con.espera}</span><b><a href="#/contradicciones">${esc(T.con.esperaT)}</a></b>` : ''}
         <span>${T.id}</span><b class="mono">${m.id}</b>
         ${linksHTML(m)}
+        ${relatedHTML(m)}
       </div>
     </div>
     <div class="ultimo">${m.versions ? `<p class="vacio" style="padding:0">${T.cargando}</p>` : ''}</div>
@@ -1532,7 +1587,7 @@ function wireOpenDecisions() {
 let panelMemory = null;
 // The project's memories in a ring and those linking from outside (globals or other projects) in
 // another, with a line per link. No libraries; only if there is any link.
-function graphHTML(ms) {
+function graphHTML(ms, p) {
   // Only those with some link; with many, the labels show on hover.
   const hasLinks = m => (m.links || []).length || linkedFrom(m).length;
   const insideNodes = ms.filter(hasLinks).slice(0, 24), ids = new Set(insideNodes.map(m => m.id)), outside = new Map(), edges = [];
@@ -1550,7 +1605,7 @@ function graphHTML(ms) {
   ring(externalNodes, Math.min(W / 2 - 40, r1 * 1.6 + 120), Math.min(H / 2 - 24, r1 * 0.8 + 70));
   const lines = edges.filter(([a, b]) => pos.has(a) && pos.has(b)).map(([a, b]) => { const [x1, y1] = pos.get(a), [x2, y2] = pos.get(b); return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"></line>`; }).join('');
   const node = (m, isInside) => { const [x, y] = pos.get(m.id); return `<circle class="${m.kind}${isInside ? '' : ' fuera'}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${isInside ? 8 : 6}" data-ir="${m.id}"><title>${esc(m.title)}</title></circle>` + (showLabels ? `<text x="${(x + 11).toFixed(1)}" y="${(y + 4).toFixed(1)}">${esc(m.title.slice(0, 28))}</text>` : ''); };
-  return `<div class="grafo"><div class="lb">${T.conexiones} · ${insideNodes.length + externalNodes.length}</div><svg viewBox="0 0 ${W} ${H}" role="img">${lines}${insideNodes.map(m => node(m, true)).join('')}${externalNodes.map(m => node(m, false)).join('')}</svg></div>`;
+  return `<div class="grafo"><div class="lb">${T.conexiones} · ${insideNodes.length + externalNodes.length}<a class="ga" href="#/grafo/${encodeURIComponent(p || '@global')}">${esc(T.gr.abrirGrafo)} →</a></div><svg viewBox="0 0 ${W} ${H}" role="img">${lines}${insideNodes.map(m => node(m, true)).join('')}${externalNodes.map(m => node(m, false)).join('')}</svg></div>`;
 }
 
 function renderProject(p) {
@@ -1577,7 +1632,7 @@ function renderProject(p) {
         </div>
         <div class="nums">${kindsOf(ms).map(t => `<div class="num"><b>${ms.filter(x => x.kind === t).length}</b><span><i class="k ${t}"></i>${t}</span></div>`).join('')}</div>
       </div>
-      ${graphHTML(ms)}
+      ${graphHTML(ms, p)}
       ${ms.length ? `<div class="cols">${cols}</div>` : `<p class="vacio">${T.nada}</p>`}
     </div>
     ${m ? `<aside class="panel" id="panel">
@@ -1592,6 +1647,526 @@ function renderProject(p) {
   for (const c of v.querySelectorAll('.grafo [data-ir]')) c.onclick = () => goTo(c.dataset.ir);
   if (m) { $('cerrar').onclick = () => { panelMemory = null; render(); }; wireDetail($('panel'), m); }
 }
+
+/* ---------- Entities (1.16): what a memory is about, without a model ---------- */
+// Files (its paths and the ones it names between backticks) and websites and repositories (the URLs it
+// carries), plus its tags and trades. Nothing is guessed: only what is written. The graph draws them as
+// hubs, and the detail of a memory lists the others that share a file or a site with it.
+const SOURCE_EXT = /\.(rs|ts|tsx|js|jsx|mjs|py|kt|kts|java|swift|go|rb|php|c|h|cpp|hpp|cs|md|toml|json|jsonc|ya?ml|html|css|scss|sql|sh|ps1|bat|gradle|xml|properties|lock|env|txt|cfg|ini|conf|vue|svelte|dart)$/i;
+const NOISE_HOSTS = /^(lnkd\.in|localhost|127\.0\.0\.1|0\.0\.0\.0|example\.(com|org)|t\.co|bit\.ly)$/i;
+let entityCache = { src: null, byMemory: new Map(), byKey: new Map() };
+function looksLikeFile(s) {
+  if (s.length < 3 || s.length > 220 || /[\s()=<>{}|;,*?"']/.test(s) || /^[a-z]+:\/\//i.test(s) || s.startsWith('-')) return false;
+  const last = s.replace(/\\/g, '/').split('/').filter(Boolean).pop() || '';
+  return /[\\/]/.test(s) ? /\.[A-Za-z0-9]{1,8}$/.test(last) : SOURCE_EXT.test(last);
+}
+function entitiesOf(m) {
+  const out = new Map(), put = (key, type, label, full) => { if (!out.has(key)) out.set(key, { key, type, label, full }); };
+  for (const p of m.paths || []) { const f = graphPath(m, p); if (f) put('f:' + f, 'file', fileLabel(f), f); }
+  const text = m.content || '';
+  for (const [, s] of text.matchAll(/`([^`\n]{3,220})`/g)) {
+    const v = s.trim();
+    if (!looksLikeFile(v)) continue;
+    const f = graphPath(m, v);
+    // A bare name (`release.yml`) may live anywhere in the project: entityIndex looks for it among the paths.
+    if (f) { put('f:' + f, 'file', fileLabel(f), f); if (!/[\\/]/.test(v)) out.get('f:' + f).bare = v; }
+  }
+  for (const [, u] of text.matchAll(/https?:\/\/([^\s)<>\]"'`»]+)/g)) {
+    const parts = u.replace(/[.,;:!]+$/, '').split('/'), host = parts[0].toLowerCase().replace(/^www\./, '').replace(/:\d+$/, '');
+    if (!host.includes('.') || NOISE_HOSTS.test(host)) continue;
+    if (/^(github\.com|gitlab\.com|codeberg\.org)$/.test(host) && parts[1] && parts[2]) {
+      const repo = `${host}/${parts[1]}/${parts[2].replace(/\.git$/, '')}`.toLowerCase();
+      put('r:' + repo, 'repo', parts[1] + '/' + parts[2].replace(/\.git$/, ''), repo);
+    } else put('w:' + host, 'site', host, host);
+  }
+  for (const t of m.tags || []) {
+    if (t.startsWith('trade:')) put('t:' + t.slice(6), 'trade', t.slice(6), t.slice(6));
+    else if (graphTag(t)) put('#:' + t, 'tag', '#' + t, t);
+  }
+  return [...out.values()];
+}
+// Index of every visible memory's entities, rebuilt when the list of memories is reloaded.
+function entityIndex() {
+  if (entityCache.src === memories) return entityCache;
+  const byMemory = new Map(), byKey = new Map(), files = new Map();
+  for (const m of memories) byMemory.set(m.id, entitiesOf(m));
+  for (const es of byMemory.values()) for (const e of es) if (e.type === 'file' && !e.bare) files.set(e.key, e);
+  for (const es of byMemory.values()) for (let i = 0; i < es.length; i++) {
+    const e = es[i];
+    if (!e.bare) continue;
+    // `release.yml` in a memory of D:/x is D:/x/.github/workflows/release.yml if that is the only one there.
+    const dir = e.full.slice(0, e.full.length - e.bare.length), hits = [...files.values()].filter(f => f.full.startsWith(dir) && f.full.endsWith('/' + e.bare));
+    if (hits.length === 1) es[i] = hits[0];
+  }
+  for (const m of memories) {
+    const es = byMemory.get(m.id).filter((e, i, l) => l.findIndex(x => x.key === e.key) === i);
+    byMemory.set(m.id, es);
+    for (const e of es) { let l = byKey.get(e.key); if (!l) byKey.set(e.key, l = []); l.push(m.id); }
+  }
+  return entityCache = { src: memories, byMemory, byKey };
+}
+// The memories that share a file, a repository or a website with this one (a tag only adds weight: on its
+// own it is too broad). The most shared first.
+function relatedByEntity(m, max) {
+  const idx = entityIndex(), score = new Map(), why = new Map();
+  for (const e of idx.byMemory.get(m.id) || []) {
+    const ids = idx.byKey.get(e.key) || [];
+    // An entity half the memory has (a tag like #omoikane) says nothing about this one.
+    if (ids.length < 2 || ids.length > 40) continue;
+    const w = e.type === 'tag' || e.type === 'trade' ? 1 : 3;
+    for (const id of ids) {
+      if (id === m.id) continue;
+      score.set(id, (score.get(id) || 0) + w);
+      if (w > 1) { let l = why.get(id); if (!l) why.set(id, l = []); l.push(e.label); }
+    }
+  }
+  return [...score.entries()].filter(([id]) => why.has(id)).sort((a, b) => b[1] - a[1]).slice(0, max)
+    .map(([id]) => ({ m: memories.find(x => x.id === id), why: why.get(id) })).filter(x => x.m);
+}
+function relatedHTML(m) {
+  const r = relatedByEntity(m, 8);
+  if (!r.length) return '';
+  return `<span>${T.comparten}</span><b>${r.map(x => `<button class="chip" data-ir="${x.m.id}" title="${esc(x.why.join(' · ') + ' — ' + displayName(scopeOf(x.m)))}">${esc(x.m.title.slice(0, 60))}</button>`).join(' ')}</b>`;
+}
+
+/* ---------- Graph: #/grafo (1.16) ---------- */
+// The whole memory on one map, like Obsidian's graph: memories (by kind), and as hubs the projects,
+// trades, tags and files they share; the [[links]] between memories as stronger lines. Everything comes
+// from what the view already loaded: no new route, nothing new in the database. A canvas and a force
+// layout of its own (no libraries): close neighbours repel exactly, far ones through the centre of their
+// cell, so a few thousand nodes still move.
+const graphOpts = { kinds: new Set(KINDS), hubs: { project: true, trade: true, tag: true, file: true, web: true }, minShared: 2, isolated: false, project: '*', until: null };
+const graphPos = new Map(); // node id → position: kept across repaints, so filters and time don't reshuffle the map
+let graphCam = null, graph = null, graphSel = null, graphPlay = null;
+// Tags that only organise the work (status, open decisions, tasks, review dates): they would join everything.
+const graphTag = t => ![STATUS_TAG, OPEN_TAG, BLOCKING_TAG, 'resolved'].includes(t) && !/^(review|trade|tarea|trabajo|topic|task|work)[:-]/.test(t);
+const dayMs = 86400000, tsOf = s => Date.parse(String(s || '').replace(' ', 'T'));
+// One key per file however the memory wrote it: relative to its project, with \ or /, any drive case.
+function graphPath(m, p) {
+  let s = String(p || '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!s) return null;
+  if (!/^([a-zA-Z]:|\/|~)/.test(s) && m.project) s = m.project.replace(/\\/g, '/').replace(/\/+$/, '') + '/' + s.replace(/^\.\//, '');
+  return s.replace(/^([a-z]):/, (_, d) => d.toUpperCase() + ':');
+}
+const fileLabel = p => p.split('/').filter(Boolean).slice(-2).join('/');
+function graphHash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0) / 4294967296; }
+
+function graphMemories() {
+  return memories.filter(m => inSpace(m) && graphOpts.kinds.has(m.kind)
+    && (graphOpts.project === '*' || scopeOf(m) === graphOpts.project)
+    && (!found || found.includes(m.id))
+    && (!graphOpts.until || tsOf(m.created_at) < graphOpts.until + dayMs));
+}
+
+// Nodes and edges for the current filters; positions come from graphPos (or near a neighbour).
+function graphBuild() {
+  const ms = graphMemories(), nodes = [], edges = [], byId = new Map();
+  const add = (id, type, label, extra) => { let n = byId.get(id); if (!n) { n = { id, type, label, deg: 0, ...extra }; byId.set(id, n); nodes.push(n); } return n; };
+  for (const m of ms) add('m:' + m.id, 'memory', m.title, { m });
+  for (const m of ms) for (const l of m.links || []) if (byId.has('m:' + l) && l !== m.id) edges.push({ a: 'm:' + m.id, b: 'm:' + l, type: 'link' });
+  const pending = [], count = new Map();
+  const want = (id, type, label, m, full) => { pending.push([id, type, label, m, full]); count.set(id, (count.get(id) || 0) + 1); };
+  const idx = entityIndex(), toggle = { file: 'file', repo: 'web', site: 'web', tag: 'tag', trade: 'trade' };
+  for (const m of ms) {
+    const s = scopeOf(m);
+    if (graphOpts.hubs.project && s && graphOpts.project === '*') want('p:' + s, 'project', displayName(s), m, s);
+    for (const e of idx.byMemory.get(m.id) || []) if (graphOpts.hubs[toggle[e.type]]) want(e.key, e.type, e.label, m, e.full);
+  }
+  for (const [id, type, label, m, full] of pending) {
+    // A tag, a file or a site only one memory has joins nothing: it would only add noise.
+    if (type !== 'project' && type !== 'trade' && count.get(id) < graphOpts.minShared) continue;
+    add(id, type, label, { full, n: count.get(id) });
+    edges.push({ a: 'm:' + m.id, b: id, type });
+  }
+  for (const e of edges) { byId.get(e.a).deg++; byId.get(e.b).deg++; }
+  // A memory with no [[link]] and no shared hub floats alone; «hide the isolated ones» leaves the connected part.
+  const shown = graphOpts.isolated ? nodes.filter(n => n.deg > 0) : nodes;
+  const keep = new Set(shown.map(n => n.id));
+  const es = edges.filter(e => keep.has(e.a) && keep.has(e.b));
+  const spread = 40 + Math.sqrt(shown.length) * 22;
+  for (const n of shown) {
+    const p = graphPos.get(n.id);
+    if (p) { n.x = p.x; n.y = p.y; }
+    else {
+      const e = es.find(e => (e.a === n.id && graphPos.has(e.b)) || (e.b === n.id && graphPos.has(e.a)));
+      const near = e && graphPos.get(e.a === n.id ? e.b : e.a), h = graphHash(n.id), h2 = graphHash(n.id + '·');
+      if (near) { n.x = near.x + (h - 0.5) * 40; n.y = near.y + (h2 - 0.5) * 40; }
+      else { const a = h * Math.PI * 2, r = spread * Math.sqrt(h2); n.x = Math.cos(a) * r; n.y = Math.sin(a) * r; }
+      graphPos.set(n.id, { x: n.x, y: n.y });
+    }
+    n.vx = 0; n.vy = 0;
+  }
+  const at = new Map(shown.map((n, i) => [n.id, i]));
+  for (const e of es) { e.s = shown[at.get(e.a)]; e.t = shown[at.get(e.b)]; }
+  return { nodes: shown, edges: es, byId: new Map(shown.map(n => [n.id, n])), memories: ms.filter(m => keep.has('m:' + m.id)).length };
+}
+
+function graphRadius(n) {
+  if (n.type === 'memory') return 4 + Math.min(5, Math.log2(1 + (n.m.recall_count || 0)) * 0.9);
+  if (n.type === 'project') return 7 + Math.min(10, Math.sqrt(n.n || 1) * 1.1);
+  if (n.type === 'trade') return 6 + Math.min(6, Math.sqrt(n.n || 1));
+  return 3.5 + Math.min(5, Math.sqrt(n.n || 1) * 0.8);
+}
+
+// One step of the layout (in the spirit of d3-force: many-body, links, a pull to the centre).
+function graphStep(g) {
+  const N = g.nodes, a = g.alpha, C = 70, grid = new Map();
+  for (const n of N) { n.cx = Math.floor(n.x / C); n.cy = Math.floor(n.y / C); const k = n.cx * 100003 + n.cy; let c = grid.get(k); if (!c) grid.set(k, c = { list: [], x: 0, y: 0, cx: n.cx, cy: n.cy }); c.list.push(n); c.x += n.x; c.y += n.y; }
+  const cells = [...grid.values()];
+  for (const c of cells) { c.x /= c.list.length; c.y /= c.list.length; }
+  const S = 75;
+  for (const n of N) {
+    let fx = 0, fy = 0;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const c = grid.get((n.cx + i) * 100003 + n.cy + j);
+      if (!c) continue;
+      for (const o of c.list) {
+        if (o === n) continue;
+        let dx = n.x - o.x, dy = n.y - o.y, d2 = dx * dx + dy * dy;
+        if (d2 < 0.01) { dx = graphHash(n.id) - 0.5; dy = graphHash(o.id) - 0.5; d2 = 0.5; }
+        fx += dx * S / d2; fy += dy * S / d2;
+      }
+    }
+    for (const c of cells) {
+      if (Math.abs(c.cx - n.cx) <= 1 && Math.abs(c.cy - n.cy) <= 1) continue;
+      const dx = n.x - c.x, dy = n.y - c.y, d2 = dx * dx + dy * dy;
+      fx += dx * S * c.list.length / d2; fy += dy * S * c.list.length / d2;
+    }
+    n.vx += fx * a; n.vy += fy * a;
+    // The pull to the centre keeps loose pieces from drifting away.
+    n.vx -= n.x * 0.015 * a; n.vy -= n.y * 0.015 * a;
+  }
+  for (const e of g.edges) {
+    const s = e.s, t = e.t, dist = e.type === 'link' ? 50 : e.type === 'project' ? 70 : 45;
+    let dx = t.x + t.vx - s.x - s.vx, dy = t.y + t.vy - s.y - s.vy, l = Math.sqrt(dx * dx + dy * dy) || 0.01;
+    const strength = (e.type === 'link' ? 1 : 0.7) / Math.min(s.deg, t.deg), f = (l - dist) / l * a * strength, bias = s.deg / (s.deg + t.deg);
+    t.vx -= dx * f * bias; t.vy -= dy * f * bias; s.vx += dx * f * (1 - bias); s.vy += dy * f * (1 - bias);
+  }
+  for (const n of N) {
+    if (n === g.drag) { n.vx = n.vy = 0; continue; }
+    n.vx *= 0.6; n.vy *= 0.6;
+    n.x += Math.max(-40, Math.min(40, n.vx)); n.y += Math.max(-40, Math.min(40, n.vy));
+    const p = graphPos.get(n.id); p.x = n.x; p.y = n.y;
+  }
+  g.alpha += (g.alphaTarget - g.alpha) * 0.0228;
+}
+
+function graphColors() {
+  const s = getComputedStyle(document.documentElement), v = k => s.getPropertyValue(k).trim();
+  return { bg: v('--bg'), line: v('--line2'), ink: v('--ink2'), muted: v('--muted'), faint: v('--faint'), accent: v('--accent'), glow: v('--glow'), panel: v('--panel'),
+    kind: Object.fromEntries(KINDS.map(k => [k, v('--' + k)])) };
+}
+
+function graphFit(g) {
+  if (!g.nodes.length) return;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of g.nodes) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); }
+  const w = g.cv.clientWidth, h = g.cv.clientHeight;
+  graphCam = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, s: Math.max(0.08, Math.min(2.2, Math.min(w / (x1 - x0 + 120), h / (y1 - y0 + 120)))) };
+}
+
+// Who is next to whom, for the highlight on hover or selection.
+function graphNeighbours(g, id) {
+  const s = new Set([id]);
+  for (const e of g.edges) { if (e.a === id) s.add(e.b); else if (e.b === id) s.add(e.a); }
+  return s;
+}
+
+function graphDraw(g) {
+  const cv = g.cv, ctx = cv.getContext('2d'), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const c = g.colors, cam = graphCam, s = cam.s;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const X = x => (x - cam.x) * s + W / 2, Y = y => (y - cam.y) * s + H / 2;
+  const focus = g.hover || (graphSel && g.byId.get(graphSel)) || null, near = focus ? graphNeighbours(g, focus.id) : null;
+  ctx.lineCap = 'round';
+  for (const pass of [0, 1]) {
+    for (const e of g.edges) {
+      const on = near && (e.a === focus.id || e.b === focus.id);
+      if ((pass === 1) !== !!on) continue;
+      ctx.globalAlpha = near ? (on ? 0.95 : 0.12) : e.type === 'link' ? 0.8 : 0.4;
+      ctx.strokeStyle = e.type === 'link' ? c.accent : on ? c.glow : c.line;
+      ctx.lineWidth = (e.type === 'link' ? 1.6 : 1) * Math.max(0.6, Math.min(1.4, s));
+      ctx.beginPath(); ctx.moveTo(X(e.s.x), Y(e.s.y)); ctx.lineTo(X(e.t.x), Y(e.t.y)); ctx.stroke();
+    }
+  }
+  const labels = [];
+  for (const n of g.nodes) {
+    const x = X(n.x), y = Y(n.y), r = graphRadius(n) * Math.max(0.55, Math.min(1.6, Math.sqrt(s)));
+    if (x < -40 || y < -40 || x > W + 40 || y > H + 40) continue;
+    const dim = near && !near.has(n.id);
+    ctx.globalAlpha = dim ? 0.18 : 1;
+    ctx.beginPath();
+    if (n.type === 'trade') { ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath(); }
+    else if (n.type === 'file') ctx.rect(x - r * 0.8, y - r * 0.8, r * 1.6, r * 1.6);
+    else if (n.type === 'repo' || n.type === 'site') { ctx.moveTo(x, y - r); ctx.lineTo(x + r * 0.95, y + r * 0.75); ctx.lineTo(x - r * 0.95, y + r * 0.75); ctx.closePath(); }
+    else ctx.arc(x, y, r, 0, Math.PI * 2);
+    if (n.type === 'memory') { ctx.fillStyle = c.kind[n.m.kind] || c.muted; ctx.fill(); }
+    else if (n.type === 'project') { ctx.fillStyle = c.accent; ctx.fill(); }
+    else if (n.type === 'trade') { ctx.fillStyle = c.glow; ctx.fill(); }
+    else { ctx.fillStyle = c.panel; ctx.fill(); ctx.lineWidth = 1.4; ctx.strokeStyle = n.type === 'tag' ? c.muted : n.type === 'file' ? c.faint : c.accent; ctx.stroke(); }
+    if (n.type === 'memory' && n.m.pinned) { ctx.lineWidth = 1.6; ctx.strokeStyle = c.ink; ctx.stroke(); }
+    if (n.id === graphSel || n === g.hover) { ctx.lineWidth = 2.2; ctx.strokeStyle = c.glow; ctx.beginPath(); ctx.arc(x, y, r + 3.5, 0, Math.PI * 2); ctx.stroke(); }
+    // Labels: the projects and trades always; the rest when close enough, or next to what is in focus.
+    const show = n.type === 'project' || n.type === 'trade' ? !dim || s > 0.5
+      : near ? near.has(n.id) && (near.size <= 16 || n === focus || n.type !== 'memory' || s > 1.4) : n.type === 'memory' ? s > 1.7 : s > 0.95;
+    if (show) labels.push([n, x, y, r, dim]);
+  }
+  ctx.font = '11px ' + getComputedStyle(document.body).fontFamily;
+  ctx.textBaseline = 'middle';
+  for (const [n, x, y, r, dim] of labels) {
+    const t = n.label.length > 38 ? n.label.slice(0, 37) + '…' : n.label;
+    ctx.globalAlpha = dim ? 0.35 : 1;
+    ctx.lineWidth = 3; ctx.strokeStyle = c.bg; ctx.strokeText(t, x + r + 4, y);
+    ctx.fillStyle = n.type === 'project' || n.type === 'trade' || n === focus ? c.ink : c.muted;
+    ctx.fillText(t, x + r + 4, y);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function graphLoop(g) {
+  if (graph !== g || !g.cv.isConnected) return;
+  if (g.alpha > 0.004 || g.drag) {
+    graphStep(g);
+    // The first time, the camera follows the layout until it settles (or until the person moves it).
+    if (!g.touched && g.alpha > 0.05) graphFit(g);
+    g.dirty = true;
+  }
+  if (g.dirty) { graphDraw(g); g.dirty = false; }
+  g.raf = requestAnimationFrame(() => graphLoop(g));
+}
+
+function graphAt(g, px, py) {
+  const W = g.cv.clientWidth, H = g.cv.clientHeight, s = graphCam.s;
+  const x = (px - W / 2) / s + graphCam.x, y = (py - H / 2) / s + graphCam.y;
+  let best = null, bd = Infinity;
+  for (const n of g.nodes) {
+    const d = Math.hypot(n.x - x, n.y - y), r = graphRadius(n) * Math.max(0.55, Math.min(1.6, Math.sqrt(s))) / s + 4 / s;
+    if (d < r && d < bd) { best = n; bd = d; }
+  }
+  return best;
+}
+
+function graphTip(g, n, px, py) {
+  const tip = $('gtip');
+  if (!n) { tip.hidden = true; return; }
+  const G = T.gr;
+  tip.innerHTML = n.type === 'memory'
+    ? `<b>${esc(n.m.title)}</b><span><i class="k ${n.m.kind}"></i>${esc(n.m.kind)} · ${esc(displayName(scopeOf(n.m)))} · ${esc(shortWhen(n.m.created_at))}</span>`
+    : `<b>${esc(n.type === 'file' ? n.full : n.label)}</b><span>${esc(G.tipoNodo[n.type])} · ${esc(G.deN(n.n || n.deg))}</span>`;
+  tip.hidden = false;
+  const W = g.cv.clientWidth;
+  tip.style.left = Math.min(px + 14, W - tip.offsetWidth - 8) + 'px';
+  tip.style.top = (py + 14) + 'px';
+}
+
+// After a filter or the time slider: rebuild the data and let the layout move a little, without repainting the page.
+function graphRefresh() {
+  if (!graph) return;
+  const g = graph, d = graphBuild();
+  Object.assign(g, d);
+  if (g.hover && !g.byId.has(g.hover.id)) g.hover = null;
+  g.alpha = Math.max(g.alpha, 0.25);
+  g.dirty = true;
+  const el = $('gcuenta');
+  if (el) el.textContent = T.gr.cuenta(d.memories, d.nodes.length, d.edges.length);
+  $('gvacio').hidden = d.nodes.length > 0;
+}
+
+function graphPanelHTML() {
+  const G = T.gr;
+  if (!graphSel || !graph) return '';
+  const n = graph.byId.get(graphSel) || null;
+  const mid = graphSel.startsWith('m:') ? graphSel.slice(2) : null, m = mid && memories.find(x => x.id === mid);
+  if (m) return `<aside class="panel" id="panel">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="kt ${m.kind}">${m.kind}</span>${scopePill(scopeOf(m))}<button class="cerrar" id="cerrar">Esc ✕</button></div>
+      <h2>${m.pinned ? '◆ ' : ''}${esc(m.title)}</h2>
+      <p><button class="btn" data-ir="${m.id}">${esc(G.abrir)}</button></p>
+      ${detailHTML(m, true)}
+    </aside>`;
+  if (!n) return '';
+  const ms = graph.edges.filter(e => e.a === n.id || e.b === n.id).map(e => (e.a === n.id ? e.t : e.s)).filter(x => x.type === 'memory').map(x => x.m)
+    .sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+  const go = n.type === 'project' ? `<a class="btn" href="${projectLink(n.full)}">${esc(G.verProyecto)}</a>`
+    : n.type === 'tag' ? `<button class="btn" data-gtema="${esc(n.full)}">${esc(G.verMemorias)}</button>`
+    : n.type === 'repo' || n.type === 'site' ? `<a class="btn" href="https://${esc(n.full)}" target="_blank" rel="noopener noreferrer">${esc(n.full)} ↗</a>` : '';
+  return `<aside class="panel" id="panel">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="chip">${esc(G.tipoNodo[n.type])}</span><button class="cerrar" id="cerrar">Esc ✕</button></div>
+      <h2>${esc(n.type === 'file' ? fileLabel(n.full) : n.label)}</h2>
+      ${n.type === 'file' ? `<p class="mono gfull">${esc(n.full)}</p>` : ''}
+      <p class="gsub">${esc(G.deN(ms.length))}${go ? ` &nbsp; ${go}` : ''}</p>
+      <div class="glist">${ms.map(x => `<button class="mc" data-gsel="m:${x.id}"><span class="t"><i class="k ${x.kind}"></i> ${x.pinned ? '◆ ' : ''}${esc(x.title)}</span><span class="m">${esc(shortWhen(x.updated_at))}</span></button>`).join('')}</div>
+    </aside>`;
+}
+
+function graphShowPanel() {
+  const wrap = document.querySelector('#vista > .gr');
+  if (!wrap) return;
+  const old = $('panel');
+  if (old) old.remove();
+  const html = graphPanelHTML();
+  wrap.classList.toggle('con-panel', !!html);
+  if (html) {
+    wrap.insertAdjacentHTML('beforeend', html);
+    const el = $('panel');
+    $('cerrar').onclick = () => graphSelect(null);
+    for (const b of el.querySelectorAll('[data-gsel]')) b.onclick = () => graphSelect(b.dataset.gsel, true);
+    for (const b of el.querySelectorAll('[data-gtema]')) b.onclick = () => { filters.tema = b.dataset.gtema; filters.proyecto = '*'; page = 1; location.hash = '#/'; };
+    if (graphSel.startsWith('m:')) wireDetail(el, memories.find(x => x.id === graphSel.slice(2)));
+  }
+  if (graph) graph.dirty = true;
+}
+
+// Select a node: its neighbourhood stays lit and the side panel says what it is. With `center`, the camera goes to it.
+function graphSelect(id, center) {
+  graphSel = id;
+  if (center && graph && id && graph.byId.has(id)) { const n = graph.byId.get(id); graphCam.x = n.x; graphCam.y = n.y; graph.touched = true; }
+  graphShowPanel();
+}
+
+function graphStopPlay() {
+  if (graphPlay) { clearInterval(graphPlay); graphPlay = null; }
+  const b = $('gplay');
+  if (b) { b.textContent = '▶'; b.title = T.gr.play; }
+}
+
+function renderGraph(p) {
+  const G = T.gr;
+  graphStopPlay();
+  if (graph) cancelAnimationFrame(graph.raf);
+  if (p !== undefined) graphOpts.project = p;
+  const scopes = [...new Set(memories.filter(inSpace).map(scopeOf))].sort((a, b) => displayName(a).localeCompare(displayName(b)));
+  if (graphOpts.project !== '*' && !scopes.includes(graphOpts.project)) graphOpts.project = '*';
+  const times = memories.map(m => tsOf(m.created_at)).filter(x => !isNaN(x));
+  const first = times.length ? Math.floor(Math.min(...times) / dayMs) : Math.floor(Date.now() / dayMs), last = Math.floor(Date.now() / dayMs);
+  const day = graphOpts.until ? Math.floor(graphOpts.until / dayMs) : last;
+  const dayText = d => d >= last ? G.hoy : new Date(d * dayMs).toLocaleDateString(loc, { day: 'numeric', month: 'short', year: 'numeric' });
+  const kindN = t => memories.filter(m => inSpace(m) && m.kind === t && (graphOpts.project === '*' || scopeOf(m) === graphOpts.project)).length;
+  const toggle = (attr, v, on, html) => `<button class="ro" data-${attr}="${v}" aria-pressed="${on}">${html}</button>`;
+  const shape = t => `<svg class="gsh" viewBox="0 0 14 14" aria-hidden="true">${t === 'trade' ? '<path class="t" d="M7 1 13 7 7 13 1 7Z"/>' : t === 'file' ? '<rect class="f" x="2.5" y="2.5" width="9" height="9"/>' : t === 'web' ? '<path class="w" d="M7 1.5 12.5 11.5H1.5Z"/>' : `<circle class="${t === 'project' ? 'p' : 'g'}" cx="7" cy="7" r="${t === 'project' ? 6 : 4.5}"/>`}</svg>`;
+  $('vista').innerHTML = `<div class="gr">
+    <aside class="rail">
+      <div class="sh">${esc(G.tipos)}</div>
+      ${KINDS.map(t => toggle('gkind', t, graphOpts.kinds.has(t), `<i class="k ${t}"></i>${t}<span class="n">${kindN(t)}</span>`)).join('')}
+      <div class="sh">${esc(T.proyecto)}</div>
+      <select id="gproj"><option value="*">${esc(T.todos)}</option>${scopes.map(s => `<option value="${esc(s || '@global')}"${s === graphOpts.project ? ' selected' : ''}>${isSpace(s) ? '◇ ' : ''}${esc(displayName(s))}</option>`).join('')}</select>
+      <div class="sh">${esc(G.nodos)}</div>
+      ${['project', 'trade', 'tag', 'file', 'web'].map(t => toggle('ghub', t, graphOpts.hubs[t], `${shape(t)}${esc(G.hubs[t])}`)).join('')}
+      <label class="gmin">${esc(G.minimo)} <select id="gmin">${[1, 2, 3, 5, 10].map(n => `<option value="${n}"${n === graphOpts.minShared ? ' selected' : ''}>${esc(G.minN(n))}</option>`).join('')}</select></label>
+      <div class="sh">${esc(T.mostrar)}</div>
+      ${toggle('giso', 1, graphOpts.isolated, esc(G.aisladas))}
+      ${found ? `<p class="gnote">${esc(G.busqueda(query))}</p>` : ''}
+      <p class="gnote" id="gcuenta"></p>
+      <p class="gnote">${esc(G.ayuda)}</p>
+    </aside>
+    <div class="gcv">
+      <canvas id="gcanvas" role="img" aria-label="${esc(G.titulo)}"></canvas>
+      <div class="gtip" id="gtip" hidden></div>
+      <p class="vacio gvacio" id="gvacio" hidden>${esc(G.vacio)}</p>
+      <div class="gbar">
+        <button class="btn" id="gplay" title="${esc(G.play)}">▶</button>
+        <label class="gtime" title="${esc(G.tiempoT)}"><span>${esc(G.tiempo)}</span><input type="range" id="gtime" min="${first}" max="${last}" step="1" value="${Math.min(day, last)}"><b id="gday">${esc(dayText(day))}</b></label>
+        <button class="btn" id="gfit">${esc(G.encajar)}</button>
+      </div>
+    </div>
+  </div>`;
+  const cv = $('gcanvas');
+  graph = { cv, alpha: 1, alphaTarget: 0, colors: graphColors(), hover: null, drag: null, touched: !!graphCam, dirty: true, nodes: [], edges: [], byId: new Map() };
+  graphRefresh();
+  graph.alpha = graph.nodes.every(n => graphPos.has(n.id)) && graphCam ? 0.12 : 1;
+  if (!graphCam) graphFit(graph);
+  if (graphSel && !graph.byId.has(graphSel)) graphSel = null;
+  graphShowPanel();
+
+  const v = $('vista');
+  for (const b of v.querySelectorAll('[data-gkind]')) b.onclick = () => {
+    const t = b.dataset.gkind;
+    if (graphOpts.kinds.has(t)) graphOpts.kinds.delete(t); else graphOpts.kinds.add(t);
+    b.setAttribute('aria-pressed', graphOpts.kinds.has(t)); graphRefresh();
+  };
+  for (const b of v.querySelectorAll('[data-ghub]')) b.onclick = () => {
+    const t = b.dataset.ghub; graphOpts.hubs[t] = !graphOpts.hubs[t];
+    b.setAttribute('aria-pressed', graphOpts.hubs[t]); graphRefresh();
+  };
+  v.querySelector('[data-giso]').onclick = e => { graphOpts.isolated = !graphOpts.isolated; e.currentTarget.setAttribute('aria-pressed', graphOpts.isolated); graphRefresh(); };
+  $('gmin').onchange = e => { graphOpts.minShared = +e.target.value; graphRefresh(); };
+  $('gproj').onchange = e => {
+    graphOpts.project = e.target.value === '*' ? '*' : e.target.value === '@global' ? '' : e.target.value;
+    history.replaceState(null, '', location.pathname + (graphOpts.project === '*' ? '#/grafo' : '#/grafo/' + encodeURIComponent(graphOpts.project || '@global')));
+    graph.touched = false; graphRefresh(); graph.alpha = 1;
+  };
+  const time = $('gtime'), setDay = d => {
+    graphOpts.until = d >= last ? null : d * dayMs;
+    $('gday').textContent = dayText(d);
+    graphRefresh();
+  };
+  time.oninput = () => { graphStopPlay(); setDay(+time.value); };
+  $('gplay').onclick = () => {
+    if (graphPlay) { graphStopPlay(); return; }
+    let d = +time.value >= last ? first : +time.value;
+    const step = Math.max(1, Math.round((last - first) / 90));
+    $('gplay').textContent = '❚❚'; $('gplay').title = G.pausa;
+    graphPlay = setInterval(() => {
+      if (!time.isConnected) { graphStopPlay(); return; }
+      d = Math.min(last, d + step); time.value = d; setDay(d);
+      if (d >= last) graphStopPlay();
+    }, 110);
+  };
+  $('gfit').onclick = () => { graphFit(graph); graph.touched = true; graph.dirty = true; };
+
+  // Mouse and touch: drag a node to move it, drag the background to pan, the wheel (or pinch) to zoom.
+  let down = null;
+  const pt = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.onpointerdown = e => {
+    cv.setPointerCapture(e.pointerId);
+    const [x, y] = pt(e), n = graphAt(graph, x, y);
+    down = { x, y, n, cam: { ...graphCam }, moved: false };
+    if (n) { graph.drag = n; graph.alphaTarget = 0.25; graph.alpha = Math.max(graph.alpha, 0.25); }
+  };
+  cv.onpointermove = e => {
+    const [x, y] = pt(e);
+    if (!down) {
+      const n = graphAt(graph, x, y);
+      if (n !== graph.hover) { graph.hover = n; graph.dirty = true; }
+      cv.style.cursor = n ? 'pointer' : 'grab';
+      graphTip(graph, n, x, y);
+      return;
+    }
+    if (Math.hypot(x - down.x, y - down.y) > 4) down.moved = true;
+    if (!down.moved) return;
+    graph.touched = true;
+    if (down.n) {
+      const s = graphCam.s, W = cv.clientWidth, H = cv.clientHeight;
+      down.n.x = (x - W / 2) / s + graphCam.x; down.n.y = (y - H / 2) / s + graphCam.y;
+      const p = graphPos.get(down.n.id); p.x = down.n.x; p.y = down.n.y;
+    } else {
+      graphCam.x = down.cam.x - (x - down.x) / graphCam.s; graphCam.y = down.cam.y - (y - down.y) / graphCam.s;
+      cv.style.cursor = 'grabbing';
+    }
+    graphTip(graph, null);
+    graph.dirty = true;
+  };
+  cv.onpointerup = () => {
+    if (!down) return;
+    graph.drag = null; graph.alphaTarget = 0;
+    if (!down.moved) graphSelect(down.n ? (down.n.id === graphSel ? null : down.n.id) : null);
+    down = null;
+  };
+  cv.onpointerleave = () => { if (!down) { graph.hover = null; graph.dirty = true; graphTip(graph, null); } };
+  cv.ondblclick = e => { const [x, y] = pt(e), n = graphAt(graph, x, y); if (n && n.type === 'memory') goTo(n.m.id); else if (n && n.type === 'project') location.hash = projectLink(n.full); };
+  cv.onwheel = e => {
+    e.preventDefault();
+    const [x, y] = pt(e), W = cv.clientWidth, H = cv.clientHeight, s = graphCam.s;
+    const wx = (x - W / 2) / s + graphCam.x, wy = (y - H / 2) / s + graphCam.y;
+    const ns = Math.max(0.05, Math.min(6, s * Math.exp(-e.deltaY * 0.0015)));
+    graphCam.s = ns; graphCam.x = wx - (x - W / 2) / ns; graphCam.y = wy - (y - H / 2) / ns;
+    graph.touched = true; graph.dirty = true;
+  };
+  graphLoop(graph);
+}
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (graph) { graph.colors = graphColors(); graph.dirty = true; } });
+window.addEventListener('resize', () => { if (graph) graph.dirty = true; });
 
 /* ---------- Search, routes and keyboard ---------- */
 let searchTimer;
@@ -1620,6 +2195,7 @@ document.addEventListener('keydown', e => {
   const r = route();
   if (e.key === 'Escape') {
     if (r.vista === 'proyecto' && panelMemory) { panelMemory = null; render(); }
+    else if (r.vista === 'grafo' && graphSel) graphSelect(null);
     else if (r.vista === 'memorias' && openKey) { openKey = null; render(); }
     return;
   }
@@ -1634,6 +2210,7 @@ document.documentElement.lang = ES ? 'es' : 'en';
 $('nav-mem').textContent = T.memorias;
 $('nav-pj').textContent = T.proyectos;
 $('nav-pan').textContent = T.pan.nav;
+$('nav-gr').textContent = T.gr.nav;
 $('nav-rev').firstElementChild.textContent = T.revisar;
 $('nav-con').firstElementChild.textContent = T.con.nav;
 $('nav-pap').firstElementChild.textContent = T.papelera;

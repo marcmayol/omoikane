@@ -4,6 +4,22 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.16.0 (2026-11-29)
+
+### Graph
+- The web view has a **Graph** page (`#/grafo`, or `#/grafo/<folder>` for one project): the whole memory on one map. Every memory is a dot in its kind's colour, bigger the more it has been recalled; projects, trades, tags, files and websites or repositories are hubs joined to the memories that share them, and the `[[links]]` between memories are the stronger lines. Like Obsidian's graph, but drawn from Omoikane's own data and inside the binary: a canvas and a force layout of its own, no libraries, fast enough for a few thousand nodes.
+- Filters by kind and project, a switch per kind of hub, a minimum of memories for a tag, file or site to be drawn (2 by default: one only a single memory has joins nothing), and hiding the memories that connect to nothing. The search box filters the graph too.
+- A slider goes back in time: it shows the memories that already existed on that day, and ▶ plays how the memory grew. A memory's text is always today's; what it said before is still in its history.
+- A click lights up a node's neighbourhood and opens it in the side panel: a memory with its usual detail and buttons, a hub with its memories (and a link to the project, the tag in Memories, or the site). A double click opens a memory in its project. Drag to pan or to move a node, the wheel to zoom, **Fit** to see everything.
+- A project's page links its small Connections graph to the big one (**Open in the graph**).
+
+### Entities without a model
+- What a memory is about, taken only from what is written: its paths and the files it names between backticks (a bare name like `release.yml` is matched to the one path in the project that ends with it), the websites and repositories of its URLs (GitHub, GitLab and Codeberg by `owner/repo`), its tags and its trades. No model and nothing new in the database: the view works it out from what it already loads.
+- Each memory's detail has a **Share files or sites** row: up to 8 other memories that share a file, a repository or a website with it, the most shared first, with what they share on hover. Tags only add weight, and an entity half the memory has (over 40 memories) is left out, because it says nothing about this one.
+
+### Compatibility
+- Only the web view changes. The database schema (10), the HTTP API, the MCP tools, sync and exports are the same as in 1.15.1, so 1.16.0 reads and writes exactly what 1.0–1.15.1 do.
+
 ## 1.15.1 (2026-11-25)
 
 ### Leftovers of the English rename

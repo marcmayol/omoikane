@@ -22,6 +22,7 @@ Tu agente aprende cosas en cada sesión: un bug que solo sale en Windows, por qu
 - **De ti solo a una empresa entera.** La misma memoria en todos tus equipos y con compañeros, por un repositorio git tuyo y cifrada. Los espacios separan las memorias de cada cliente, y los oficios llevan lo que enseña un stack (Android, web, WordPress…) a todos los proyectos de ese stack.
 - **15 agentes, una sola memoria.** Claude Code, Codex, Gemini CLI, Cursor, Copilot, OpenCode y los demás; `omoi setup <agente>` deja cada uno listo. Dos están probados a mano, el resto según su documentación.
 - **De memoria a skill del equipo.** `omoi skill` convierte una memoria en una skill del repositorio (`.agents/skills` y `.claude/skills`) que cargan todos los agentes, y avisa cuando se queda atrás de la memoria. En la vista web es un botón, **Hacer skill**.
+- **Verla como un grafo.** La vista web dibuja toda la memoria en un mapa, como Obsidian: memorias, proyectos, oficios, etiquetas, ficheros y webs, filtrados por tipo o proyecto y hacia atrás en el tiempo. Los ficheros y las webs salen de lo que dice cada memoria; no los adivina ningún modelo.
 - **Un binario y ningún servidor.** 10 herramientas MCP, SQLite dentro, ni Python, ni Node, ni Docker. Funciona sin internet, y en Windows igual que en Linux y macOS.
 
 ## Instalación

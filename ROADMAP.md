@@ -38,6 +38,7 @@ Decided against, with the reason:
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.16.0 | 2026-11-29 | Graph page in the web view: memories, projects, trades, tags, files and sites on one map, with filters and a slider back in time; each memory lists the others that share a file or a site with it |
 | 1.15.1 | 2026-11-25 | Leftovers of the rename: workflows, stale names in comments, `assets/fonts` |
 | 1.15.0 | 2026-11-24 | The whole code base in English, names and comments, so anyone can review it; same behaviour and formats |
 | 1.14.1 | 2026-11-24 | ASCII-only identifiers in the code (no more `ñ`), enforced by the compiler |
