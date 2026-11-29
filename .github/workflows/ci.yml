@@ -16,7 +16,7 @@ jobs:
         shell: bash
     env:
       CARGO_TERM_COLOR: always
-      OMOI_MODELO_INT8: ${{ github.workspace }}/../modelo-int8
+      OMOI_MODELO_INT8: ${{ github.workspace }}/../model-int8
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -26,12 +26,12 @@ jobs:
 
       # The int8 model (150 MB) for the equivalence test: without it, the test is skipped.
       - uses: actions/cache@v4
-        id: modelo
+        id: model
         with:
-          path: ${{ github.workspace }}/../modelo-int8
-          key: modelo-int8-potion-multilingual-128M-v1
+          path: ${{ github.workspace }}/../model-int8
+          key: model-int8-potion-multilingual-128M-v1
       - name: Download the model
-        if: steps.modelo.outputs.cache-hit != 'true'
+        if: steps.model.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$OMOI_MODELO_INT8"
           for f in model.safetensors tokenizer.json config.json; do
@@ -59,10 +59,10 @@ jobs:
       - run: cargo test --release --locked -- --nocapture
       - name: Smoke-test the binary
         run: |
-          export OMOIKANE_DB="$RUNNER_TEMP/humo.db"
+          export OMOIKANE_DB="$RUNNER_TEMP/smoke.db"
           ./target/release/omoi doctor
           ./target/release/omoi remember -k gotcha -t "Bug en auth" "Fallo de autenticación: el token caduca."
           ./target/release/omoi search "fallo de autenticación" | grep "Bug en auth" >/dev/null
-          export OMOIKANE_MODELS="$RUNNER_TEMP/modelos"
+          export OMOIKANE_MODELS="$RUNNER_TEMP/models"
           ./target/release/omoi model install --from "$OMOI_MODELO_INT8"
           ./target/release/omoi search "token caduca" --json | grep '"similarity"' >/dev/null

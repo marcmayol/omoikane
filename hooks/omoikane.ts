@@ -29,20 +29,20 @@ export const register: Register = on => {
   // Subagents named "Project: task" (it was the agent-names plugin): see names.ts.
   registerNames(on)
   on('session.start', async ($, e, next) => {
-    const l = await ready($)
-    if (l !== undefined) await registerTools($, l)
+    const prep = await ready($)
+    if (prep !== undefined) await registerTools($, prep)
     await $.command.register({ name: 'omoikane', description: 'Save to Omoikane what this session learned (or what you write after it)', argumentHint: '[what to save]' })
     await $.command.register({ name: 'omoikane-web', description: 'Open the Omoikane web view in the browser: search, filter by project or topic, pin, move, forget', immediate: true })
     return next(e)
   })
 
   // Saving on demand: the agent goes over the session and saves what is worth knowing next time. The
-  // text is the one `omoi setup` writes into the other agents' `/omoikane` (TEXTO_GUARDAR in
+  // text is the one `omoi setup` writes into the other agents' `/omoikane` (SAVE_COMMAND_TEXT in
   // src/agents.rs). A command.run hook can't submit a prompt itself (it would wait on its own turn),
   // so a timer does it right after; the prompt runs as a turn of its own once the session is idle.
   on('command.run', { command: 'omoikane' }, ($, e) => {
-    const lo = e.args.trim()
-    const text = lo === '' ? SAVE : `${SAVE}\n\nWhat the user wrote after the command: ${lo}`
+    const extra = e.args.trim()
+    const text = extra === '' ? SAVE : `${SAVE}\n\nWhat the user wrote after the command: ${extra}`
     $.clock.after(0, () => {
       void $.prompt.submit({ text }).catch(() => {})
     })
@@ -52,11 +52,11 @@ export const register: Register = on => {
   // The web view: `omoi serve --open` starts the local server and opens the browser, or just opens it
   // when a server is already running. The server lives as long as this session.
   on('command.run', { command: 'omoikane-web' }, async ($, e) => {
-    const l = await ready($)
-    if (l === undefined) return { text: 'Omoikane is not ready: its binary could not be installed. See the toast at session start.' }
+    const prep = await ready($)
+    if (prep === undefined) return { text: 'Omoikane is not ready: its binary could not be installed. See the toast at session start.' }
     void (async () => {
       try {
-        for await (const _ of $.process.spawn({ argv: [l.omoi, 'serve', '--open'] })) {
+        for await (const _ of $.process.spawn({ argv: [prep.omoi, 'serve', '--open'] })) {
           // Nothing to read: the loop keeps the server alive.
         }
       } catch {
@@ -68,10 +68,10 @@ export const register: Register = on => {
 
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
-    const l = await ready($)
-    if (l === undefined) return r
-    const recalled = await recall($, l.omoi, ['recall', '--session-start'], JSON.stringify(e))
-    const texts = [recalled, l.instructionsBlock].filter((t): t is string => t !== undefined && t !== '')
+    const prep = await ready($)
+    if (prep === undefined) return r
+    const recalled = await recall($, prep.omoi, ['recall', '--session-start'], JSON.stringify(e))
+    const texts = [recalled, prep.instructionsBlock].filter((t): t is string => t !== undefined && t !== '')
     return { ...r, additionalContext: [...(r.additionalContext ?? []), ...texts] }
   })
 
@@ -79,22 +79,22 @@ export const register: Register = on => {
   // agent of the next session decides. SessionEnd gets 1.5 s, so it is bounded; it never gets in the way.
   on('classic.SessionEnd', async ($, e, next) => {
     const r = await next(e)
-    const l = await ready($)
-    if (l !== undefined) await setAside($, l.omoi, JSON.stringify(e))
+    const prep = await ready($)
+    if (prep !== undefined) await setAside($, prep.omoi, JSON.stringify(e))
     return r
   })
   on('classic.PreCompact', async ($, e, next) => {
     const r = await next(e)
-    const l = await ready($)
-    if (l !== undefined) await setAside($, l.omoi, JSON.stringify(e))
+    const prep = await ready($)
+    if (prep !== undefined) await setAside($, prep.omoi, JSON.stringify(e))
     return r
   })
 
   on('classic.UserPromptSubmit', async ($, e, next) => {
     const r = await next(e)
-    const l = await ready($)
-    if (l === undefined) return r
-    const recalled = await recall($, l.omoi, ['recall'], JSON.stringify(e))
+    const prep = await ready($)
+    if (prep === undefined) return r
+    const recalled = await recall($, prep.omoi, ['recall'], JSON.stringify(e))
     if (recalled === undefined) return r
     return { ...r, additionalContext: [...(r.additionalContext ?? []), recalled] }
   })
@@ -115,10 +115,10 @@ export const register: Register = on => {
     }
     if (openedFiles.has(file)) return r
     openedFiles.add(file)
-    const l = await ready($)
-    if (l === undefined) return r
+    const prep = await ready($)
+    if (prep === undefined) return r
     const input = JSON.stringify({ session_id: session, tool_name: e.tool, tool_input: { file_path: file } })
-    const recalled = await recall($, l.omoi, ['recall', '--file-open'], input)
+    const recalled = await recall($, prep.omoi, ['recall', '--file-open'], input)
     if (recalled === undefined) return r
     return { ...r, additionalContext: [...(r.additionalContext ?? []), recalled] }
   })
@@ -345,8 +345,8 @@ async function remove($: any, file: string, windows: boolean): Promise<void> {
 }
 
 // Registers the tools as `omoi tool` lists them, so names, descriptions and schemas have one source.
-async function registerTools($: any, l: Ready): Promise<void> {
-  const r = await $.process.run([l.omoi, 'tool'])
+async function registerTools($: any, prep: Ready): Promise<void> {
+  const r = await $.process.run([prep.omoi, 'tool'])
   for (const t of JSON.parse(r.stdout).tools) {
     const { $schema, ...schema } = t.inputSchema ?? {}
     await $.tool.register({ name: t.name, description: t.description, inputSchema: { type: 'object', ...schema } })
@@ -354,10 +354,10 @@ async function registerTools($: any, l: Ready): Promise<void> {
 }
 
 async function runTool($: any, name: string, e: any) {
-  const l = await ready($)
-  if (l === undefined) return { deny: 'Omoikane is not ready: its binary could not be installed. See the toast at session start.' }
+  const prep = await ready($)
+  if (prep === undefined) return { deny: 'Omoikane is not ready: its binary could not be installed. See the toast at session start.' }
   const { tool, tool_use_id, agentId, ...args } = e
-  const r = await $.process.run([l.omoi, 'tool', name], { stdin: JSON.stringify(args), env: { OMOIKANE_SOURCE: 'mcp:claude-code' } })
+  const r = await $.process.run([prep.omoi, 'tool', name], { stdin: JSON.stringify(args), env: { OMOIKANE_SOURCE: 'mcp:claude-code' } })
   const text = (r.stdout.trim() || r.stderr.trim() || '(no output)') as string
   return r.exitCode === 0 ? { result: text } : { deny: text }
 }

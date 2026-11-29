@@ -49,11 +49,11 @@ jobs:
           base=https://github.com/marcmayol/omoikane/releases/download/v1.0.0
           curl -sSfL --retry 3 -o "${{ matrix.package }}" "$base/${{ matrix.package }}"
           curl -sSfL --retry 3 -o SHA256SUMS "$base/SHA256SUMS"
-          suma() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
-          tiene=$(suma "${{ matrix.package }}")
+          sha256of() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+          actual=$(sha256of "${{ matrix.package }}")
           # The file's checksum, against the pinned one and against the Release's SHA256SUMS.
-          test "$tiene" = "${{ matrix.sha256 }}" || { echo "SHA-256 mismatch: $tiene"; exit 1; }
-          grep -qx "$tiene  ${{ matrix.package }}" SHA256SUMS || { echo "does not match SHA256SUMS"; exit 1; }
+          test "$actual" = "${{ matrix.sha256 }}" || { echo "SHA-256 mismatch: $actual"; exit 1; }
+          grep -qx "$actual  ${{ matrix.package }}" SHA256SUMS || { echo "does not match SHA256SUMS"; exit 1; }
           case "${{ matrix.package }}" in
             *.zip) 7z x -y -obin "${{ matrix.package }}" >/dev/null; bin="$d/bin/omoi.exe" ;;
             *) tar -xzf "${{ matrix.package }}" -C bin; bin="$d/bin/omoi" ;;

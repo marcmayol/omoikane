@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 jobs:
-  compilar:
+  build:
     strategy:
       fail-fast: false
       matrix:
@@ -40,20 +40,20 @@ jobs:
       - name: Package
         run: |
           d=target/${{ matrix.target }}/release
-          mkdir paquete
+          mkdir package
           if [ "${{ matrix.ext }}" = zip ]; then
-            cp "$d/omoi.exe" paquete/
-            (cd paquete && 7z a -tzip "../omoi-${{ matrix.target }}.zip" omoi.exe >/dev/null)
+            cp "$d/omoi.exe" package/
+            (cd package && 7z a -tzip "../omoi-${{ matrix.target }}.zip" omoi.exe >/dev/null)
           else
-            cp "$d/omoi" paquete/
-            tar -czf "omoi-${{ matrix.target }}.tar.gz" -C paquete omoi
+            cp "$d/omoi" package/
+            tar -czf "omoi-${{ matrix.target }}.tar.gz" -C package omoi
           fi
       - name: Smoke-test the packaged binary
         # The Intel one runs under Rosetta on an ARM Mac; the rest run natively.
         run: |
           d=target/${{ matrix.target }}/release
           "$d/omoi" --version
-          OMOIKANE_DB="$RUNNER_TEMP/humo.db" "$d/omoi" doctor
+          OMOIKANE_DB="$RUNNER_TEMP/smoke.db" "$d/omoi" doctor
       - uses: actions/upload-artifact@v4
         with:
           name: omoi-${{ matrix.target }}
@@ -69,8 +69,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/perf.yml
 
-  publicar:
-    needs: [compilar, compat, perf]
+  publish:
+    needs: [build, compat, perf]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -80,36 +80,36 @@ jobs:
         # without its compatibility subsection, there is no Release (as without a signature).
         run: |
           v="${GITHUB_REF_NAME#v}"
-          awk -v v="$v" '/^## / { if (dentro) exit; if ($2 == v) { dentro = 1; next } } dentro { print }' CHANGELOG.md > "$RUNNER_TEMP/notas.md"
-          grep -q '[^[:space:]]' "$RUNNER_TEMP/notas.md" || { echo "CHANGELOG.md has no '## $v' section"; exit 1; }
-          grep -q '^### Compatibility' "$RUNNER_TEMP/notas.md" || { echo "the '## $v' section of CHANGELOG.md has no '### Compatibility'"; exit 1; }
+          awk -v v="$v" '/^## / { if (inside) exit; if ($2 == v) { inside = 1; next } } inside { print }' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md" || { echo "CHANGELOG.md has no '## $v' section"; exit 1; }
+          grep -q '^### Compatibility' "$RUNNER_TEMP/notes.md" || { echo "the '## $v' section of CHANGELOG.md has no '### Compatibility'"; exit 1; }
           {
             echo
             echo "### Install"
             echo "See the README: one line on Windows, Linux and macOS. Binaries for Windows x64, Linux x64/ARM64 (glibc ≥ 2.35) and macOS Apple Silicon/Intel, with SHA256SUMS and its signature."
-          } >> "$RUNNER_TEMP/notas.md"
-          cat "$RUNNER_TEMP/notas.md"
+          } >> "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
       - uses: actions/download-artifact@v4
         with:
-          path: paquetes
+          path: packages
           merge-multiple: true
       - name: Checksums, signature and Release
         env:
           GH_TOKEN: ${{ github.token }}
           # The Ed25519 private key (PEM) that signs what omoi checks before installing a self-update.
-          OMOIKANE_FIRMA: ${{ secrets.OMOIKANE_FIRMA }}
+          OMOIKANE_SIGNING_KEY: ${{ secrets.OMOIKANE_FIRMA }}
         run: |
-          cd paquetes
+          cd packages
           sha256sum omoi-* > SHA256SUMS
           cat SHA256SUMS
           # No signature, no Release: omoi refuses to install one without it.
-          test -n "$OMOIKANE_FIRMA" || { echo "the OMOIKANE_FIRMA secret is missing"; exit 1; }
+          test -n "$OMOIKANE_SIGNING_KEY" || { echo "the OMOIKANE_FIRMA secret is missing"; exit 1; }
           umask 077
-          printf '%s\n' "$OMOIKANE_FIRMA" > "$RUNNER_TEMP/firma.pem"
-          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/firma.pem" -rawin -in SHA256SUMS -out SHA256SUMS.sig
-          openssl pkey -in "$RUNNER_TEMP/firma.pem" -pubout -out "$RUNNER_TEMP/publica.pem"
-          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/publica.pem" -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
-          rm -f "$RUNNER_TEMP/firma.pem"
+          printf '%s\n' "$OMOIKANE_SIGNING_KEY" > "$RUNNER_TEMP/signing-key.pem"
+          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/signing-key.pem" -rawin -in SHA256SUMS -out SHA256SUMS.sig
+          openssl pkey -in "$RUNNER_TEMP/signing-key.pem" -pubout -out "$RUNNER_TEMP/public-key.pem"
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/public-key.pem" -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
+          rm -f "$RUNNER_TEMP/signing-key.pem"
           gh release create "$GITHUB_REF_NAME" omoi-* SHA256SUMS SHA256SUMS.sig \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "Omoikane $GITHUB_REF_NAME" \
-            --notes-file "$RUNNER_TEMP/notas.md"
+            --notes-file "$RUNNER_TEMP/notes.md"
