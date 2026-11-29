@@ -32,7 +32,7 @@ pub const SEARCH_SIMILARITY: f32 = 0.25;
 /// alone didn't separate: with 0.70, 3.9 % of 127 distinct real notes warned falsely and only
 /// 66 % of those notes saved again as an agent would (another title, the start of the text) were
 /// detected. With both signals: 0 % false warnings (notes and short sentences) and 89 %
-/// detected (`examples/phase2.rs dupcob`). What is lost: short paraphrases with other words.
+/// detected (`examples/phase2.rs dupcov`). What is lost: short paraphrases with other words.
 pub const DUPLICATE_SIMILARITY: f32 = 0.78;
 pub const DUPLICATE_SIMILARITY_WITH_WORDS: f32 = 0.40;
 pub const DUPLICATE_COVERAGE: f64 = 0.60;

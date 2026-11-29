@@ -88,6 +88,6 @@ impl Drop for TempDir {
         // Through `io::stderr` and not `eprintln!`: the `Drop` runs inside the test, with the harness's
         // capture active, and with the macro the warning would only show if the test fails.
         use std::io::Write;
-        let _ = writeln!(std::io::stderr(), "aviso: no se pudo borrar la carpeta temporal {}: {error}", self.0.display());
+        let _ = writeln!(std::io::stderr(), "warning: could not delete the temporary folder {}: {error}", self.0.display());
     }
 }

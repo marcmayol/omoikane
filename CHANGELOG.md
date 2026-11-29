@@ -4,6 +4,24 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.16.1 (2026-11-29)
+
+### The rest of the code in English
+A reader in the Rust group spotted that two examples still took Spanish arguments (`pregunta` in `gemma_vector`, `abrir` in `phase05`). Looking for more, there was more: 1.15.0 had moved names and comments to English, but not everything around them. Now:
+- **Examples.** Every mode and flag is English, and so is what they print: `gemma_vector document|query`, `phase05 compile | open | resident | equivalence`, `phase0 quantize | load | search`, `phase2 duplicates | vectors | search | variants | center | dupcov`, `engine_equal equal | time | index | load | fast`, `performance --against --memories --rounds --margin --min-ms`, `eval --rounds`, and the environment variables of `phase2` and `phase4` (`DETAIL`, `PREFIX`, `THRESHOLD`…). The JSON that `engine_equal` and `eval --json` print has English keys. `perf.yml` and CONTRIBUTING use the new flags.
+- **Web view.** The page's code is English: the keys of its text dictionary, CSS classes, ids and `data-*` attributes. What you read on it is the same, word for word, in English and in Spanish, and every address (`#/memoria/<id>`, `#/proyecto/…`, `#/grafo`…) still works.
+- **CLI help.** The English help showed Spanish placeholders (`<PROYECTO>`, `[CARPETA]`, `<AGENTE>`…): now `PROJECT`, `FOLDER`, `AGENT`, `FILE`, `NAME`, `SPACE`, `CODE`, `TEXT`. The Spanish help (`OMOIKANE_LANG=es`) is unchanged. "managed by el sistema" in English is now "managed by the system".
+- **OpenCode.** The plugin `omoi setup opencode` writes is English (comments and names). Setup rewrites it once after the update, saving the old one next to it as `omoikane.ts.antes-de-omoikane`, as with any change to that file.
+- **Tests and workflows.** Assertion messages, diagnostics and test helpers in `tests/` and `src/`, and the step, job and file names of the workflows (the release signature still comes from the same secret).
+
+### What stays in Spanish, on purpose
+- The Spanish interface: `OMOIKANE_LANG=es` and the Spanish web view.
+- Names that are written somewhere or read by another program, because renaming them would break existing databases, sync repositories or links: SQL tables and `meta` keys, sync file names and the JSON of `omoi sync`, backup suffixes, web addresses, environment variables, and the `OMOIKANE_TRAZA` lines that tests parse.
+- Spanish test data, there to test Spanish.
+
+### Compatibility
+- Behaviour, database schema (10), HTTP API, MCP tools, sync and exports are the same as in 1.16.0.
+
 ## 1.16.0 (2026-11-29)
 
 ### Graph

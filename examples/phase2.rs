@@ -19,9 +19,9 @@ fn main() -> Result<()> {
         Some("center") => center(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("missing the folder"))?)),
         Some("real") => real(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("missing the folder"))?)),
         Some("dupprod") => dupprod(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("missing the folder"))?)),
-        Some("dupcob") => dupcob(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("missing the folder"))?)),
+        Some("dupcov") => dupcov(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("missing the folder"))?)),
         Some("dupreal") => dupreal(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("missing the folder"))?)),
-        _ => Err(anyhow!("usage: phase2 duplicates | vectors N | search | variants | center DIR | real DIR | dupprod DIR | dupcob DIR | dupreal DIR")),
+        _ => Err(anyhow!("usage: phase2 duplicates | vectors N | search | variants | center DIR | real DIR | dupprod DIR | dupcov DIR | dupreal DIR")),
     }
 }
 
@@ -687,7 +687,7 @@ type Candidate = (f32, (f64, usize));
 /// Like `dupreal`, but with a second signal besides the vector: IDF coverage (what part of the
 /// weight of the new one's words is in the candidate, with Lucene's IDF over the notes, the
 /// same as recall's). Rule: duplicate if cosine ≥ a, or if cosine ≥ b and coverage ≥ k.
-fn dupcob(dir: &std::path::Path) -> Result<()> {
+fn dupcov(dir: &std::path::Path) -> Result<()> {
     use omoikane::memory::{self, NewMemory, Kind};
     use omoikane::vectors::{similar, text};
     use std::collections::{BTreeSet, HashMap};
@@ -753,7 +753,7 @@ fn dupcob(dir: &std::path::Path) -> Result<()> {
         (if total > 0.0 { inside / total } else { 0.0 }, rare)
     };
 
-    let tmp = std::env::temp_dir().join(format!("omoi-dupcob-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("omoi-dupcov-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let mut db = omoikane::db::open(&tmp.join("o.db"))?;
     let mut file_of = HashMap::new();

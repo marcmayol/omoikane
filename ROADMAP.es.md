@@ -38,6 +38,7 @@ Decidido que no, con el motivo:
 
 | Versión | Fecha | Qué trajo |
 |---|---|---|
+| 1.16.1 | 2026-11-29 | El resto del código en inglés: argumentos y salida de los ejemplos, el código de la vista web, la ayuda en inglés, el plugin de OpenCode, los mensajes de los tests y los workflows |
 | 1.16.0 | 2026-11-29 | Página Grafo en la vista web: memorias, proyectos, oficios, etiquetas, ficheros y webs en un mapa, con filtros y un deslizador hacia atrás en el tiempo; cada memoria dice qué otras comparten con ella un fichero o una web |
 | 1.15.1 | 2026-11-25 | Restos del cambio al inglés: workflows, nombres antiguos en comentarios, `assets/fonts` |
 | 1.15.0 | 2026-11-24 | Todo el código en inglés, nombres y comentarios, para que cualquiera lo pueda revisar; mismo comportamiento y formatos |
