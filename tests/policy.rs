@@ -136,12 +136,12 @@ fn when_and_how_much_the_model_is_used() {
     let e0 = s::status(&db);
     assert!(!e0.on && e0.reason == Reason::Size && e0.memories == 12 && e0.threshold == 1000, "{e0:?}");
     assert!(!s::in_use(&db));
-    let t = recall::on_prompt(&mut db, "/p", &e("s1", question), None).unwrap().expect("las palabras traen algo");
+    let t = recall::on_prompt(&mut db, "/p", &e("s1", question), None).unwrap().expect("the words bring something");
     assert!(t.contains("Gradle daemons") && t.contains("Offline builds"), "{t}");
     let o = omoikane::search::SearchOptions { scope: Scope::from_project(&db, "/p").unwrap(), kind: None, tags: vec![], limit: 5 };
     let r = omoikane::search::search(&mut db, question, &o, None).unwrap();
-    assert!(r.iter().all(|x| x.similarity.is_none()), "sin modelo: {r:?}");
-    assert_eq!(fake.questions.load(Ordering::SeqCst), 0, "por debajo del umbral no se consulta el servicio");
+    assert!(r.iter().all(|x| x.similarity.is_none()), "no model: {r:?}");
+    assert_eq!(fake.questions.load(Ordering::SeqCst), 0, "below the threshold the service is not queried");
 
     // 2. Over the threshold: it's used. The veto removes the fact (it isn't among the 3 most similar)
     // and keeps the preference, which applies without resembling the message.
@@ -149,7 +149,7 @@ fn when_and_how_much_the_model_is_used() {
     let e1 = s::status(&db);
     assert!(e1.on && e1.reason == Reason::Size, "{e1:?}");
     assert!(s::in_use(&db));
-    let t = recall::on_prompt(&mut db, "/p", &e("s2", question), None).unwrap().expect("la preferencia");
+    let t = recall::on_prompt(&mut db, "/p", &e("s2", question), None).unwrap().expect("the preference");
     assert!(!t.contains("Gradle daemons") && t.contains("Offline builds"), "{t}");
     assert_eq!(fake.questions.load(Ordering::SeqCst), 1);
     let _ = (&fact, &pref);
@@ -158,18 +158,18 @@ fn when_and_how_much_the_model_is_used() {
     // when the words brought nothing to veto.
     let short = "gradle daemons corrupt build cache";
     let t = recall::on_prompt(&mut db, "/p", &e("s3", short), None).unwrap().unwrap_or_default();
-    assert!(t.contains("Gradle daemons"), "corto, sin veto: {t}");
+    assert!(t.contains("Gradle daemons"), "short, no veto: {t}");
     let long = format!("{question}. {}", "I have been looking at the logs of the last builds and the timings look odd to me. ".repeat(4));
     assert!(long.chars().count() > recall::MAX_LEN_GEMMA);
     let _ = recall::on_prompt(&mut db, "/p", &e("s4", &long), None).unwrap();
     let _ = recall::on_prompt(&mut db, "/p", &e("s5", "tell me something nice about the weather today please friend"), None).unwrap();
-    assert_eq!(fake.questions.load(Ordering::SeqCst), 1, "D: ni corto, ni largo, ni sin nada que vetar");
+    assert_eq!(fake.questions.load(Ordering::SeqCst), 1, "D: not short, not long, not with nothing to veto");
     assert_eq!(recall::model_queries(&db), (1, 0, None));
 
     // 4. If the service doesn't answer in time: words only, like in 1.1, and it's recorded.
     fake.delay_ms.store(600, Ordering::SeqCst);
     let t = recall::on_prompt(&mut db, "/p", &e("s6", question), None).unwrap().unwrap();
-    assert!(t.contains("Gradle daemons"), "sin respuesta no se veta: {t}");
+    assert!(t.contains("Gradle daemons"), "no answer, no veto: {t}");
     let (n, without, last) = recall::model_queries(&db);
     assert_eq!((n, without), (2, 1));
     assert!(last.is_some_and(|u| u.ends_with(" timeout")));
@@ -180,7 +180,7 @@ fn when_and_how_much_the_model_is_used() {
     let nothing = "quarterly marketing budget meeting agenda";
     *fake.top.lock().unwrap() = vec![(ids[0].clone(), 0.12), (ids[1].clone(), 0.11)];
     let r = omoikane::search::search(&mut db, nothing, &o, None).unwrap();
-    assert!(r.is_empty(), "sin palabras y sin parecido: vacía, {r:?}");
+    assert!(r.is_empty(), "no words and no similarity: empty, {r:?}");
     *fake.top.lock().unwrap() = vec![(ids[0].clone(), 0.8), (ids[1].clone(), 0.11)];
     let r = omoikane::search::search(&mut db, nothing, &o, None).unwrap();
     assert_eq!(r.iter().map(|x| x.memory.id.as_str()).collect::<Vec<_>>(), [ids[0].as_str()], "{r:?}");
@@ -213,14 +213,14 @@ fn when_and_how_much_the_model_is_used() {
     unsafe { std::env::set_var("OMOIKANE_SEMANTIC_THRESHOLD", "10") };
     let t = recall_cli(&path, true);
     assert!(t.contains("Omoikane now holds 12 memories") && t.contains("Tell the user once"), "{t}");
-    assert!(marker.exists(), "lanza la descarga");
+    assert!(marker.exists(), "starts the download");
     let t = recall_cli(&path, true);
-    assert!(!t.contains("Omoikane now holds"), "solo una vez: {t}");
+    assert!(!t.contains("Omoikane now holds"), "only once: {t}");
     let _ = std::fs::remove_file(&marker);
     let off = Command::new(env!("CARGO_BIN_EXE_omoi")).args(["model", "semantic", "--off"]).env("OMOIKANE_DB", &path).output().unwrap();
     assert!(String::from_utf8_lossy(&off.stdout).contains("you turned it off"), "{off:?}");
     let _ = recall_cli(&path, true);
-    assert!(!marker.exists(), "con --off no descarga");
+    assert!(!marker.exists(), "with --off it does not download");
     let doctor = Command::new(env!("CARGO_BIN_EXE_omoi")).arg("doctor").env("OMOIKANE_DB", &path).output().unwrap();
     assert!(String::from_utf8_lossy(&doctor.stdout).contains("meaning    off: you turned it off"), "{doctor:?}");
 }

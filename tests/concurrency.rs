@@ -64,7 +64,7 @@ impl OpKind {
     fn name(self) -> &'static str {
         match self {
             OpKind::Start => "recall --session-start",
-            OpKind::Recall => "recall (mensaje)",
+            OpKind::Recall => "recall (message)",
             OpKind::Remember => "remember",
             OpKind::ToolRemember => "tool remember",
             OpKind::Update => "update",
@@ -72,8 +72,8 @@ impl OpKind {
             OpKind::ToolSearch => "tool search",
             OpKind::End => "recall --session-end",
             OpKind::Sync => "sync",
-            OpKind::Version => "--version (sin base)",
-            OpKind::Cold => "remember en frío (base nueva)",
+            OpKind::Version => "--version (no database)",
+            OpKind::Cold => "cold remember (new database)",
         }
     }
 }
@@ -150,7 +150,7 @@ impl Env {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let t = Instant::now();
-        let mut child = c.spawn().expect("no se puede lanzar omoi");
+        let mut child = c.spawn().expect("cannot launch omoi");
         if let Some(e) = input {
             let mut s = child.stdin.take().unwrap();
             let _ = s.write_all(e.as_bytes());
@@ -220,7 +220,7 @@ fn retries_of(s: &RunOutput) -> usize {
 
 fn classify(s: &RunOutput, kind: OpKind) -> Option<(Failure, String)> {
     if s.timed_out {
-        return Some((Failure::Timeout, "más de 60 s".into()));
+        return Some((Failure::Timeout, "over 60 s".into()));
     }
     let err = s.stderr.to_lowercase();
     // Recall never fails outwards (a hook must not get in the way): its errors go to stderr.
@@ -372,7 +372,7 @@ fn run(name: &str, c: &Conf) -> Report {
     let e = Env { dir: dir.clone(), bin: c.bin.clone() };
     // Before launching anything: the database is the temporary one, not the real one.
     let real = real_dir();
-    assert!(e.db().starts_with(std::env::temp_dir()) && !e.db().starts_with(&real), "la base de la prueba no es temporal: {}", e.db().display());
+    assert!(e.db().starts_with(std::env::temp_dir()) && !e.db().starts_with(&real), "the test database is not temporary: {}", e.db().display());
     assert!(!dir.join("home-omoikane").starts_with(&real) && !dir.join("models").starts_with(&real));
 
     // Cold start: every agent saves at once on a database that doesn't exist yet (CI that
@@ -430,7 +430,7 @@ fn run(name: &str, c: &Conf) -> Report {
     }
     // A session before measuring: the review is up to date with the starting memories.
     let s = e.omoi(&["recall", "--session-start"], &cwd0, Some(&hook("calentar", &cwd0, "SessionStart", serde_json::json!({}))));
-    assert!(s.ok, "calentar: {}", s.stderr);
+    assert!(s.ok, "warm up: {}", s.stderr);
 
     let end = Instant::now() + Duration::from_secs(c.seconds);
     let t0 = Instant::now();
@@ -458,8 +458,8 @@ fn run(name: &str, c: &Conf) -> Report {
             .query_row("SELECT title, content FROM memory WHERE id = ?1", [&w.id], |f| Ok((f.get(0)?, f.get(1)?)))
             .ok();
         match row {
-            None => lost.push(format!("falta {} ({})", w.id, w.title)),
-            Some((t, cont)) if t != w.title || cont != w.content => lost.push(format!("{} no tiene lo último: {cont}", w.id)),
+            None => lost.push(format!("missing {} ({})", w.id, w.title)),
+            Some((t, cont)) if t != w.title || cont != w.content => lost.push(format!("{} does not have the latest: {cont}", w.id)),
             _ => {}
         }
     }
@@ -467,14 +467,14 @@ fn run(name: &str, c: &Conf) -> Report {
     let n = count("SELECT count(*) FROM memory");
     let mut check_eq = |what: &str, a: i64, b: i64| {
         if a != b {
-            mismatches.push(format!("{what}: {a} frente a {b}"));
+            mismatches.push(format!("{what}: {a} vs {b}"));
         }
     };
     check_eq("memory_fts", count("SELECT count(*) FROM memory_fts_docsize"), n);
-    check_eq("memory_fts sin memoria", count("SELECT count(*) FROM memory_fts_docsize WHERE id NOT IN (SELECT n FROM memory)"), 0);
+    check_eq("memory_fts without a memory", count("SELECT count(*) FROM memory_fts_docsize WHERE id NOT IN (SELECT n FROM memory)"), 0);
     check_eq("memory_path", count("SELECT count(*) FROM memory_path"), count("SELECT COALESCE(sum(json_array_length(paths)), 0) FROM memory"));
-    check_eq("memory_version huérfanas", count("SELECT count(*) FROM memory_version WHERE memory_id NOT IN (SELECT id FROM memory)"), 0);
-    check_eq("proyectos", count("SELECT count(DISTINCT project_id) FROM memory"), 3);
+    check_eq("orphan memory_version", count("SELECT count(*) FROM memory_version WHERE memory_id NOT IN (SELECT id FROM memory)"), 0);
+    check_eq("projects", count("SELECT count(DISTINCT project_id) FROM memory"), 3);
     if c.model.is_some() {
         check_eq("memory_vec", count("SELECT count(*) FROM memory_vec"), n);
     }
@@ -490,7 +490,7 @@ fn run(name: &str, c: &Conf) -> Report {
 
     // The table.
     let mut text = format!(
-        "{} agentes, {:.1} s, {} procesos omoi ({:.0}/s), {} memorias al final, {} guardadas por los agentes, WAL {} KB{}{}\n",
+        "{} agents, {:.1} s, {} omoi processes ({:.0}/s), {} memories at the end, {} saved by the agents, WAL {} KB{}{}\n",
         c.agents,
         total,
         ops.len(),
@@ -498,10 +498,10 @@ fn run(name: &str, c: &Conf) -> Report {
         n,
         written.len(),
         wal_kb,
-        if c.model.is_some() { ", con modelo" } else { ", sin modelo" },
-        if c.sync { ", con sync" } else { "" },
+        if c.model.is_some() { ", with model" } else { ", without model" },
+        if c.sync { ", with sync" } else { "" },
     );
-    text.push_str("| operación | n | bloqueada | otro error | tiempo | P50 ms | P95 ms | P99 ms | máx ms | espera media ms |\n|---|---|---|---|---|---|---|---|---|---|\n");
+    text.push_str("| operation | n | locked | other error | timeout | P50 ms | P95 ms | P99 ms | max ms | mean wait ms |\n|---|---|---|---|---|---|---|---|---|---|\n");
     let mut by_kind: HashMap<OpKind, Vec<&Op>> = HashMap::new();
     for o in &ops {
         by_kind.entry(o.kind).or_default().push(o);
@@ -532,10 +532,10 @@ fn run(name: &str, c: &Conf) -> Report {
     examples.sort();
     examples.dedup();
     for l in examples.iter().take(12) {
-        text.push_str(&format!("  fallo: {l}\n"));
+        text.push_str(&format!("  failure: {l}\n"));
     }
     text.push_str(&format!(
-        "aperturas repetidas por SQLITE_BUSY: {}; escrituras perdidas: {}; incoherencias: {}\n",
+        "opens retried on SQLITE_BUSY: {}; lost writes: {}; mismatches: {}\n",
         ops.iter().map(|o| o.retries).sum::<usize>(),
         lost.len(),
         mismatches.len()
@@ -553,7 +553,7 @@ fn concurrency_short() {
     let r = run("corta", &c);
     eprintln!("{}", r.text);
     let failures: Vec<_> = r.ops.iter().filter(|o| o.failure.is_some()).collect();
-    assert!(failures.is_empty(), "{} operaciones fallaron\n{}", failures.len(), r.text);
+    assert!(failures.is_empty(), "{} operations failed\n{}", failures.len(), r.text);
     assert!(r.written > 0, "{}", r.text);
     assert!(r.lost.is_empty() && r.mismatches.is_empty(), "{}", r.text);
     let _ = r.wal_kb;

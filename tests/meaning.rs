@@ -48,7 +48,7 @@ fn semantic_service() {
     assert!(!dir.join("significado.arrancando").exists());
 
     let Some(model) = model else {
-        eprintln!("significado: falta OMOIKANE_SEMANTIC_MODEL (EmbeddingGemma); se salta la parte con el modelo");
+        eprintln!("meaning: OMOIKANE_SEMANTIC_MODEL (EmbeddingGemma) not set; skipping the part with the model");
         return;
     };
     unsafe {
@@ -67,10 +67,10 @@ fn semantic_service() {
     // binary (in tests `current_exe` is the test, so it is launched by hand as `start` would).
     let t = Instant::now();
     assert!(s::vectors(&["hola"], TextKind::Query, Duration::from_secs(5)).is_none());
-    assert!(t.elapsed() < Duration::from_millis(200), "no debe esperar a que cargue el modelo");
-    assert!(dir.join("significado.arrancando").exists(), "deja el servicio arrancando");
+    assert!(t.elapsed() < Duration::from_millis(200), "must not wait for the model to load");
+    assert!(dir.join("significado.arrancando").exists(), "leaves the service starting");
     let mut child = Command::new(env!("CARGO_BIN_EXE_omoi")).args(["model", "serve-semantic"]).spawn().unwrap();
-    assert!(wait_until(Duration::from_secs(60), || s::alive(Duration::from_millis(200)).is_some()), "el servicio no arrancó");
+    assert!(wait_until(Duration::from_secs(60), || s::alive(Duration::from_millis(200)).is_some()), "the service did not start");
     assert!(!dir.join("significado.arrancando").exists());
 
     // A second service sees the first one and exits without loading anything.
@@ -79,11 +79,11 @@ fn semantic_service() {
 
     // The vector is the sentence-transformers one: query-document cosine 0.6904 (computed with
     // `SentenceTransformer("google/embeddinggemma-300m")`, encode_query / encode_document).
-    let q = s::vectors(&["How do I undo a cargo yank?"], TextKind::Query, Duration::from_secs(5)).expect("vector de la pregunta");
-    let d = s::vectors(&["Cargo yank --undo restores a yanked version so it can be used again."], TextKind::Document, Duration::from_secs(5)).expect("vector del documento");
+    let q = s::vectors(&["How do I undo a cargo yank?"], TextKind::Query, Duration::from_secs(5)).expect("query vector");
+    let d = s::vectors(&["Cargo yank --undo restores a yanked version so it can be used again."], TextKind::Document, Duration::from_secs(5)).expect("document vector");
     assert_eq!(q[0].len(), omoikane::gemma::DIM);
     let c = cosine(&q[0], &d[0]);
-    assert!((c - 0.6904).abs() < 0.002, "coseno {c}");
+    assert!((c - 0.6904).abs() < 0.002, "cosine {c}");
 
     // The service computes in the background the vectors of the database of whoever asks it something.
     use omoikane::memory::{self, Scope, NewMemory, Kind as Kind};
@@ -97,7 +97,7 @@ fn semantic_service() {
     let _ = s::query_vector(&path, "hola", Duration::from_secs(5));
     assert!(
         wait_until(Duration::from_secs(120), || s::coverage(&omoikane::db::open(&path).unwrap()).unwrap() == (2, 2)),
-        "el servicio no calculó los vectores de la base"
+        "the service did not compute the database's vectors"
     );
 
     // And search finds what is asked in other words, which a word search does not find.
@@ -124,13 +124,13 @@ fn semantic_service() {
 
     // `--off` shuts it down.
     s::set_preference(Some(false)).unwrap();
-    assert!(wait_until(Duration::from_secs(5), || child.try_wait().unwrap().is_some()), "--off no cerró el servicio");
+    assert!(wait_until(Duration::from_secs(5), || child.try_wait().unwrap().is_some()), "--off did not close the service");
     s::set_preference(Some(true)).unwrap();
 
     // And when unused it shuts itself down (here, after 4 s) and deletes its registration.
     let mut child = Command::new(env!("CARGO_BIN_EXE_omoi")).args(["model", "serve-semantic"]).spawn().unwrap();
     assert!(wait_until(Duration::from_secs(60), || s::alive(Duration::from_millis(200)).is_some()));
-    assert!(wait_until(Duration::from_secs(15), || child.try_wait().unwrap().is_some()), "no se cerró sin uso");
+    assert!(wait_until(Duration::from_secs(15), || child.try_wait().unwrap().is_some()), "it did not close when idle");
     assert!(s::registry().is_none());
     // The compact format (the one that gets installed) gives the same vector as the sentence-transformers one.
     let compact = dir.join("compacto");
@@ -139,6 +139,6 @@ fn semantic_service() {
     let (g1, g2) = (omoikane::gemma::Gemma::load(&model).unwrap(), omoikane::gemma::Gemma::load(&compact).unwrap());
     for (t, kind) in [("How do I undo a cargo yank?", TextKind::Query), ("Two Gradle daemons at once corrupt the build cache.", TextKind::Document)] {
         let c = cosine(&g1.vector(t, kind).unwrap(), &g2.vector(t, kind).unwrap());
-        assert!(c > 0.9999, "compacto: coseno {c}");
+        assert!(c > 0.9999, "compact: cosine {c}");
     }
 }

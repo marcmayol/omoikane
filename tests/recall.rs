@@ -46,11 +46,11 @@ fn session_start_gives_preferences_and_pinned() {
     assert!(t.contains("Respuestas en español") && t.contains("[global]"));
     assert!(t.contains("Base de datos única"));
     // The last things worked on: 5 dated titles, without their content, and not repeating the pinned ones.
-    let (_, recent) = t.split_once("Last worked on").expect("lista de lo último");
+    let (_, recent) = t.split_once("Last worked on").expect("list of the latest");
     let lines: Vec<&str> = recent.lines().skip(1).take_while(|l| l.starts_with("- ")).collect();
     assert_eq!(lines.len(), recall::MAX_RECENT, "{t}");
     assert!(lines.iter().all(|l| l.starts_with("- 20") && l.contains("(id ") && !l.contains("Base de datos única")), "{t}");
-    assert!(!t.contains("/var/log/app:"), "sin el contenido: {t}");
+    assert!(!t.contains("/var/log/app:"), "without the content: {t}");
     assert!(t.contains("ask the user right away"), "{t}");
     // Only preferences and pinned ones count as injected: recent ones can still arrive in full.
     assert_eq!(recall::injected_count(&db, "s1").unwrap(), 2);
@@ -74,7 +74,7 @@ fn session_start_says_where_each_project_was_left() {
     let newest = memory::save(&mut db, status("/p", "Estado de p", &long), None).unwrap();
     memory::save(&mut db, status("/otro", "Estado de otro", "No debería salir desde /p."), None).unwrap();
     let t = recall::on_session_start(&mut db, "/p", &entry("s1", "")).unwrap().unwrap();
-    let (_, statuses) = t.split_once("Where work was left").expect("sección de estado");
+    let (_, statuses) = t.split_once("Where work was left").expect("status section");
     let lines: Vec<&str> = statuses.lines().skip(1).take_while(|l| l.starts_with("- ")).collect();
     // Only the most recent of each project in scope, with a long but cut piece of the content.
     assert_eq!(lines.len(), 1, "{t}");
@@ -143,7 +143,7 @@ fn session_start_recalls_open_decisions() {
 
     // With none open, there's no section.
     let remaining = memory::open_decisions(&db, &memory::Scope::All, 10).unwrap();
-    assert_eq!(remaining.len(), 2, "la global y la de /otro");
+    assert_eq!(remaining.len(), 2, "the global one and the one from /otro");
     for m in remaining {
         memory::update(&mut db, &m.id, memory::Changes { tags: Some(Vec::new()), ..Default::default() }, None).unwrap();
     }
@@ -178,11 +178,11 @@ fn each_message_brings_what_fits_or_nothing() {
     with_memories(&mut db);
     // Relevant: shares infrequent words with a memory.
     let t = recall::on_prompt(&mut db, "/p", &entry("s1", "el middleware de autenticación compara mal la caducidad del token en UTC"), None).unwrap();
-    let t = t.expect("debería inyectar la del token");
+    let t = t.expect("should inject the token one");
     assert!(t.contains("Bug en auth"), "{t}");
     // Chit-chat and short messages: nothing.
     for p in ["vale, sigue", "como ha ido todo?", "1 ok 2 ok 3 ok", "perfecto gracias, dale"] {
-        assert!(recall::on_prompt(&mut db, "/p", &entry("s1", p), None).unwrap().is_none(), "«{p}» no debería inyectar nada");
+        assert!(recall::on_prompt(&mut db, "/p", &entry("s1", p), None).unwrap().is_none(), "«{p}» should inject nothing");
     }
     // Unrelated to any memory: nothing.
     assert!(recall::on_prompt(&mut db, "/p", &entry("s1", "receta de paella valenciana con conejo y garrofó"), None).unwrap().is_none());
@@ -207,7 +207,7 @@ fn small_base_and_words_that_are_not_there() {
         memory::save(&mut db, NewMemory { project: p.into(), kind: Some(k), title: t.into(), content: c.into(), ..Default::default() }, None).unwrap();
     }
     let t = recall::on_prompt(&mut db, "/p", &entry("s", "Estoy pensando en cambiar la pasarela de pago a Stripe"), None).unwrap();
-    assert!(t.expect("debería traer la decisión").contains("Redsys"));
+    assert!(t.expect("should bring the decision").contains("Redsys"));
 }
 
 /// The save reminder: only in long sessions with nothing saved, and not on every message.
@@ -225,9 +225,9 @@ fn save_reminder() {
     // (the sample memories were created «now»: they're moved back so they predate the session)
     db.execute("UPDATE memory SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 hours')", []).unwrap();
     db.execute("UPDATE session SET started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-20 minutes')", []).unwrap();
-    let t = chat(&mut db).expect("debería recordar");
+    let t = chat(&mut db).expect("should recall");
     assert!(t.contains("nothing has been saved"), "{t}");
-    assert!(chat(&mut db).is_none(), "solo una vez cada 30 minutos");
+    assert!(chat(&mut db).is_none(), "only once every 30 minutes");
     // With something saved during the session, no longer.
     db.execute("UPDATE session SET reminded_at = NULL", []).unwrap();
     memory::save(&mut db, NewMemory { project: "/p".into(), kind: Some(Kind::Fact), title: "Nueva".into(), content: "algo aprendido".into(), ..Default::default() }, None).unwrap();
@@ -327,11 +327,11 @@ fn opening_a_file_brings_its_memories() {
     let other = save(&mut db, Kind::Gotcha, "Otro fichero que acaba igual", &["src/xokf.rs"]);
     let open = |session: &str, tool: &str, f: &str| HookInput { session_id: session.into(), tool_name: tool.into(), tool_input: serde_json::json!({ "file_path": f }), ..Default::default() };
 
-    let t = recall::on_file_open(&mut db, "/p", &open("s1", "Read", "/p/src/okf.rs")).unwrap().expect("sus memorias");
+    let t = recall::on_file_open(&mut db, "/p", &open("s1", "Read", "/p/src/okf.rs")).unwrap().expect("its memories");
     assert!(t.contains("Memories about `src/okf.rs`"), "{t}");
-    let (i_trap, i_fact) = (t.find(&trap[..12]).expect("la trampa"), t.find(&fact[..12]).expect("el hecho"));
-    assert!(i_trap < i_fact, "la trampa primero: {t}");
-    assert!(!t.contains(&other[..12]), "`xokf.rs` no es `okf.rs`: {t}");
+    let (i_trap, i_fact) = (t.find(&trap[..12]).expect("the trap"), t.find(&fact[..12]).expect("the fact"));
+    assert!(i_trap < i_fact, "the trap first: {t}");
+    assert!(!t.contains(&other[..12]), "`xokf.rs` is not `okf.rs`: {t}");
 
     // Again in the same session: it already has them. In another session, they come back.
     assert_eq!(recall::on_file_open(&mut db, "/p", &open("s1", "Edit", "src/okf.rs")).unwrap(), None);

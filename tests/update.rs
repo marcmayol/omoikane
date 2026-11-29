@@ -128,7 +128,7 @@ fn replace_matching_zero_or_two_times_changes_nothing() {
     let m = e.get(&id).unwrap();
     assert_eq!(m["content"], RECIPE);
     assert_eq!(m["title"], "Publicar");
-    assert!(e.history(&id).is_empty(), "sin versión fantasma");
+    assert!(e.history(&id).is_empty(), "no ghost version");
     // Two replacements: if the second fails, the first doesn't go in either.
     let (success, _) = e.update(serde_json::json!({ "id": id, "replace": [{ "find": "4. deploy", "with": "4. desplegar" }, { "find": "cargo", "with": "x" }] }));
     assert!(!success);
@@ -173,7 +173,7 @@ fn absorb_merges_tags_paths_history_and_links_and_trashes_the_old_one() {
     let kept = e.id("fact", "Autenticación", "Las sesiones van por cookie firmada.", &["--tag", "auth", "--path", "src/session.rs"]);
     e.ok(&["update", &kept, "-c", "Las sesiones van por cookie firmada; la cookie dura 7 días.", "-r", "duración"]);
     e.id("gotcha", "Antes de tocar la auth", "Mira primero [[auth-token]].", &[]);
-    assert!(e.broken().is_empty(), "el enlace resuelve a la vieja");
+    assert!(e.broken().is_empty(), "the link resolves to the old one");
     // No merged text, no merge: Omoikane doesn't write it.
     let (success, text) = e.update(serde_json::json!({ "id": kept, "absorb": [&old[..10]] }));
     assert!(!success);
@@ -199,7 +199,7 @@ fn absorb_merges_tags_paths_history_and_links_and_trashes_the_old_one() {
     assert!(e.get(&old).is_none());
     let trash = e.json(&["trash"]);
     assert_eq!(trash[0]["id"], old.as_str());
-    assert!(e.broken().is_empty(), "[[auth-token]] lleva a la que queda");
+    assert!(e.broken().is_empty(), "[[auth-token]] leads to the one that remains");
     // Control: a link to a tag that really disappears does show up broken.
     let loose = e.id("fact", "Suelta", "Nada.", &["--tag", "suelta"]);
     let linker = e.id("fact", "Enlaza a la suelta", "Ver [[suelta]].", &[]);
@@ -209,6 +209,6 @@ fn absorb_merges_tags_paths_history_and_links_and_trashes_the_old_one() {
     e.ok(&["restore", &old]);
     let o = e.omoi(&["tool", "search"], Some("{\"query\":\"caducidad UTC\",\"all_projects\":true}"));
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
-    let note = v.as_array().unwrap().iter().find(|x| x["id"] == old.as_str()).expect("vuelve")["note"].as_str().unwrap_or("").to_string();
+    let note = v.as_array().unwrap().iter().find(|x| x["id"] == old.as_str()).expect("comes back")["note"].as_str().unwrap_or("").to_string();
     assert!(note.starts_with("superseded by"), "{note}");
 }

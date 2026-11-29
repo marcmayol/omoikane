@@ -83,7 +83,7 @@ fn dismiss_until_it_changes() {
     std::thread::sleep(std::time::Duration::from_millis(5));
     let c = Changes { content: Some("La v0.2.0 publicada el 28-oct-2026. Y algo más.".into()), ..Default::default() };
     memory::update(&mut db, &old, c, None).unwrap();
-    assert_eq!(outdated(&db).len(), 1, "tras cambiar, vuelve a avisar");
+    assert_eq!(outdated(&db).len(), 1, "after a change, it warns again");
 }
 
 /// The ones that depend on the disk and on length.
@@ -105,7 +105,7 @@ fn broken_and_long_paths() {
     memory::save(&mut db, n, None).unwrap();
     save(&mut db, &p, "Nota enorme", &"palabra ".repeat(1000), &[]);
     let v = review::notices(&db, &Scope::All).unwrap();
-    let broken = v.iter().find(|a| a.kind == review::BROKEN_PATH).expect("ruta rota");
+    let broken = v.iter().find(|a| a.kind == review::BROKEN_PATH).expect("broken path");
     assert!(broken.detail.contains("src/borrado.rs") && !broken.detail.contains("existe.rs"), "{}", broken.detail);
     assert!(v.iter().any(|a| a.kind == review::TOO_LONG && a.title == "Nota enorme"));
 }
@@ -130,22 +130,22 @@ fn notice_at_start(db: &mut Connection, session: &str) -> Option<String> {
 fn announces_the_review_on_passing_the_threshold_and_once() {
     let (_dir, mut db) = base("aviso");
     long_ones(&mut db, 0, review::NOTICE_MIN - 1);
-    assert_eq!(notice_at_start(&mut db, "s1"), None, "por debajo del umbral");
+    assert_eq!(notice_at_start(&mut db, "s1"), None, "below the threshold");
     long_ones(&mut db, 100, 1);
-    let a = notice_at_start(&mut db, "s2").expect("al llegar al umbral");
+    let a = notice_at_start(&mut db, "s2").expect("on reaching the threshold");
     assert!(a.contains("20 items pending (20 too long)") && !a.contains("outdated"), "{a}");
     assert!(a.contains("omoi review") && a.contains("absorb") && a.contains("without the user's OK"), "{a}");
     // The same day, not again; nor if it grows a little.
-    assert_eq!(notice_at_start(&mut db, "s3"), None, "dos veces el mismo día");
+    assert_eq!(notice_at_start(&mut db, "s3"), None, "twice on the same day");
     long_ones(&mut db, 200, 4);
-    assert_eq!(notice_at_start(&mut db, "s4"), None, "4 más no es bastante");
+    assert_eq!(notice_at_start(&mut db, "s4"), None, "4 more is not enough");
     // If it grows enough, yes, with the new number.
     long_ones(&mut db, 300, 1);
-    let a = notice_at_start(&mut db, "s5").expect("al crecer");
+    let a = notice_at_start(&mut db, "s5").expect("on growing");
     assert!(a.contains("25 items pending"), "{a}");
     // Another day, again even if it hasn't grown.
     db.execute("UPDATE meta SET v = '2000-01-01|25' WHERE k = 'revision_aviso'", []).unwrap();
-    assert!(notice_at_start(&mut db, "s6").is_some(), "al día siguiente");
+    assert!(notice_at_start(&mut db, "s6").is_some(), "on the next day");
 }
 
 /// The `context` tool (agents without recall at start) gives the same notice, and shares with the
@@ -163,10 +163,10 @@ fn the_notice_also_in_context() {
         serde_json::from_str::<serde_json::Value>(&t).unwrap()
     };
     let r = context();
-    let a = r["review_notice"].as_str().expect("el aviso");
+    let a = r["review_notice"].as_str().expect("the notice");
     assert!(a.starts_with("Memory review: 20 items pending (20 too long)"), "{a}");
-    assert!(context().get("review_notice").is_none(), "una vez al día");
-    assert_eq!(notice_at_start(&mut db, "s1"), None, "ya se dijo hoy por context");
+    assert!(context().get("review_notice").is_none(), "once a day");
+    assert_eq!(notice_at_start(&mut db, "s1"), None, "already said today through context");
 }
 
 /// `context` counts like the start, without the broken paths: having a few doesn't make the count
@@ -180,7 +180,7 @@ fn broken_paths_do_not_repeat_the_notice_in_context() {
     // name (`RUNNER~1`) and `context` resolves it with the long one.
     let p = omoikane::project::of_dir(&folder).unwrap();
     long_ones(&mut db, 0, review::NOTICE_MIN);
-    assert!(notice_at_start(&mut db, "s1").is_some(), "al empezar");
+    assert!(notice_at_start(&mut db, "s1").is_some(), "at start");
     for i in 0..6 {
         let n = NewMemory {
             project: p.clone(),
@@ -318,7 +318,7 @@ fn split_one_that_is_too_long() {
     assert_eq!(r[1].project_id, m.project_id);
     assert_eq!(r[1].kind, Kind::Gotcha);
     assert_eq!(r[1].paths, ["src/lib.rs"]);
-    assert_eq!(r[1].tags, ["impresora"], "el estado del proyecto sigue siendo uno");
+    assert_eq!(r[1].tags, ["impresora"], "the project state is still a single one");
     review::refresh(&db).unwrap();
     assert!(!review::notices(&db, &Scope::All).unwrap().iter().any(|a| a.kind == review::TOO_LONG));
     // Without two parts, or with an empty one, nothing is touched.

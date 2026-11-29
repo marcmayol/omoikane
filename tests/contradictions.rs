@@ -84,7 +84,7 @@ fn the_contradicted_one_waits_for_the_person() {
     let r = p.ok("search", json!({ "query": "puerto de la API de pagos" }));
     let list = r.as_array().unwrap();
     assert_eq!(list[0]["id"].as_str(), Some(new.as_str()), "{r}");
-    let v = list.iter().find(|m| m["id"] == old.as_str()).expect("la contradicha sigue saliendo");
+    let v = list.iter().find(|m| m["id"] == old.as_str()).expect("the contradicted one still shows up");
     assert!(v["note"].as_str().unwrap_or_default().starts_with("ON HOLD"), "{v}");
 
     // The per-message recall doesn't bring it on its own; the one contradicting it does, with its note.
@@ -109,7 +109,7 @@ fn the_contradicted_one_waits_for_the_person() {
 
     // No longer waiting: it shows as superseded (with the person's words) and not at start.
     let r = p.ok("search", json!({ "query": "puerto de la API de pagos" }));
-    let v = r.as_array().unwrap().iter().find(|m| m["id"] == old.as_str()).expect("sigue viva");
+    let v = r.as_array().unwrap().iter().find(|m| m["id"] == old.as_str()).expect("still alive");
     let note = v["note"].as_str().unwrap_or_default();
     assert!(note.starts_with("superseded by") && note.contains("es el 9000 desde la migración"), "{v}");
     let t = p.on_start("s3");
@@ -139,7 +139,7 @@ fn review_date_asks_for_reason_and_shows_at_start() {
     let (e, error) = p.call("remember", json!({ "kind": "fact", "title": "Token de la API de mapas", "content": "El token de la API de mapas es del plan de prueba.", "tags": ["review:2020-01-15"] }));
     assert!(error && e.as_str().unwrap_or_default().contains("review_reason"), "{e}");
     let (e, error) = p.call("remember", json!({ "kind": "fact", "title": "Sin fecha", "content": "Algo sin fecha.", "review_reason": "nada" }));
-    assert!(!error, "sin fecha, el motivo no se guarda pero no estorba: {e}");
+    assert!(!error, "without a date the reason is not saved, but it does no harm: {e}");
 
     let id = p.id(json!({ "kind": "fact", "title": "Token de la API de mapas", "content": "El token de la API de mapas es del plan de prueba.", "tags": ["review:2020-01-15"], "review_reason": "el plan de prueba caduca: mira si ya hay que pagarlo" }));
     // Saved before its date (a memory touched after the date already counts as reviewed).
@@ -159,12 +159,12 @@ fn review_date_asks_for_reason_and_shows_at_start() {
     let u = p.ok("update", json!({ "id": id, "review_reason": "si el proveedor sigue dando plan gratis" }));
     assert_eq!(u["id"], id.as_str(), "{u}");
     let h = p.ok("history", json!({ "id": id }));
-    assert_eq!(h.as_array().map(Vec::len), Some(0), "sin versión nueva: {h}");
+    assert_eq!(h.as_array().map(Vec::len), Some(0), "no new version: {h}");
     let g = p.ok("get", json!({ "id": id }));
     assert_eq!(g["review_reason"], "si el proveedor sigue dando plan gratis", "{g}");
     p.ok("update", json!({ "id": id, "tags": ["review:2099-01-01"], "review_reason": "la renovación anual" }));
     let t = p.on_start("s2");
-    assert!(!t.contains("Review dates reached"), "la fecha nueva aún no ha llegado: {t}");
+    assert!(!t.contains("Review dates reached"), "the new date has not been reached yet: {t}");
 
     // A reason without a date makes no sense.
     let undated = p.id(json!({ "kind": "fact", "title": "Otra sin fecha", "content": "Otra cosa sin fecha distinta." , "force": true }));

@@ -96,12 +96,12 @@ fn everything_in_omoikane_home_and_no_user_folder() {
     let h = home.to_str().unwrap();
     let with_fake = [("HOME", Some(f)), ("USERPROFILE", Some(f)), ("OMOIKANE_HOME", Some(h))];
     ok(&p.omoi(&project, &["remember", "-k", "gotcha", "-t", "El build necesita Node 22", "Con Node 20 falla el bundler."], &with_fake), "remember");
-    assert!(home.join("omoikane.db").exists(), "la base va a OMOIKANE_HOME");
-    assert!(is_empty(&fake), "nada en la carpeta de usuario: {:?}", std::fs::read_dir(&fake).unwrap().flatten().map(|e| e.path()).collect::<Vec<_>>());
+    assert!(home.join("omoikane.db").exists(), "the database goes to OMOIKANE_HOME");
+    assert!(is_empty(&fake), "nothing in the user folder: {:?}", std::fs::read_dir(&fake).unwrap().flatten().map(|e| e.path()).collect::<Vec<_>>());
     let models = ok(&p.omoi(&project, &["model", "status"], &with_fake), "model status");
-    assert!(Path::new(models.lines().last().unwrap_or_default().trim()).starts_with(&home), "los modelos también: {models}");
+    assert!(Path::new(models.lines().last().unwrap_or_default().trim()).starts_with(&home), "the models too: {models}");
     ok(&p.omoi(&project, &["model", "semantic", "--off"], &with_fake), "semantic --off");
-    assert!(home.join("semantic").exists() && is_empty(&fake), "y la preferencia del modelo de significado");
+    assert!(home.join("semantic").exists() && is_empty(&fake), "and the meaning model preference");
 
     // No HOME nor USERPROFILE: the same database, from OMOIKANE_HOME.
     let no_home = [("HOME", None), ("USERPROFILE", None), ("OMOIKANE_HOME", Some(h))];
@@ -121,7 +121,7 @@ fn no_folder_nor_variables_gives_a_clear_error() {
     let o = p.omoi(&here, &["remember", "-k", "fact", "-t", "Algo", "Algo que guardar."], &[("HOME", Some("relativa")), ("USERPROFILE", Some("relativa"))]);
     assert!(!o.status.success());
     assert!(String::from_utf8_lossy(&o.stderr).contains("OMOIKANE_HOME"), "{}", output(&o));
-    assert!(is_empty(&here), "no deja una base en la carpeta en la que se ejecuta");
+    assert!(is_empty(&here), "it doesn't leave a database in the folder it runs in");
 }
 
 /// A CI: joins the repository with `OMOIKANE_SYNC_CODE`, pulls what is there, searches, saves with its
@@ -161,7 +161,7 @@ fn a_ci_joins_through_variables() {
     let o = p.omoi(&web_ci, &["sync", "join"], &env_ci);
     let all = output(&o);
     ok(&o, "join");
-    assert!(!all.contains(&code) && !all.contains(&key), "el código no sale: {all}");
+    assert!(!all.contains(&code) && !all.contains(&key), "the code doesn't show up: {all}");
     assert!(ci.join("omoikane.db").exists() && ci.join("sync.json").exists());
     // Already joined: `--pull` reads the variable again, sees it already has that key and pulls whatever there is.
     ok(&p.omoi(&web_ci, &["sync", "--pull"], &env_ci), "pull");
@@ -181,7 +181,7 @@ fn a_ci_joins_through_variables() {
     .unwrap();
     assert_eq!(m["author"], "ci-bot", "{m}");
     let o = p.omoi(&web_ci, &["--json", "sync"], &env_ci);
-    let j: serde_json::Value = serde_json::from_str(&ok(&o, "sync ci")).expect("solo JSON en la salida");
+    let j: serde_json::Value = serde_json::from_str(&ok(&o, "sync ci")).expect("only JSON in the output");
     assert!(j["exportadas"].as_u64().or(j["exported"].as_u64()).is_some_and(|n| n >= 1), "{j}");
     ok(&p.omoi(&pc, &["sync"], &env_pc), "sync pc 2");
     let on_pc: serde_json::Value = serde_json::from_str(&ok(&p.omoi(&web_pc, &["--json", "get", m["id"].as_str().unwrap()], &env_pc), "get")).unwrap();
@@ -219,7 +219,7 @@ fn a_ci_joins_through_variables() {
     );
     let all = output(&o);
     assert!(!o.status.success(), "{all}");
-    assert!(!all.contains(&key) && !all.contains("s3cr3t-t0ken"), "ni la clave ni el token: {all}");
+    assert!(!all.contains(&key) && !all.contains("s3cr3t-t0ken"), "neither the key nor the token: {all}");
 }
 
 /// With no one in front it doesn't ask even if confirmation is needed: `--yes` is required.
@@ -257,7 +257,7 @@ fn with_no_one_in_front_the_meaning_service_does_not_start() {
     ];
     ok(&p.omoi(&pr, &["remember", "-k", "fact", "-t", "Despliegue", "Se publica con el script de la CI."], &env), "remember");
     ok(&p.omoi(&pr, &["search", "publicar"], &env), "search");
-    assert!(!starting(&home), "sin nadie delante no se arranca el servicio");
+    assert!(!starting(&home), "with nobody at the keyboard the service is not started");
     assert!(!home.join("significado.json").exists());
 
     let other = p.dir.join("otra");
@@ -267,7 +267,7 @@ fn with_no_one_in_front_the_meaning_service_does_not_start() {
         ("OMOIKANE_SEMANTIC_MODEL", Some(model.to_str().unwrap())),
     ];
     ok(&p.omoi(&pr, &["remember", "-k", "fact", "-t", "Despliegue", "Se publica con el script de la CI."], &env), "remember");
-    assert!(starting(&other), "con una persona delante sí se deja arrancando");
+    assert!(starting(&other), "with a person at the keyboard it is left starting");
 }
 
 /// A bare git repository in the test folder; its URL.
@@ -326,7 +326,7 @@ fn a_ci_joins_a_space_through_variables() {
     let o = omoi_ci(&ci, true, &["sync"]);
     let all = output(&o);
     ok(&o, "sync ci");
-    assert!(!all.contains("paused") && !all.contains(&code) && !all.contains(&key), "sin pausa y sin el código: {all}");
+    assert!(!all.contains("paused") && !all.contains(&code) && !all.contains(&key), "no pause and no code: {all}");
     // It pulls the space's content: the search finds it.
     let s = json(&omoi_ci(&ci, true, &["--json", "search", "migraciones deploy"]), "search");
     assert_eq!(s[0]["title"], "Las migraciones van antes del deploy", "{s}");
@@ -339,7 +339,7 @@ fn a_ci_joins_a_space_through_variables() {
     let on_pc = json(&p.omoi(&web_pc, &["--json", "get", m["id"].as_str().unwrap()], &env_pc), "get pc");
     assert_eq!(on_pc["author"], "ci-bot", "{on_pc}");
     let s = json(&p.omoi(&web_pc, &["--json", "search", "CI tarda e2e"], &env_pc), "search pc");
-    assert_eq!(s[0]["title"], "La CI tarda 9 minutos", "en el proyecto del espacio: {s}");
+    assert_eq!(s[0]["title"], "La CI tarda 9 minutos", "in the space's project: {s}");
 
     // Another run, again from scratch: the same, and it already pulls what the previous one pushed.
     let ci2 = p.dir.join("ci-home-2");
@@ -351,19 +351,19 @@ fn a_ci_joins_a_space_through_variables() {
     let person = p.dir.join("con-persona");
     let o = omoi_ci(&person, false, &["sync"]);
     assert!(output(&o).contains("paused"), "{}", output(&o));
-    let s = json(&omoi_ci(&person, false, &["--json", "search", "migraciones deploy"]), "search persona");
+    let s = json(&omoi_ci(&person, false, &["--json", "search", "migraciones deploy"]), "search person");
     assert_eq!(s.as_array().map(Vec::len), Some(0), "{s}");
 
     // A CI whose folder already had memories here before joining (they could be from another repository):
     // paused, and its own content doesn't go up to the space.
     let earlier = p.dir.join("ci-previa");
     let v = [("HOME", None), ("USERPROFILE", None), ("OMOIKANE_HOME", Some(earlier.to_str().unwrap())), ("OMOIKANE_NONINTERACTIVE", Some("1")), ("OMOIKANE_EQUIPO", Some("ci"))];
-    ok(&p.omoi(&checkout, &["remember", "-k", "fact", "-t", "Una nota de antes de unirse", "Guardada sin espacio."], &v), "remember previa");
+    ok(&p.omoi(&checkout, &["remember", "-k", "fact", "-t", "Una nota de antes de unirse", "Guardada sin espacio."], &v), "remember earlier");
     let o = omoi_ci(&earlier, true, &["sync"]);
     assert!(output(&o).contains("paused"), "{}", output(&o));
     ok(&p.omoi(&pc, &["sync"], &env_pc), "sync pc 2");
     let s = ok(&p.omoi(&web_pc, &["--json", "search", "nota antes unirse"], &env_pc), "search pc 2");
-    assert!(!s.contains("Una nota de antes de unirse"), "lo de antes no sube: {s}");
+    assert!(!s.contains("Una nota de antes de unirse"), "what came before isn't uploaded: {s}");
 }
 
 /// Already joined with `OMOIKANE_SYNC_URL`: if the variable brings another URL (a new token, the repository
@@ -396,12 +396,12 @@ fn another_url_in_the_variable_is_recorded() {
     std::fs::rename(p.dir.join("memoria.git"), p.dir.join("nueva.git")).unwrap();
     let new_url = p.dir.join("nueva.git").to_string_lossy().replace('\\', "/");
     let o = omoi(&new_url, &["sync"]);
-    ok(&o, "sync con la URL nueva");
-    assert!(output(&o).contains("URL"), "lo dice: {}", output(&o));
+    ok(&o, "sync with the new URL");
+    assert!(output(&o).contains("URL"), "it says so: {}", output(&o));
     let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(ci.join("sync.json")).unwrap()).unwrap();
     assert_eq!(config["url"], new_url.as_str(), "{config}");
     let g = Command::new("git").args(["-C", ci.join("sync").to_str().unwrap(), "remote", "get-url", "origin"]).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&g.stdout).trim(), new_url, "el origin del clon");
+    assert_eq!(String::from_utf8_lossy(&g.stdout).trim(), new_url, "the clone's origin");
     // No change, nothing to say.
     let o = omoi(&new_url, &["sync"]);
     ok(&o, "sync 3");
@@ -432,15 +432,15 @@ fn one_clients_author_does_not_sign_anothers() {
         m["author"].as_str().unwrap_or_default().to_string()
     };
     assert_eq!(author(&web_a, "Nota de acme"), "Ana (Acme)");
-    assert_eq!(author(&web_b, "Nota de beta"), "", "beta no hereda el nombre de acme");
-    assert_eq!(author(&mine, "Nota mía"), "", "lo de ningún espacio tampoco");
+    assert_eq!(author(&web_b, "Nota de beta"), "", "beta doesn't inherit acme's name");
+    assert_eq!(author(&mine, "Nota mía"), "", "nor what belongs to no space");
     // What travels to beta doesn't carry acme's name: another machine joined only to beta doesn't see it.
     ok(&p.omoi(&pc, &["sync"], &env), "sync");
     let code_b = ok(&p.omoi(&pc, &["sync", "code", "--space", "beta"], &env), "code beta").trim().to_string();
     let other = p.dir.join("otra");
     let env_other = [("OMOIKANE_HOME", Some(other.to_str().unwrap())), ("OMOIKANE_EQUIPO", Some("otra")), ("OMOIKANE_NONINTERACTIVE", Some("1")), ("OMOIKANE_SYNC_CODE", Some(code_b.as_str()))];
-    ok(&p.omoi(&p.dir, &["sync"], &env_other), "sync otra");
-    let all = ok(&p.omoi(&web_b, &["--json", "recent", "-n", "50"], &env_other), "recent otra");
+    ok(&p.omoi(&p.dir, &["sync"], &env_other), "sync other");
+    let all = ok(&p.omoi(&web_b, &["--json", "recent", "-n", "50"], &env_other), "recent other");
     assert!(all.contains("Nota de beta") && !all.contains("Acme") && !all.contains("Nota de acme"), "{all}");
     // Without acme's sync, its name no longer signs anything.
     ok(&p.omoi(&pc, &["sync", "off", "--space", "acme", "--yes"], &env), "off acme");

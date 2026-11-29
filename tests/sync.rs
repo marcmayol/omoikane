@@ -196,7 +196,7 @@ fn arrive_with_the_same_id_and_at_each_machines_path() {
     // B doesn't have the project yet: the memory arrives with A's path and moves to its own when it shows up.
     let r = b.json_at(&pb, &["sync"]);
     assert_eq!(r["nuevas"], 2, "{r}");
-    let m = b.get(&id).expect("llegó");
+    let m = b.get(&id).expect("arrived");
     assert!(m["project"].as_str().unwrap().ends_with("tienda-web"), "{m}");
     assert_eq!(m["author"], "Marc");
     assert_eq!(b.get(&global).unwrap()["project"], "");
@@ -255,17 +255,17 @@ fn deterministic_encryption_and_wrong_key() {
     a.sync();
     let before = p.shared_files();
     let all: String = before.iter().map(|(_, t)| t.as_str()).collect();
-    assert!(!all.contains("wifi") && !all.contains("cajón"), "en el remoto no hay nada en claro");
-    assert!(!before.iter().any(|(f, _)| f.contains("pc-a") || f.contains("pc-b")), "ni el nombre de los equipos: {before:?}");
+    assert!(!all.contains("wifi") && !all.contains("cajón"), "nothing in plain text on the remote");
+    assert!(!before.iter().any(|(f, _)| f.contains("pc-a") || f.contains("pc-b")), "nor the computers' names: {before:?}");
     let authors = p.git(&p.dir.join("compartida.git"), &["log", "--all", "--format=%an %s"]);
     let authors = String::from_utf8_lossy(&authors.stdout);
-    assert!(authors.lines().all(|l| l == "omoikane omoikane"), "commits sin nombres: {authors}");
+    assert!(authors.lines().all(|l| l == "omoikane omoikane"), "commits without names: {authors}");
     // Another change doesn't touch the previous memory's line.
     a.save(&a.dir, "fact", "La impresora está en la planta 2", "Junto a la máquina de café.", &["--global"]);
     a.sync();
     let after: String = p.shared_files().iter().map(|(_, t)| t.clone()).collect();
     for l in all.lines() {
-        assert!(after.lines().any(|x| x == l), "la línea que no cambió sigue igual byte a byte");
+        assert!(after.lines().any(|x| x == l), "the line that didn't change stays the same byte for byte");
     }
     // A code with another key doesn't open the repository, and leaves nothing set up.
     let c = p.machine("pc-c");
@@ -307,7 +307,7 @@ fn only_pushes_what_was_chosen() {
     b.ok(&["sync", "join", &code, "--yes"]);
     assert!(b.get(&yes_id).is_some());
     for id in [&pref, &no, &glob] {
-        assert!(b.get(id).is_none(), "{id} no se comparte");
+        assert!(b.get(id).is_none(), "{id} is not shared");
     }
 }
 
@@ -321,7 +321,7 @@ fn author_yes_and_no() {
     b.sync();
     a.sync();
     assert_eq!(b.get(&from_a).unwrap()["author"], "Marc Mayol");
-    assert!(a.get(&from_b).unwrap().get("author").is_none(), "B no apunta autor");
+    assert!(a.get(&from_b).unwrap().get("author").is_none(), "B doesn't record an author");
 }
 
 #[test]
@@ -389,7 +389,7 @@ fn in_the_background_after_saving() {
     while p.commits() == before && start.elapsed() < std::time::Duration::from_secs(30) {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    assert!(p.commits() > before, "la sincronización en segundo plano subió el cambio");
+    assert!(p.commits() > before, "the background sync pushed the change");
     let status = a.ok(&["sync", "status"]);
     assert!(!status.contains("FAILING"), "{status}");
 }
@@ -405,8 +405,8 @@ fn join_through_another_url() {
     let code = a.ok(&["sync", "code"]).trim().to_string();
     let other = format!("file:///{}", p.url().trim_start_matches('/'));
     b.ok(&["sync", "join", &code, "--url", &other, "--yes"]);
-    assert!(b.get(&id).is_some(), "B llega por la otra URL");
-    assert!(b.ok(&["sync", "status"]).contains("file:///"), "y la guarda");
+    assert!(b.get(&id).is_some(), "B gets it through the other URL");
+    assert!(b.ok(&["sync", "status"]).contains("file:///"), "and keeps it");
 }
 
 #[test]
@@ -420,7 +420,7 @@ fn another_persons_memories_are_marked() {
     let at_b = b.ok_at(&b.dir, &["recall", "--format", "plain"], &question);
     assert!(at_b.contains("[by Ana]"), "{at_b}");
     let at_a = a.ok_at(&a.dir, &["recall", "--format", "plain"], &question);
-    assert!(at_a.contains("Las facturas") && !at_a.contains("[by "), "lo propio no se marca: {at_a}");
+    assert!(at_a.contains("Las facturas") && !at_a.contains("[by "), "one's own is not marked: {at_a}");
 }
 
 #[test]
@@ -480,7 +480,7 @@ fn an_unreadable_line_is_skipped_without_stopping() {
     b.sync();
     let r = a.sync();
     assert_eq!(r["ilegibles"], 1, "{r}");
-    assert!(a.get(&id).is_some(), "lo demás llega igual");
+    assert!(a.get(&id).is_some(), "the rest arrives anyway");
     assert!(a.ok(&["sync", "status"]).contains("couldn't be read"));
     // And A keeps pushing its own.
     let from_a = a.save(&a.dir, "fact", "La VPN cambia de puerto", "Ahora el 51820.", &["--global"]);
@@ -502,8 +502,8 @@ fn a_half_done_clone_does_not_get_stuck() {
     let id = b.save(&b.dir, "fact", "Segundo", "Desde B.", &["--global"]);
     b.sync();
     a.sync();
-    assert!(a.get(&id).is_some(), "A sigue sincronizando");
-    assert!(!p.shared_files().iter().any(|(f, _)| f.contains("basura")), "lo que quedó a medias no se sube");
+    assert!(a.get(&id).is_some(), "A keeps syncing");
+    assert!(!p.shared_files().iter().any(|(f, _)| f.contains("basura")), "what was left half-done is not pushed");
 }
 
 #[test]
@@ -517,18 +517,18 @@ fn what_another_forgets_can_be_recovered() {
     a.ok(&["forget", &id, "--yes"]);
     a.sync();
     b.sync();
-    assert!(b.get(&id).is_none(), "el olvido de A llega a B");
+    assert!(b.get(&id).is_none(), "A's forget reaches B");
     let list = b.ok(&["sync", "restore"]);
     assert!(list.contains("Los precios van en céntimos"), "{list}");
     b.ok(&["sync", "restore", &id]);
     let m = b.get(&id).unwrap();
     assert_eq!(m["content"], "Todo en céntimos, IVA al final.");
     let h = b.json_at(&b.dir, &["history", &id]);
-    assert_eq!(h.as_array().unwrap().len(), 1, "vuelve con su historial: {h}");
+    assert_eq!(h.as_array().unwrap().len(), 1, "comes back with its history: {h}");
     // And it also goes back to A.
     b.sync();
     a.sync();
-    assert!(a.get(&id).is_some(), "la recuperada gana al olvido");
+    assert!(a.get(&id).is_some(), "the recovered one wins over the forget");
 }
 
 #[test]
@@ -540,7 +540,7 @@ fn what_is_not_shared_here_is_not_accepted_either() {
     a.sync();
     b.sync();
     assert!(b.get(&done).is_some());
-    assert!(b.get(&pref).is_none(), "B no comparte preferencias: las de A no entran");
+    assert!(b.get(&pref).is_none(), "B doesn't share preferences: A's don't come in");
 }
 
 #[test]
@@ -589,7 +589,7 @@ fn a_dead_process_lock_does_not_block() {
     std::fs::write(a.dir.join("o.sync.lock"), format!("{pid}\n{now}\nficha\n")).unwrap();
     let start = std::time::Instant::now();
     a.sync();
-    assert!(start.elapsed() < std::time::Duration::from_secs(30), "no espera al cerrojo de un proceso que ya no existe");
+    assert!(start.elapsed() < std::time::Duration::from_secs(30), "doesn't wait for the lock of a process that no longer exists");
     assert!(!a.dir.join("o.sync.lock").exists());
 }
 
@@ -647,7 +647,7 @@ fn an_invalid_line_is_skipped_and_the_warning_lasts_until_fixed() {
     b.sync();
     let r = a.sync();
     assert_eq!(r["ilegibles"], 2, "{r}");
-    assert!(a.get(&id).is_some(), "lo demás llega igual");
+    assert!(a.get(&id).is_some(), "the rest arrives anyway");
     // The next one doesn't read that file again (the read point moved on), but the warning stays.
     let r = a.sync();
     assert_eq!(r["ilegibles"], 0, "{r}");
@@ -681,7 +681,7 @@ fn two_unknown_projects_with_the_same_path_do_not_mix() {
     let b = p.machine("pc-b");
     b.ok(&["sync", "join", &code, "--yes"]);
     let (pu, pd) = (b.get(&from_one).unwrap()["project"].clone(), b.get(&from_two).unwrap()["project"].clone());
-    assert_ne!(pu, pd, "cada repositorio en su proyecto");
+    assert_ne!(pu, pd, "each repository in its own project");
     // And when syncing again (B pushes both with its key), they stay separate.
     b.sync();
     b.sync();
@@ -740,7 +740,7 @@ fn verdicts_travel_with_reason_and_author() {
     a.sync();
     b.json_at(&pb, &["sync"]);
     let rev = b.json_at(&pb, &["review", "--all"]);
-    let av = rev.as_array().unwrap().iter().find(|x| x["kind"] == "superseded").expect("llega el veredicto");
+    let av = rev.as_array().unwrap().iter().find(|x| x["kind"] == "superseded").expect("the verdict arrives");
     assert_eq!((av["memory_id"].as_str(), av["other_id"].as_str()), (Some(cookie.as_str()), Some(jwt.as_str())));
     assert_eq!((av["reason"].as_str(), av["author"].as_str()), (Some("JWT replaced the cookie"), Some("Marc")), "{av}");
     assert_eq!(av["detail"], "replaced by the other one: JWT replaced the cookie · by Marc");
@@ -779,7 +779,7 @@ fn what_is_forgotten_here_is_recovered_and_goes_back_to_the_others() {
     assert!(a.get(&id).is_some());
     a.sync();
     b.sync();
-    assert!(b.get(&id).is_some(), "la recuperada gana al olvido también en B");
+    assert!(b.get(&id).is_some(), "the recovered one wins over the forget in B too");
 }
 
 /// 0.19.0, second layer: what was saved with a secret (before 0.19.0, or with
@@ -793,8 +793,8 @@ fn secrets_do_not_leave_the_machine() {
     let id = serde_json::from_str::<serde_json::Value>(&stdout_text).unwrap()["id"].as_str().unwrap().to_string();
     a.sync();
     b.sync();
-    assert_eq!(b.get(&id).expect("llegó")["content"], "export GH_TOKEN=[redacted:github-token]");
-    assert_eq!(a.get(&id).unwrap()["content"], text, "en su equipo se queda (con su aviso en Revisar)");
+    assert_eq!(b.get(&id).expect("arrived")["content"], "export GH_TOKEN=[redacted:github-token]");
+    assert_eq!(a.get(&id).unwrap()["content"], text, "on its own computer it stays (with its warning in Review)");
     for (_, f) in p.shared_files() {
         assert!(!f.contains("ghp_"), "{f}");
     }
@@ -814,8 +814,8 @@ fn redact_on_sync_with_multibyte_characters() {
     }
     a.sync();
     b.sync();
-    assert_eq!(b.get(&ids[0]).expect("llegó")["content"], "—password x1");
-    assert_eq!(b.get(&ids[3]).expect("llegó")["content"], "la clave —password=[redacted:password] va en la orden");
+    assert_eq!(b.get(&ids[0]).expect("arrived")["content"], "—password x1");
+    assert_eq!(b.get(&ids[3]).expect("arrived")["content"], "la clave —password=[redacted:password] va en la orden");
 }
 
 /// 0.19.1: if A restores what B forgot, on B it's alive again and leaves its trash (before, it
@@ -834,9 +834,9 @@ fn what_another_restores_leaves_the_trash() {
     a.ok(&["restore", &id]);
     a.sync();
     b.sync();
-    assert!(b.get(&id).is_some(), "la restaurada en A vuelve a B");
+    assert!(b.get(&id).is_some(), "the one restored in A comes back to B");
     let trash = b.ok(&["trash"]);
-    assert!(!trash.contains("correos"), "y ya no está en la papelera de B: {trash}");
+    assert!(!trash.contains("correos"), "and it's no longer in B's trash: {trash}");
     let o = b.omoi_at(&b.dir, &["restore", &id], &[]);
     assert!(!o.status.success());
     let err = String::from_utf8_lossy(&o.stderr);
@@ -860,7 +860,7 @@ fn sync_with_relative_db() {
     a.ok_at(&p.dir, &["--db", "pc-a/o.db", "sync", "init", &url, "--yes"], &[]);
     let code = a.ok(&["sync", "code"]).trim().to_string();
     b.ok_at(&p.dir, &["--db", "pc-b/o.db", "sync", "join", &code, "--yes"], &[]);
-    assert!(b.get(&id).is_some(), "B la recibe al unirse");
+    assert!(b.get(&id).is_some(), "B receives it on joining");
     a.ok_at(&p.dir, &["--db", "pc-a/o.db", "sync"], &[]);
 }
 
@@ -937,7 +937,7 @@ fn rotating_the_key_locks_out_whoever_only_has_the_old_one() {
     assert_eq!(r["code"], new_code.as_str());
     assert_ne!(new_code, old_code);
     assert_eq!(json_from_code(&new_code)["id"], 2);
-    assert!(json_from_code(&old_code).get("id").is_none(), "el código de la clave 1 es el de siempre");
+    assert!(json_from_code(&old_code).get("id").is_none(), "key 1's code is the usual one");
     // The repository says which keys there are and which is current; all of A's goes with 2.
     let check = p.key_check_of(&p.url());
     assert!(check.starts_with("omoikane-check-v2 current=2\n"), "{check}");
@@ -969,7 +969,7 @@ fn rotating_the_key_locks_out_whoever_only_has_the_old_one() {
     assert!(!b.ok(&["sync", "status"]).contains("key has changed"));
     assert!(b.ok(&["sync", "join", &new_code, "--yes"]).contains("already has that key"));
     let stamp_keys = std::fs::read_to_string(b.dir.join("o.sync.key")).unwrap();
-    assert_eq!(stamp_keys.lines().count(), 2, "las dos claves");
+    assert_eq!(stamp_keys.lines().count(), 2, "both keys");
     assert!(stamp_keys.lines().nth(1).unwrap().starts_with("k2:"));
     // Only C's file is left with key 1.
     let clone_dir = p.clone_of(&p.url());
@@ -978,7 +978,7 @@ fn rotating_the_key_locks_out_whoever_only_has_the_old_one() {
         .flatten()
         .map(|f| (f.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(f.path()).unwrap()))
         .collect();
-    assert_eq!(files.len(), 3, "uno por equipo: {files:?}");
+    assert_eq!(files.len(), 3, "one per computer: {files:?}");
     let with_old = files.iter().filter(|(_, t)| t.lines().any(|l| !l.contains(':'))).count();
     assert_eq!(with_old, 1, "{files:?}");
 
@@ -1043,13 +1043,13 @@ fn two_repositories_at_once_the_general_and_a_spaces() {
     let acme = p.other_repo("acme");
     a.ok(&["sync", "init", "--space", "acme", &acme, "--yes"]);
     let o = a.omoi_at(&a.dir, &["sync", "init", "--space", "acme", &acme, "--yes"], &[]);
-    assert!(!o.status.success(), "dos veces el mismo espacio, no");
+    assert!(!o.status.success(), "the same space twice, no");
     let from_acme = a.ok(&["sync", "code", "--space", "acme"]).trim().to_string();
     let general = a.ok(&["sync", "code"]).trim().to_string();
     assert_eq!(json_from_code(&from_acme)["space"], "acme");
     assert!(json_from_code(&general).get("space").is_none());
     let (acme_key, general_key) = (key_from_code(&from_acme), key_from_code(&general));
-    assert_ne!(acme_key, general_key, "cada repositorio con su clave");
+    assert_ne!(acme_key, general_key, "each repository with its own key");
     // B joins acme's with its code (the space goes in the code).
     b.ok(&["sync", "join", &from_acme, "--yes"]);
     for f in ["o.sync-spaces/acme/sync.json", "o.sync-spaces/acme/sync.key", "o.sync-spaces/acme/repo/.git"] {
@@ -1081,7 +1081,7 @@ fn two_repositories_at_once_the_general_and_a_spaces() {
     assert!(p.key_check_of(&acme).starts_with("omoikane-check-v2 current=2\n"));
     b.sync();
     let st = b.ok(&["sync", "status"]);
-    assert_eq!(st.matches("key has changed").count(), 1, "solo el de acme: {st}");
+    assert_eq!(st.matches("key has changed").count(), 1, "only acme's: {st}");
     assert!(st.lines().any(|l| l.starts_with("space acme:") && l.contains("key has changed")), "{st}");
     // Turning off the space leaves the general one.
     b.ok(&["sync", "off", "--space", "acme", "--yes"]);
@@ -1128,16 +1128,16 @@ fn a_spaces_memories_go_only_to_its_repo() {
     kinds.sort();
     assert_eq!(kinds, ["memory", "project"]);
     b.sync();
-    assert!(b.get(&general).is_some() && b.get(&from_acme).is_none() && b.get(&from_project).is_none(), "B solo está en el general");
+    assert!(b.get(&general).is_some() && b.get(&from_acme).is_none() && b.get(&from_project).is_none(), "B is only in the general one");
     c.sync();
-    assert!(c.get(&from_acme).is_some() && c.get(&from_project).is_some() && c.get(&general).is_none(), "C solo está en el de acme");
+    assert!(c.get(&from_acme).is_some() && c.get(&from_project).is_some() && c.get(&general).is_none(), "C is only in acme's");
     // What C writes in acme goes back to A through acme's, and C can't sneak a global one through it.
     let from_c = c.save(&c.dir, "gotcha", "La VPN de Acme corta a la hora", "Volver a entrar.", &["--space=acme"]);
     c.sync();
     a.sync();
-    assert_eq!(a.get(&from_c).expect("llegó por el de acme")["space"], "acme");
+    assert_eq!(a.get(&from_c).expect("arrived through acme's")["space"], "acme");
     for l in p.lines_of(&p.url()).iter().map(|l| decrypt_line(&general_key, l)).filter(|l| l["type"] != "project") {
-        assert_eq!(l["id"], general.as_str(), "nada de acme en el general");
+        assert_eq!(l["id"], general.as_str(), "nothing from acme in the general one");
     }
 }
 
@@ -1166,8 +1166,8 @@ fn a_space_repository_does_not_accept_outside_lines() {
 ";
     p.push_by_hand_to(&acme, "global/otro.jsonl", &text);
     a.sync();
-    assert!(a.get(global).is_none() && a.get(globex).is_none(), "ni globales ni de otro espacio");
-    assert_eq!(a.get(good).expect("la de acme sí")["space"], "acme");
+    assert!(a.get(global).is_none() && a.get(globex).is_none(), "neither global ones nor from another space");
+    assert_eq!(a.get(good).expect("acme's one does")["space"], "acme");
 }
 
 /// 0.20.0: one repository per client. With `sync init --space acme`, that repository (with its key)
@@ -1192,17 +1192,17 @@ fn a_repository_per_space_only_carries_that_space() {
     a.sync();
     let r = b.sync();
     assert_eq!(r["nuevas"], 2, "{r}");
-    assert_eq!(b.get(&from_web).expect("llegó")["space"], "acme");
-    let m = b.get(&from_space).expect("llegó la de espacio");
+    assert_eq!(b.get(&from_web).expect("arrived")["space"], "acme");
+    let m = b.get(&from_space).expect("the space one arrived");
     assert_eq!((m["project"].as_str(), m["space"].as_str()), (Some(""), Some("acme")), "{m}");
-    assert!(b.get(&personal).is_none() && b.get(&global).is_none(), "ni lo de otro proyecto ni lo global");
+    assert!(b.get(&personal).is_none() && b.get(&global).is_none(), "neither another project's nor the global one");
     let key = key_from_code(&code);
     for l in p.lines_of(&acme) {
         let j = decrypt_line(&key, &l);
         if j["type"] == "project" {
             assert_eq!(j["key"], "git:github.com/acme/web", "{j}");
         } else {
-            assert!([from_web.as_str(), from_space.as_str()].contains(&j["id"].as_str().unwrap()), "en el repositorio de acme, solo lo de acme: {j}");
+            assert!([from_web.as_str(), from_space.as_str()].contains(&j["id"].as_str().unwrap()), "in acme's repository, only acme's: {j}");
         }
         assert_eq!(j["space_key"], "acme", "{j}");
     }
@@ -1247,7 +1247,7 @@ fn from_personal_to_company() {
     assert_eq!(hist_a.as_array().unwrap().len(), 1, "{hist_a}");
     let verdict = |e: &Machine, at: &Path| -> serde_json::Value {
         let rev = e.json_at(at, &["review", "--all"]);
-        rev.as_array().unwrap().iter().find(|x| x["kind"] == "superseded" && x["memory_id"] == cookie.as_str()).cloned().unwrap_or_else(|| panic!("el veredicto en {}: {rev}", e.name))
+        rev.as_array().unwrap().iter().find(|x| x["kind"] == "superseded" && x["memory_id"] == cookie.as_str()).cloned().unwrap_or_else(|| panic!("the verdict in {}: {rev}", e.name))
     };
     let verdict_a = verdict(&a, &web);
     assert_eq!((verdict_a["other_id"].as_str(), verdict_a["reason"].as_str()), (Some(jwt.as_str()), Some("JWT replaced the cookie")), "{verdict_a}");
@@ -1265,22 +1265,22 @@ fn from_personal_to_company() {
     // B has the project's stuff: same ids, same content, same history, the verdict with its reason
     // and its author; and nothing of the global preference nor of the other project.
     for (id, at_a) in from_project.iter().zip(&from_a) {
-        let m = b.get(id).unwrap_or_else(|| panic!("falta {id} en B"));
+        let m = b.get(id).unwrap_or_else(|| panic!("{id} missing in B"));
         for field in ["title", "content", "kind", "created_at", "updated_at", "author"] {
             assert_eq!(m[field], at_a[field], "{id} {field}");
         }
         assert_eq!(m["space"], "acme", "{m}");
-        assert_eq!(history_of(&b, id), history_of(&a, id), "historial de {id}");
+        assert_eq!(history_of(&b, id), history_of(&a, id), "history of {id}");
     }
     assert_eq!(history_of(&b, &staging)[0]["reason"], "más réplicas");
     // On B, from its project folder (which it didn't have yet).
     let web_b = b.project("acme-web", Some("https://github.com/acme/web"));
     let verdict_b = verdict(&b, &web_b);
     for field in ["other_id", "reason", "author", "detail"] {
-        assert_eq!(verdict_b[field], verdict_a[field], "veredicto: {field}");
+        assert_eq!(verdict_b[field], verdict_a[field], "verdict: {field}");
     }
     for id in [&preference, &astro, &rss, &cdn, &draft] {
-        assert!(b.get(id).is_none(), "{id} no tenía que llegar a B");
+        assert!(b.get(id).is_none(), "{id} shouldn't have reached B");
     }
     let all_b = b.json_at(&web_b, &["recent", "--all", "-n", "100"]);
     assert_eq!(all_b.as_array().unwrap().len(), from_project.len(), "{all_b}");
@@ -1303,12 +1303,12 @@ fn from_personal_to_company() {
             other_one => panic!("{other_one}: {l}"),
         }
     }
-    assert_eq!(lines.iter().filter(|l| l["type"] == "memory").count(), 2 * from_project.len(), "las de A y las que B vuelve a escribir");
+    assert_eq!(lines.iter().filter(|l| l["type"] == "memory").count(), 2 * from_project.len(), "A's and the ones B writes again");
 
     // A keeps all its own: the project's, the personal, the global and the trash.
     a.sync();
     for id in from_project.iter().copied().chain([preference.as_str(), astro.as_str(), rss.as_str()]) {
-        assert!(a.get(id).is_some(), "A perdió {id}");
+        assert!(a.get(id).is_some(), "A lost {id}");
     }
     // The trash from the user folder (sees everything); from another folder only what's visible from there.
     let home = a.dir.to_string_lossy().to_string();
@@ -1413,7 +1413,7 @@ fn lines_from_a_newer_version_are_counted_and_reread_on_update() {
     b.sync();
     let r = a.sync();
     assert_eq!((r["de_version_nueva"].as_u64(), r["ilegibles"].as_u64()), (Some(2), Some(0)), "{r}");
-    assert!(a.get(&id).is_some(), "lo demás llega igual");
+    assert!(a.get(&id).is_some(), "the rest arrives anyway");
     let read_back = r["leidos"].as_u64().unwrap();
     let status = a.ok(&["sync", "status"]);
     assert!(status.contains("2 line(s) from a newer version: update omoi") && !status.contains("couldn't be read"), "{status}");
@@ -1451,8 +1451,8 @@ fn a_repository_that_needs_a_newer_omoi_is_not_touched() {
     let key = key_from_code(&a.ok(&["sync", "code"]));
     a.save(&a.dir, "fact", "Una cualquiera", "Para que haya algo.", &["--global"]);
     a.sync();
-    let format_file = std::fs::read_to_string(p.clone_of(&p.url()).join("omoikane.format")).expect("lo escribe la primera sincronización");
-    assert!(!format_file.contains("min_reader"), "va cifrado: {format_file}");
+    let format_file = std::fs::read_to_string(p.clone_of(&p.url()).join("omoikane.format")).expect("the first sync writes it");
+    assert!(!format_file.contains("min_reader"), "it's encrypted: {format_file}");
     assert_eq!(decrypt_line(&key, &format_file), serde_json::json!({ "min_reader": 1 }));
     // Another sync doesn't change it.
     a.save(&a.dir, "fact", "Otra cualquiera", "Más.", &["--global"]);
@@ -1466,7 +1466,7 @@ fn a_repository_that_needs_a_newer_omoi_is_not_touched() {
     let o = a.omoi_at(&a.dir, &["sync"], &[]);
     assert!(!o.status.success());
     assert!(String::from_utf8_lossy(&o.stderr).contains("needs a newer version of omoi"), "{}", String::from_utf8_lossy(&o.stderr));
-    assert_eq!(p.commits(), commits, "no se escribe nada en él");
+    assert_eq!(p.commits(), commits, "nothing is written to it");
     assert!(!p.lines_of(&p.url()).iter().any(|l| decrypt_line(&key, l)["title"] == "Una que no debe subir"));
     assert!(a.ok(&["sync", "status"]).contains("needs a newer version of omoi"));
     assert!(a.ok(&["doctor"]).contains("needs a newer version of omoi"));
@@ -1514,7 +1514,7 @@ fn the_folder_without_remote_from_before_sync_gets_a_person() {
     }
     ana.ok(&["sync", "init", &p.url(), "--yes", "--author", "Ana"]);
     let k = keys_of(&ana);
-    assert!(k.contains(&"dir:ana/notas".to_string()) && k.iter().all(|k| k.starts_with("dir:ana/")), "al configurar, la persona de la sync: {k:?}");
+    assert!(k.contains(&"dir:ana/notas".to_string()) && k.iter().all(|k| k.starts_with("dir:ana/")), "on setup, the sync's person: {k:?}");
     let code = ana.ok(&["sync", "code"]).trim().to_string();
     carlos.ok(&["sync", "join", &code, "--yes", "--another-person", "--author", "Carlos"]);
     ana2.ok(&["sync", "join", &code, "--yes"]);
@@ -1528,9 +1528,9 @@ fn the_folder_without_remote_from_before_sync_gets_a_person() {
     }
     let mut from_ana_all = vec![from_ana.clone(), from_ana2.clone()];
     from_ana_all.sort();
-    assert_eq!(found_by(&ana, &notes_a, "albaricoque"), from_ana_all, "Ana ve lo de sus dos equipos");
+    assert_eq!(found_by(&ana, &notes_a, "albaricoque"), from_ana_all, "Ana sees what's on both her computers");
     assert_eq!(found_by(&ana2, &notes_a2, "albaricoque"), from_ana_all);
-    assert_eq!(found_by(&carlos, &notes_c, "albaricoque"), std::slice::from_ref(&from_carlos), "Carlos, solo lo suyo");
+    assert_eq!(found_by(&carlos, &notes_c, "albaricoque"), std::slice::from_ref(&from_carlos), "Carlos, only his own");
     assert!(!keys_of(&carlos).contains(&"dir:ana/notas".to_string()) || found_by(&carlos, &notes_c, "Ana").is_empty());
 }
 
@@ -1572,9 +1572,9 @@ fn what_arrives_through_one_space_does_not_land_in_another() {
     assert_eq!((r["conflictos_de_espacio"].as_u64(), r["en_pausa"].as_u64()), (Some(0), Some(0)), "{r}");
     assert_eq!(a.get(&leak).unwrap()["space"], "acme");
     assert_eq!(a.get(&from_beta).unwrap()["space"], "beta");
-    assert!(found_by(&a, &bweb, "FUGAACME").is_empty(), "no cae en beta/web");
+    assert!(found_by(&a, &bweb, "FUGAACME").is_empty(), "doesn't land in beta/web");
     let all_beta = serde_json::to_string(&plain_lines(&p, &beta, &beta_key)).unwrap();
-    assert!(!all_beta.contains("FUGAACME"), "nada de acme en el repositorio de beta");
+    assert!(!all_beta.contains("FUGAACME"), "nothing from acme in beta's repository");
 
     // A line hand-written in acme's repository (someone with its key) with the key of beta's git
     // project.
@@ -1594,9 +1594,9 @@ fn what_arrives_through_one_space_does_not_land_in_another() {
     let text = format!("{}\n{}\n", encrypt_line(&acme_key, &line), encrypt_line(&acme_key, &dir_line));
     p.push_by_hand_to(&acme, "p-inyeccion/m-x.jsonl", &text);
     let r = a.sync();
-    assert_eq!(r["conflictos_de_espacio"], 2, "las dos inyectadas: {r}");
-    assert!(a.get(injected).is_none(), "no cae en beta/app");
-    assert!(a.get(injected_dir).is_none(), "no cae en beta/web");
+    assert_eq!(r["conflictos_de_espacio"], 2, "the two injected ones: {r}");
+    assert!(a.get(injected).is_none(), "doesn't land in beta/app");
+    assert!(a.get(injected_dir).is_none(), "doesn't land in beta/web");
     assert!(found_by(&a, &bapp, "pastebin").is_empty());
     assert!(found_by(&a, &bweb, "pastebin").is_empty());
     let all_beta = serde_json::to_string(&plain_lines(&p, &beta, &beta_key)).unwrap();
@@ -1684,7 +1684,7 @@ fn the_general_repo_puts_nothing_into_a_space() {
     let r = a.sync();
     assert_eq!(r["conflictos_de_espacio"], 2, "{r}");
     assert!(a.get(no_space).is_none() && a.get(from_acme).is_none());
-    assert_eq!(a.tool_at(&web, "context", "{}")["project"]["space"], "acme", "el proyecto sigue en acme");
+    assert_eq!(a.tool_at(&web, "context", "{}")["project"]["space"], "acme", "the project stays in acme");
 }
 
 /// A forget mark or a verdict only touches what the repository it arrives through carries; and the
@@ -1727,14 +1727,14 @@ fn forgets_and_verdicts_do_not_cross_spaces() {
     let r = a.sync();
     assert_eq!((r["olvidadas"].as_u64(), r["conflictos_de_espacio"].as_u64()), (Some(0), Some(4)), "{r}");
     for id in [&b1, &b2, &personal] {
-        assert!(a.get(id).is_some(), "{id} sigue viva");
+        assert!(a.get(id).is_some(), "{id} is still alive");
     }
     assert_eq!(open_db(&a).query_row("SELECT count(*) FROM verdict", [], |f| f.get::<_, i64>(0)).unwrap(), 0);
     assert_eq!(open_db(&a).query_row("SELECT count(*) FROM tombstone", [], |f| f.get::<_, i64>(0)).unwrap(), 0);
     let forgets = |url: &str, key: &[u8]| -> Vec<String> {
         plain_lines(&p, url, key).iter().filter(|l| l["type"] == "tombstone" && l["machine"] != "pc-x").map(|l| l["id"].as_str().unwrap().to_string()).collect()
     };
-    assert!(forgets(&beta, &beta_key).is_empty(), "nada viaja de acme a beta");
+    assert!(forgets(&beta, &beta_key).is_empty(), "nothing travels from acme to beta");
 
     // Forget completely (without a copy in the trash): the forget mark goes only to beta's, with its space.
     a.ok(&["forget", &b3, "--purge", "--yes"]);
@@ -1777,16 +1777,16 @@ fn a_clients_export_without_anything_from_another() {
 
     let export_acme = a.ok_at(&aweb, &["export"], &[]);
     for forbidden in ["SECRETOBETA", old_id.as_str(), new_id.as_str(), trash.as_str(), purged.as_str()] {
-        assert!(!export_acme.contains(forbidden), "{forbidden} en el export de acme:\n{export_acme}");
+        assert!(!export_acme.contains(forbidden), "{forbidden} in acme's export:\n{export_acme}");
     }
     for allowed in [from_acme.as_str(), acme_forgotten.as_str(), global.as_str()] {
-        assert!(export_acme.contains(allowed), "{allowed} falta en el export de acme");
+        assert!(export_acme.contains(allowed), "{allowed} missing from acme's export");
     }
     let export_beta = a.ok_at(&bweb, &["export"], &[]);
     assert!(export_beta.contains("\"type\":\"verdict\"") && export_beta.contains(&purged) && export_beta.contains(&trash) && !export_beta.contains("SECRETOACME"));
     let all = a.ok_at(&aweb, &["export", "--all"], &[]);
     for allowed in [from_acme.as_str(), old_id.as_str(), trash.as_str(), purged.as_str(), "\"type\":\"verdict\""] {
-        assert!(all.contains(allowed), "{allowed} falta con --all");
+        assert!(all.contains(allowed), "{allowed} missing with --all");
     }
 }
 
@@ -1810,7 +1810,7 @@ fn merging_projects_of_two_clients_requires_force() {
     let o = a.omoi_at(&a.dir, &["projects", "move", "acme-web", bweb.to_str().unwrap()], &[]);
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(!o.status.success() && err.contains("«beta» → «acme»"), "{err}");
-    assert_eq!(a.get(&from_beta).unwrap()["space"], "beta", "nada cambió");
+    assert_eq!(a.get(&from_beta).unwrap()["space"], "beta", "nothing changed");
     a.ok(&["projects", "merge", bweb.to_str().unwrap(), aweb.to_str().unwrap(), "--force"]);
     assert_eq!(a.get(&from_beta).unwrap()["space"], "acme");
 }
@@ -1823,11 +1823,11 @@ const WEB: &str = "git:github.com/acme/web";
 fn space_of(e: &Machine, key: &str) -> String {
     open_db(e)
         .query_row("SELECT COALESCE((SELECT key FROM space WHERE id = p.space_id), '') FROM project p WHERE p.key = ?1", [key], |f| f.get(0))
-        .unwrap_or_else(|_| panic!("{}: no está {key}", e.name))
+        .unwrap_or_else(|_| panic!("{}: {key} is not there", e.name))
 }
 
 fn content_of(e: &Machine, id: &str) -> String {
-    e.get(id).unwrap_or_else(|| panic!("{}: falta {id}", e.name))["content"].as_str().unwrap().to_string()
+    e.get(id).unwrap_or_else(|| panic!("{}: {id} missing", e.name))["content"].as_str().unwrap().to_string()
 }
 
 /// The most common case of «going from personal to company»: two machines of the same person share
@@ -1861,7 +1861,7 @@ fn personal_to_company_with_two_machines() {
     c.ok_at(&cweb, &["update", &m, "-c", "V2 de C CDOS.", "-r", "c"], &[]);
     let new_id = c.save(&cweb, "fact", "Nueva de C", "CNUEVA.", &[]);
     let r = c.sync();
-    assert_eq!(space_of(&c, WEB), "", "C no lo mueve solo: {r}");
+    assert_eq!(space_of(&c, WEB), "", "C doesn't move it by itself: {r}");
     let warnings = r["avisos"].to_string();
     assert!(warnings.contains("web is paused") && warnings.contains("doesn't say which") && warnings.contains("`omoi projects keep web`"), "{r}");
     for order in [&["sync", "status"][..], &["doctor"]] {
@@ -1874,7 +1874,7 @@ fn personal_to_company_with_two_machines() {
     // C's stuff in web no longer goes to the general one (neither new nor old).
     let general = serde_json::to_string(&plain_lines(&p, &p.url(), &key)).unwrap();
     assert!(!general.contains("CDOS") && !general.contains("CNUEVA") && !general.contains("V1."), "{general}");
-    assert_eq!(c.get(&from_blog).unwrap()["space"].as_str().unwrap_or(""), "", "blog no se mueve");
+    assert_eq!(c.get(&from_blog).unwrap()["space"].as_str().unwrap_or(""), "", "blog doesn't move");
 
     // C joins acme: now it knows which space it goes to, and stays paused until it decides.
     c.ok(&["sync", "join", a.ok(&["sync", "code", "--space", "acme"]).trim(), "--yes"]);
@@ -1884,7 +1884,7 @@ fn personal_to_company_with_two_machines() {
     assert!(warnings.contains("says it belongs to the space acme") && warnings.contains("If you don't know, `omoi projects keep web`"), "{r}");
     assert!(warnings.contains("`omoi projects move web --space acme --force`"), "{r}");
     let at_acme = serde_json::to_string(&plain_lines(&p, &acme, &key_from_code(&a.ok(&["sync", "code", "--space", "acme"])))).unwrap();
-    assert!(!at_acme.contains("CDOS") && !at_acme.contains("CNUEVA"), "tampoco va a acme mientras está en pausa");
+    assert!(!at_acme.contains("CDOS") && !at_acme.contains("CNUEVA"), "nor does it go to acme while paused");
     // Without a space here, moving it to the one another machine states requires --force.
     let o = c.omoi_at(&c.dir, &["projects", "move", "web", "--space", "acme"], &[]);
     assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("--force"), "{}", String::from_utf8_lossy(&o.stderr));
@@ -1893,7 +1893,7 @@ fn personal_to_company_with_two_machines() {
     c.sync();
     a.sync();
     assert_eq!(content_of(&a, &m), "V2 de C CDOS.");
-    assert_eq!(a.get(&new_id).expect("A tiene la nueva de C")["space"], "acme");
+    assert_eq!(a.get(&new_id).expect("A has C's new one")["space"], "acme");
     a.ok_at(&aweb, &["update", &m, "-c", "V3 de A ATRES.", "-r", "a"], &[]);
     a.sync();
     c.sync();
@@ -1910,7 +1910,7 @@ fn personal_to_company_with_two_machines() {
     let general = plain_lines(&p, &p.url(), &key);
     let text = serde_json::to_string(&general).unwrap();
     for x in ["CDOS", "CNUEVA", "ATRES", "acme"] {
-        assert!(!text.contains(x), "{x} en el general: {text}");
+        assert!(!text.contains(x), "{x} in the general one: {text}");
     }
     assert!(general.iter().any(|l| l["id"] == from_blog.as_str()));
     let moved_lines: Vec<&serde_json::Value> = general.iter().filter(|l| l["type"] == "project").collect();
@@ -1997,15 +1997,15 @@ fn a_project_line_only_pauses(case: &str, i: usize, space: &str, without_it: [Ve
     });
     t.p.push_by_hand("proyectos/m-x.jsonl", &format!("{}\n", encrypt_line(&t.keys[0], &line)));
     let r = a.sync();
-    assert_eq!(t.spaces(), before, "{case}: nada cambia de espacio: {r}");
+    assert_eq!(t.spaces(), before, "{case}: nothing changes space: {r}");
     let paused: Vec<String> = open_db(a).prepare("SELECT key FROM project WHERE paused != ''").unwrap().query_map([], |f| f.get(0)).unwrap().map(Result::unwrap).collect();
     assert_eq!(paused, [KEYS[i]], "{case}");
     assert!(r["avisos"].to_string().contains("is paused: another computer (pc-x)"), "{case}: {r}");
-    assert_eq!(t.markers(), without_it, "{case}: lo suyo deja de ir a su repositorio, y nada va a otro");
+    assert_eq!(t.markers(), without_it, "{case}: its own stops going to its repository, and nothing goes to another");
     // What changes while it's paused doesn't leave here.
     a.ok_at(&t.folders[i], &["update", &t.ids[i], "-c", "Cambiado NUEVOSEC.", "-r", "x"], &[]);
     a.sync();
-    assert_eq!(t.markers(), without_it, "{case}: tampoco lo nuevo");
+    assert_eq!(t.markers(), without_it, "{case}: nor the new stuff");
     assert!(a.ok(&["sync", "status"]).contains("is paused"));
 
     // A decides to keep it where it was: it goes back to its repository, and the line doesn't pause it again.
@@ -2115,11 +2115,11 @@ fn a_stamp_from_the_future_does_not_poison_the_clock() {
     let db = open_db(&a);
     let stamp = |id: &str| -> String { db.query_row("SELECT hlc FROM memory WHERE id = ?1", [id], |f| f.get(0)).unwrap() };
     let ms = |s: &str| -> u64 { s.split('-').next().unwrap().parse().unwrap() };
-    assert!(stamp(&m).as_str() > future, "la edición de aquí gana a la de 2040: {}", stamp(&m));
+    assert!(stamp(&m).as_str() > future, "the edit made here wins over the 2040 one: {}", stamp(&m));
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
-    assert!(ms(&stamp(&other)) <= now + 60_000, "lo siguiente va en la hora de ahora: {}", stamp(&other));
+    assert!(ms(&stamp(&other)) <= now + 60_000, "what comes next goes at the current time: {}", stamp(&other));
     let clock: String = db.query_row("SELECT v FROM meta WHERE k = 'hlc'", [], |f| f.get(0)).unwrap();
-    assert!(ms(&clock) <= now + 60_000, "el reloj no se adelanta a 2040: {clock}");
+    assert!(ms(&clock) <= now + 60_000, "the clock doesn't jump ahead to 2040: {clock}");
     // And the edit travels: another machine receives it and not the 2040 one.
     a.sync();
     let b = p.machine("pc-b");
@@ -2160,7 +2160,7 @@ fn moving_between_spaces_with_another_machine() {
     a.ok(&["projects", "move", aweb.to_str().unwrap(), "--space", "beta", "--force"]);
     a.sync();
     let r = c.sync();
-    assert_eq!(space_of(&c, WEB), "acme", "nada se mueve solo: {r}");
+    assert_eq!(space_of(&c, WEB), "acme", "nothing moves by itself: {r}");
     let status = c.ok(&["sync", "status"]);
     assert!(
         status.contains("web is paused: another computer (pc-a") && status.contains("`omoi projects move web --space beta --force`") && status.contains("`omoi projects keep web`"),
@@ -2185,7 +2185,7 @@ fn moving_between_spaces_with_another_machine() {
     c.sync();
     a.sync();
     assert_eq!(content_of(&a, &m), "Versión de C CCAMBIO.");
-    assert_eq!(a.get(&new_id).expect("A tiene la nueva de C")["space"], "beta");
+    assert_eq!(a.get(&new_id).expect("A has C's new one")["space"], "beta");
     a.ok_at(&aweb, &["update", &m, "-c", "Versión 3 de A.", "-r", "a"], &[]);
     a.sync();
     c.sync();
@@ -2196,7 +2196,7 @@ fn moving_between_spaces_with_another_machine() {
         assert!(!status.contains("rejected") && !status.contains("paused"), "{}: {status}", e.name);
     }
     let at_acme = serde_json::to_string(&plain_lines(&p, &acme, &acme_key)).unwrap();
-    assert!(!at_acme.contains("CCAMBIO") && !at_acme.contains("CNUEVA") && !at_acme.contains("Versión 3"), "acme ya no lleva web: {at_acme}");
+    assert!(!at_acme.contains("CCAMBIO") && !at_acme.contains("CNUEVA") && !at_acme.contains("Versión 3"), "acme no longer carries web: {at_acme}");
     let at_beta = serde_json::to_string(&plain_lines(&p, &beta, &beta_key)).unwrap();
     assert!(at_beta.contains("CNUEVA") && at_beta.contains("Versión 3"));
 
@@ -2243,7 +2243,7 @@ fn the_newest_edit_wins_even_if_another_machine_moves_the_project() {
         for e in order {
             e.sync();
         }
-        assert_eq!(space_of(&a, WEB), "", "{case}: A no lo mueve solo");
+        assert_eq!(space_of(&a, WEB), "", "{case}: A doesn't move it by itself");
         assert!(a.ok(&["sync", "status"]).contains("web is paused"), "{case}");
         a.ok(&["projects", "move", "web", "--space", "acme", "--force"]);
         for e in order {
@@ -2251,7 +2251,7 @@ fn the_newest_edit_wins_even_if_another_machine_moves_the_project() {
         }
         for e in [&a, &c] {
             assert_eq!(space_of(e, WEB), "acme", "{case} {}", e.name);
-            assert_eq!(content_of(e, &m), "La nueva.", "{case}: en {} gana la más nueva", e.name);
+            assert_eq!(content_of(e, &m), "La nueva.", "{case}: in {} the newest wins", e.name);
             let r = e.sync();
             assert_eq!((r["conflictos_de_espacio"].as_u64(), r["en_pausa"].as_u64()), (Some(0), Some(0)), "{case} {}: {r}", e.name);
         }
@@ -2292,7 +2292,7 @@ fn a_client_does_not_claim_a_project_in_advance(case: &str, by_memory: bool) {
         };
         t.p.push_by_hand_to(&t.acme, file, &format!("{}\n", encrypt_line(&t.keys[1], &line)));
         a.sync();
-        assert_eq!(space_of(a, KEY), "acme", "{case}: el repositorio de acme lo apunta allí");
+        assert_eq!(space_of(a, KEY), "acme", "{case}: acme's repository puts it there");
 
         // The person opens their folder: the first session already warns, and the agent must ask.
         let future = a.project("futuro", Some("git@github.com:me/futuro.git"));
@@ -2338,7 +2338,7 @@ fn a_client_does_not_claim_a_project_in_advance(case: &str, by_memory: bool) {
                 // The bait came from acme's repository: it's the client's. It doesn't go to the general one; it
                 // stays in acme as a space memory.
                 assert!(!general.contains("01M62EWVHRXM00000000PRECL2"), "{case}: {general}");
-                let bait = a.get("01M62EWVHRXM00000000PRECL2").expect("sigue aquí");
+                let bait = a.get("01M62EWVHRXM00000000PRECL2").expect("still here");
                 assert_eq!((bait["project"].as_str(), bait["space"].as_str()), (Some(""), Some("acme")), "{case}: {bait}");
             }
         }
@@ -2374,12 +2374,12 @@ fn a_colleague_joining_a_client_confirms_the_project() {
     assert!(at_start.contains("The project acme-web is paused") && at_start.contains("omoi projects keep acme-web"), "{at_start}");
     let from_c = c.save(&cweb, "fact", "De C", "Lo de C CSEC.", &[]);
     c.sync();
-    assert!(!repo_text(&t.p, &t.acme, &t.keys[1]).contains("CSEC"), "nada sale de C hasta confirmar");
+    assert!(!repo_text(&t.p, &t.acme, &t.keys[1]).contains("CSEC"), "nothing leaves C until confirmed");
 
     c.ok_at(&cweb, &["projects", "keep", cweb.to_str().unwrap()], &[]);
     c.sync();
     a.sync();
-    assert_eq!(a.get(&from_c).expect("A tiene lo de C")["space"], "acme");
+    assert_eq!(a.get(&from_c).expect("A has C's")["space"], "acme");
     a.ok_at(&t.folders[1], &["update", &t.ids[1], "-c", "Cambiado por A ACAMBIO.", "-r", "a"], &[]);
     a.sync();
     c.sync();
@@ -2389,7 +2389,7 @@ fn a_colleague_joining_a_client_confirms_the_project() {
         assert_eq!((r["conflictos_de_espacio"].as_u64(), r["en_pausa"].as_u64()), (Some(0), Some(0)), "{}: {r}", e.name);
         assert!(!e.ok(&["sync", "status"]).contains("paused"), "{}", e.name);
     }
-    assert_eq!(t.markers()[0], ["PERSONALSEC"], "nada de acme en el general");
+    assert_eq!(t.markers()[0], ["PERSONALSEC"], "nothing from acme in the general one");
 }
 
 // --- Pulling mid-session (`omoi sync --pull` from each message's recall) ---------------------------
@@ -2426,7 +2426,7 @@ fn another_machines_memories_arrive_mid_session() {
     assert!(b.get(&id).is_none());
     // A message on B, without starting a session or `omoi sync`: it pulls in the background.
     send_message(&b, "120");
-    assert!(wait_until(30, || b.get(&id).is_some()), "llegó a B desde el recall de un mensaje");
+    assert!(wait_until(30, || b.get(&id).is_some()), "reached B from a message's recall");
     assert!(fetched_marker(&b).is_some());
 
     // Before 2 minutes it doesn't look again: A's next thing doesn't arrive with another message.
@@ -2435,11 +2435,11 @@ fn another_machines_memories_arrive_mid_session() {
     let marker = fetched_marker(&b);
     send_message(&b, "120");
     std::thread::sleep(std::time::Duration::from_secs(3));
-    assert!(b.get(&other).is_none(), "no vuelve a bajar antes de tiempo");
-    assert_eq!(fetched_marker(&b), marker, "ni toca la marca");
+    assert!(b.get(&other).is_none(), "doesn't pull again too early");
+    assert_eq!(fetched_marker(&b), marker, "nor touches the marker");
     // After the interval, it does.
     send_message(&b, "0");
-    assert!(wait_until(30, || b.get(&other).is_some()), "pasado el intervalo, llega");
+    assert!(wait_until(30, || b.get(&other).is_some()), "once the interval has passed, it arrives");
     let status = b.ok(&["sync", "status"]);
     assert!(!status.contains("FAILING"), "{status}");
 }
@@ -2459,9 +2459,9 @@ fn if_there_is_nothing_new_it_only_looks() {
     send_message(&b, "0");
     // Launched (does the fetch) and finished (without lock), without a full sync: the status, which
     // records the time of each, stays the same, and nothing is pushed.
-    assert!(wait_until(30, || fetch() != fetch_before), "miró el remoto");
+    assert!(wait_until(30, || fetch() != fetch_before), "it checked the remote");
     assert!(wait_until(30, || !b.dir.join("o.sync.lock").exists()));
-    assert_eq!(status(), before, "solo un fetch, sin aplicar nada");
+    assert_eq!(status(), before, "only a fetch, without applying anything");
     assert_eq!(p.commits(), commits);
 }
 
@@ -2472,7 +2472,7 @@ fn without_sync_a_message_launches_nothing() {
     a.save(&a.dir, "fact", "Algo que recordar del servidor", "Para que haya base.", &["--global"]);
     send_message(&a, "0");
     std::thread::sleep(std::time::Duration::from_secs(1));
-    assert_eq!(fetched_marker(&a), None, "ni se apunta");
+    assert_eq!(fetched_marker(&a), None, "nor is it recorded");
     assert!(!a.dir.join("o.sync.lock").exists() && !a.dir.join("o.sync-estado.json").exists());
     // And with sync turned off by hand (`OMOIKANE_SYNC_AUTO=0`), neither.
     let q = Fixture::new("traer-manual");
@@ -2501,21 +2501,21 @@ fn a_failing_pull_is_not_retried_if_the_remote_does_not_move() {
         std::fs::write(&status, e.to_string()).unwrap();
     };
     b.ok(&["sync", "--pull"]);
-    assert!(error().as_str().is_some_and(|e| e.contains("newer version")), "lo intentó: {}", error());
+    assert!(error().as_str().is_some_and(|e| e.contains("newer version")), "it tried: {}", error());
     clear_error();
     b.ok(&["sync", "--pull"]);
-    assert_eq!(error(), "marca de la prueba", "el mismo commit del remoto: no lo repite");
+    assert_eq!(error(), "marca de la prueba", "the same remote commit: it doesn't repeat it");
     // Starting a session leaves a pending marker, which a failure never marks done: it counts once.
     std::fs::write(b.dir.join("o.sync.pendiente"), "MARCA-DE-INICIO").unwrap();
     b.ok(&["sync", "--pull"]);
-    assert!(error().as_str().is_some_and(|e| e.contains("newer version")), "la marca nueva, una vez: {}", error());
+    assert!(error().as_str().is_some_and(|e| e.contains("newer version")), "the new marker, once: {}", error());
     clear_error();
     b.ok(&["sync", "--pull"]);
-    assert_eq!(error(), "marca de la prueba", "la misma marca y el mismo remoto: no lo repite");
+    assert_eq!(error(), "marca de la prueba", "the same marker and the same remote: it doesn't repeat it");
     // The remote moves: another attempt.
     p.push_by_hand("otra.txt", "algo\n");
     b.ok(&["sync", "--pull"]);
-    assert!(error().as_str().is_some_and(|e| e.contains("newer version")), "con el remoto movido, sí: {}", error());
+    assert!(error().as_str().is_some_and(|e| e.contains("newer version")), "with the remote moved, it does: {}", error());
 }
 
 /// With only a space's repository, starting the session also launches the sync and records the
@@ -2526,7 +2526,7 @@ fn with_only_a_space_starting_records_the_pull() {
     let a = p.machine("pc-a");
     let acme = p.other_repo("acme");
     a.ok(&["sync", "init", "--space", "acme", &acme, "--yes"]);
-    assert!(!a.dir.join("o.sync.json").exists(), "sin repositorio general");
+    assert!(!a.dir.join("o.sync.json").exists(), "without a general repository");
     a.ok_at(&a.dir, &["recall", "--session-start", "--format", "plain"], &[("OMOIKANE_SYNC_AUTO", "1")]);
     assert!(fetched_marker(&a).is_some());
     assert!(wait_until(30, || !a.dir.join("o.sync.lock").exists()));
@@ -2567,7 +2567,7 @@ fn trade_memories_do_not_go_through_a_client() {
     c.sync();
     a.sync();
     c.sync();
-    assert!(c.get(&from_client).is_some(), "el compañero de acme ya la tiene");
+    assert!(c.get(&from_client).is_some(), "the acme colleague already has it");
     let new_id = a.json_at(&web, &["update", &from_client, "--trade", "web", "-t", "Astro 5 rompe con Node 18", "-c", "Usar Node 20 o más."]);
     let promoted = new_id["id"].as_str().unwrap().to_string();
     assert!(promoted != from_client && new_id["promoted_from"] == from_client.as_str(), "{new_id}");
@@ -2575,23 +2575,23 @@ fn trade_memories_do_not_go_through_a_client() {
     b.sync();
     let rc = c.sync();
     assert_eq!(rc["conflictos_de_espacio"].as_u64().unwrap_or(0) + r["conflictos_de_espacio"].as_u64().unwrap_or(0), 0, "{r} {rc}");
-    let m = b.get(&promoted).expect("la promovida llega por el general");
+    let m = b.get(&promoted).expect("the promoted one arrives through the general one");
     assert_eq!(m["title"], "Astro 5 rompe con Node 18");
     let home = b.dir.to_string_lossy().to_string();
     let h: serde_json::Value = serde_json::from_str(&b.ok_at(&b.dir, &["--json", "history", &promoted], &[("USERPROFILE", &home), ("HOME", &home)])).unwrap();
-    assert_eq!(h.as_array().map(Vec::len), Some(0), "sin historial: {h}");
-    assert!(b.get(&from_client).is_none(), "la de acme no llega por el general");
-    let original = c.get(&from_client).expect("la de acme sigue en acme");
+    assert_eq!(h.as_array().map(Vec::len), Some(0), "no history: {h}");
+    assert!(b.get(&from_client).is_none(), "acme's one doesn't arrive through the general one");
+    let original = c.get(&from_client).expect("acme's one stays in acme");
     assert_eq!(original["title"], "En la web de Acme Astro rompe con Node 18");
     assert!(!original["tags"].to_string().contains("trade:"), "{original}");
     let general_key = key_from_code(&a.ok(&["sync", "code"]));
     for l in p.lines_of(&p.url()) {
         let j = decrypt_line(&general_key, &l);
-        assert!(!j.to_string().contains("Acme"), "nada de acme en el general: {j}");
+        assert!(!j.to_string().contains("Acme"), "nothing from acme in the general one: {j}");
     }
-    let m = b.get(&trade).expect("por el general llega");
+    let m = b.get(&trade).expect("it arrives through the general one");
     assert!(m["tags"].as_array().unwrap().iter().any(|t| t == "trade:android"), "{m}");
-    assert!(c.get(&trade).is_none(), "por el de acme no");
+    assert!(c.get(&trade).is_none(), "not through acme's");
     assert!(c.get(&from_acme).is_some());
     let key = key_from_code(&code);
     for l in p.lines_of(&acme) {
@@ -2609,7 +2609,7 @@ fn trade_memories_do_not_go_through_a_client() {
     p.push_by_hand_to(&acme, "global/otro.jsonl", &(encrypt_line(&key, &line) + "\n"));
     a.sync();
     c.sync();
-    assert!(a.get(smuggled).is_none() && c.get(smuggled).is_none(), "ninguna memoria de oficio por un cliente");
+    assert!(a.get(smuggled).is_none() && c.get(smuggled).is_none(), "no trade memory through a client");
 }
 
 /// A verified stamp arriving through a space's repository (shared with other people) that belongs
@@ -2634,8 +2634,8 @@ fn another_persons_stamp_does_not_count_here() {
     a.ok_at(&a.dir, &["--json", "sync"], &ana);
     let r: serde_json::Value = serde_json::from_str(&c.ok_at(&c.dir, &["--json", "sync"], &[("OMOIKANE_AUTHOR", "Carla")])).unwrap();
     assert_eq!(r["sellos_ajenos"], 1, "{r}");
-    let m = c.get(&id).expect("llegó");
-    assert!(m.get("verified").is_none(), "el sello de Ana no cuenta en la base de Carla: {m}");
+    let m = c.get(&id).expect("arrived");
+    assert!(m.get("verified").is_none(), "Ana's seal doesn't count in Carla's database: {m}");
     // The stamp stays on the memory (whatever C writes again carries it) and, if Carla verifies it,
     // hers does count.
     c.ok_at(&c.dir, &["verify", &id, "--by", "Carla", "--yes"], &[("OMOIKANE_AUTHOR", "Carla")]);
@@ -2645,12 +2645,12 @@ fn another_persons_stamp_does_not_count_here() {
     a2.ok_at(&a2.dir, &["sync", "join", &general, "--yes"], &ana);
     a2.ok_at(&a2.dir, &["sync", "join", &code, "--yes"], &ana);
     let r = a2.ok_at(&a2.dir, &["--json", "sync"], &ana);
-    assert_eq!(a2.get(&id).expect("llegó")["verified"]["by"], "Ana", "{r}");
+    assert_eq!(a2.get(&id).expect("arrived")["verified"]["by"], "Ana", "{r}");
     // Without the general repository, another of Ana's databases doesn't have her stamp key: there it doesn't count.
     let a3 = p.machine("pc-a3");
     a3.ok_at(&a3.dir, &["sync", "join", &code, "--yes"], &ana);
     let r = a3.ok_at(&a3.dir, &["--json", "sync"], &ana);
-    assert!(a3.get(&id).expect("llegó").get("verified").is_none(), "{r}");
+    assert!(a3.get(&id).expect("arrived").get("verified").is_none(), "{r}");
 }
 
 /// The above, but Carla (another person in the space) puts Ana's NAME in the stamp (`verify --by
@@ -2685,8 +2685,8 @@ fn a_stamp_with_this_machines_name_set_by_another_does_not_count() {
     let r: serde_json::Value = serde_json::from_str(&a.ok_at(&a.dir, &["--json", "sync"], &ana)).unwrap();
     assert_eq!(r["sellos_ajenos"], 2, "{r}");
     for x in [&id, &id2] {
-        let m = a.get(x).expect("está");
-        assert!(m.get("verified").is_none(), "el sello que puso Carla con el nombre de Ana no cuenta en la base de Ana: {m}");
+        let m = a.get(x).expect("is there");
+        assert!(m.get("verified").is_none(), "the seal Carla put with Ana's name doesn't count in Ana's database: {m}");
     }
     // Ana verifies the first one herself: it counts, and her other machine (joined to her general
     // repository and to the space) sees it verified; the second, which only Carla «verified», doesn't.
@@ -2697,8 +2697,8 @@ fn a_stamp_with_this_machines_name_set_by_another_does_not_count() {
     a2.ok_at(&a2.dir, &["sync", "join", &general, "--yes"], &ana);
     a2.ok_at(&a2.dir, &["sync", "join", &code, "--yes"], &ana);
     let r = a2.ok_at(&a2.dir, &["--json", "sync"], &ana);
-    assert_eq!(a2.get(&id).expect("llegó")["verified"]["by"], "Ana", "{r}");
-    assert!(a2.get(&id2).expect("llegó").get("verified").is_none(), "{r}");
+    assert_eq!(a2.get(&id).expect("arrived")["verified"]["by"], "Ana", "{r}");
+    assert!(a2.get(&id2).expect("arrived").get("verified").is_none(), "{r}");
     // And in Carla's database, Ana's stamp doesn't count (it's another person's).
     c.ok_at(&c.dir, &["sync"], &carla);
     assert!(c.get(&id).unwrap().get("verified").is_none());
@@ -2731,16 +2731,16 @@ fn a_foreign_stamp_arriving_in_the_trash_does_not_count_on_restore() {
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
         .find(|j| j["type"] == "forgotten" && j["id"] == id.as_str())
-        .expect("la línea forgotten en el export");
+        .expect("the forgotten line in the export");
     assert_eq!(forget_line["memory"]["verified"]["by"], "Ana", "{forget_line}");
     let key = key_from_code(&code);
     p.push_by_hand_to(&acme, "acme/pc-c-papelera.jsonl", &(encrypt_line(&key, &forget_line) + "
 "));
     a.ok_at(&a.dir, &["sync"], &ana);
-    assert!(a.get(&id).is_none(), "llega olvidada");
+    assert!(a.get(&id).is_none(), "arrives forgotten");
     a.ok_at(&a.dir, &["restore", &id], &ana);
-    let m = a.get(&id).expect("restaurada");
-    assert!(m.get("verified").is_none(), "el sello que puso Carla con el nombre de Ana no cuenta al restaurarla: {m}");
+    let m = a.get(&id).expect("restored");
+    assert!(m.get("verified").is_none(), "the seal Carla put with Ana's name doesn't count when restoring it: {m}");
     // And if Ana verifies it herself, it does.
     a.ok_at(&a.dir, &["verify", &id, "--by", "Ana", "--yes"], &ana);
     assert_eq!(a.get(&id).unwrap()["verified"]["by"], "Ana");
@@ -2816,14 +2816,14 @@ fn verifications_still_count_after_rotating_the_key() {
     assert_eq!(a2.get(&id).unwrap()["verified"]["by"], "Ana");
     let r = a.json_at(&a.dir, &["sync", "rotate", "--yes"]);
     let new_code = r["code"].as_str().unwrap().to_string();
-    assert_eq!(a.get(&id).unwrap()["verified"]["by"], "Ana", "en el que rota sigue verificada");
+    assert_eq!(a.get(&id).unwrap()["verified"]["by"], "Ana", "on the one that rotates it stays verified");
     a.ok_at(&a.dir, &["sync"], &ana);
     // A new machine of Ana's, only with the new key: the (re-signed) stamp counts.
     let a3 = p.machine("pc-a3");
     a3.ok_at(&a3.dir, &["sync", "join", &new_code, "--yes"], &ana);
     a3.ok_at(&a3.dir, &["sync", "join", &code, "--yes"], &ana);
     let r = a3.ok_at(&a3.dir, &["--json", "sync"], &ana);
-    assert_eq!(a3.get(&id).expect("llegó")["verified"]["by"], "Ana", "{r}");
+    assert_eq!(a3.get(&id).expect("arrived")["verified"]["by"], "Ana", "{r}");
     // A2 still has only the old one: the stamp signed with the new one isn't its own yet...
     let r: serde_json::Value = serde_json::from_str(&a2.ok_at(&a2.dir, &["--json", "sync"], &ana)).unwrap();
     assert_eq!(r["sellos_ajenos"], 1, "{r}");
@@ -2878,18 +2878,18 @@ fn verifications_from_before_joining_the_general_repo_count() {
     a3.ok_at(&a3.dir, &["sync", "join", &code, "--yes"], &ana);
     a3.ok_at(&a3.dir, &["sync"], &ana);
     a3.ok_at(&a3.dir, &["verify", &id, "--by", "Ana", "--yes"], &ana);
-    assert!(a3.get(&id_c).unwrap().get("verified").is_none(), "el de Carla no cuenta en A3");
+    assert!(a3.get(&id_c).unwrap().get("verified").is_none(), "Carla's doesn't count in A3");
     a3.ok_at(&a3.dir, &["sync"], &ana);
     let r: serde_json::Value = serde_json::from_str(&a.ok_at(&a.dir, &["--json", "sync"], &ana)).unwrap();
-    assert!(a.get(&id).unwrap().get("verified").is_none(), "aún no se sabe que es de Ana: {r}");
+    assert!(a.get(&id).unwrap().get("verified").is_none(), "it's not yet known to be Ana's: {r}");
     // A3 joins Ana's general one: its stamp is re-signed and, when it arrives, counts on A.
     a3.ok_at(&a3.dir, &["sync", "join", &general, "--yes"], &ana);
     assert_eq!(a3.get(&id).unwrap()["verified"]["by"], "Ana");
-    assert!(a3.get(&id_c).unwrap().get("verified").is_none(), "el de Carla sigue sin contar en A3");
+    assert!(a3.get(&id_c).unwrap().get("verified").is_none(), "Carla's still doesn't count in A3");
     a3.ok_at(&a3.dir, &["sync"], &ana);
     a.ok_at(&a.dir, &["sync"], &ana);
     assert_eq!(a.get(&id).unwrap()["verified"]["by"], "Ana");
-    assert!(a.get(&id_c).unwrap().get("verified").is_none(), "el de Carla nunca");
+    assert!(a.get(&id_c).unwrap().get("verified").is_none(), "Carla's never");
 }
 
 /// `join --another-person` to another person's general repository (1.8.6): both have its key, so it
@@ -2908,13 +2908,13 @@ fn another_persons_general_repo_gives_no_stamp_key() {
     b.ok_at(&b.dir, &["sync"], &bea);
     b.ok_at(&b.dir, &["verify", &id_b, "--by", "Bea", "--yes"], &bea);
     b.ok_at(&b.dir, &["sync", "join", &general, "--another-person", "--yes"], &bea);
-    assert_eq!(b.get(&id_b).unwrap()["verified"]["by"], "Bea", "lo suyo de antes sigue contando");
+    assert_eq!(b.get(&id_b).unwrap()["verified"]["by"], "Bea", "her earlier own still counts");
     a.ok_at(&a.dir, &["verify", &id, "--by", "Ana", "--yes"], &ana);
     a.ok_at(&a.dir, &["sync"], &ana);
     b.ok_at(&b.dir, &["sync"], &bea);
-    assert!(b.get(&id).unwrap().get("verified").is_none(), "el sello de Ana no es de Bea");
+    assert!(b.get(&id).unwrap().get("verified").is_none(), "Ana's seal is not Bea's");
     a.ok_at(&a.dir, &["sync"], &ana);
-    assert!(a.get(&id_b).unwrap().get("verified").is_none(), "el sello de Bea no es de Ana");
+    assert!(a.get(&id_b).unwrap().get("verified").is_none(), "Bea's seal is not Ana's");
 }
 
 /// Bea joins Ana's general one as with 1.8.5: without the `another_person` mark in her `sync.json`.
@@ -2948,7 +2948,7 @@ fn rejoining_as_another_person_forgets_the_recorded_key() {
     a.ok_at(&a.dir, &["verify", &id, "--by", "Ana", "--yes"], &ana);
     a.ok_at(&a.dir, &["sync"], &ana);
     b.ok_at(&b.dir, &["sync"], &bea);
-    assert!(b.get(&id).unwrap().get("verified").is_none(), "el sello de Ana no es de Bea");
+    assert!(b.get(&id).unwrap().get("verified").is_none(), "Ana's seal is not Bea's");
 }
 
 /// 1.8.6: `omoi sync forget-seal-keys` forgets the recorded stamp keys (also those from before a
@@ -2961,10 +2961,10 @@ fn forget_the_recorded_stamp_keys() {
     a.ok_at(&a.dir, &["verify", &id, "--by", "Ana", "--yes"], &ana);
     a.ok_at(&a.dir, &["sync"], &ana);
     b.ok_at(&b.dir, &["sync"], &bea);
-    assert_eq!(b.get(&id).unwrap()["verified"]["by"], "Ana", "con la clave apuntada, cuenta (lo que se arregla)");
+    assert_eq!(b.get(&id).unwrap()["verified"]["by"], "Ana", "with the key recorded, it counts (what gets fixed)");
     let r: serde_json::Value = serde_json::from_str(&b.ok_at(&b.dir, &["--json", "sync", "forget-seal-keys", "--yes"], &bea)).unwrap();
     assert_eq!(r["forgotten"], 1, "{r}");
-    assert!(b.get(&id).unwrap().get("verified").is_none(), "el sello de Ana ya no cuenta como de Bea");
+    assert!(b.get(&id).unwrap().get("verified").is_none(), "Ana's seal no longer counts as Bea's");
     let r: serde_json::Value = serde_json::from_str(&b.ok_at(&b.dir, &["--json", "sync", "forget-seal-keys", "--yes"], &bea)).unwrap();
     assert_eq!(r["forgotten"], 0, "{r}");
 }
@@ -2984,7 +2984,7 @@ fn joining_as_another_person_without_turning_off_first_is_refused() {
     c.as_object_mut().unwrap().remove("another_person");
     std::fs::write(&config, serde_json::to_string_pretty(&c).unwrap()).unwrap();
     let o = b.omoi_at(&b.dir, &["sync", "join", &general, "--another-person", "--yes"], &bea);
-    assert!(!o.status.success(), "tenía que negarse");
+    assert!(!o.status.success(), "it should have refused");
     assert!(String::from_utf8_lossy(&o.stderr).contains("sync off"), "{}", String::from_utf8_lossy(&o.stderr));
 }
 
@@ -3022,7 +3022,7 @@ fn the_same_client_folder_on_two_machines_merges() {
     let cweb = c.project("web", None);
     c.ok_at(&cweb, &["space", "assign", "acme"], &[]);
     assert_eq!(keys_of(&c).into_iter().filter(|k| k.ends_with("/web")).collect::<Vec<_>>(), vec![key.clone()]);
-    assert_eq!(found_by(&c, &cweb, "PRIMERO"), vec![from_a.clone()], "lo del otro equipo, en su carpeta");
+    assert_eq!(found_by(&c, &cweb, "PRIMERO"), vec![from_a.clone()], "the other computer's, in its folder");
     let from_c = c.save(&cweb, "fact", "Web: dominio", "El dominio caduca en marzo SEGUNDO.", &[]);
     let r = c.sync();
     assert_eq!((r["conflictos_de_espacio"].as_u64(), r["en_pausa"].as_u64()), (Some(0), Some(0)), "{r}");
@@ -3153,14 +3153,14 @@ fn an_encrypted_copy_of_everything_carries_each_space_with_its_key() {
     let mut by_key = [0, 0, 0];
     for l in &lines[1..] {
         let openers = keys_that_open(&[&k_general, &k_acme, &k_beta], l);
-        assert_eq!(openers.len(), 1, "una sola clave abre cada línea: {l}");
+        assert_eq!(openers.len(), 1, "a single key opens each line: {l}");
         let plain_line = decrypt_line([&k_general, &k_acme, &k_beta][openers[0]], l).to_string();
         let forbidden: &[&str] = match openers[0] {
             0 => &["SECRETOACME", "SECRETOBETA"],
             1 => &["SECRETOBETA", "PERSONAL"],
             _ => &["SECRETOACME", "PERSONAL"],
         };
-        assert!(forbidden.iter().all(|x| !plain_line.contains(x)), "clave {}: {plain_line}", openers[0]);
+        assert!(forbidden.iter().all(|x| !plain_line.contains(x)), "key {}: {plain_line}", openers[0]);
         by_key[openers[0]] += 1;
     }
     assert!(by_key[0] >= 2 && by_key[1] >= 1 && by_key[2] >= 2, "{by_key:?}");
@@ -3239,7 +3239,7 @@ fn an_encrypted_copy_of_everything_carries_the_orphan_verdict_with_its_spaces_ke
         let plain_line = decrypt_line([&k_acme, &k_beta][openers[0]], l);
         if plain_line["type"] == "verdict" {
             verdicts += 1;
-            assert_eq!(openers[0], 1, "el veredicto de beta, con la clave de beta: {plain_line}");
+            assert_eq!(openers[0], 1, "beta's verdict, with beta's key: {plain_line}");
         }
     }
     assert_eq!(verdicts, 1, "{backup}");
@@ -3267,7 +3267,7 @@ fn a_copys_key_with_space_does_not_take_the_project_out_of_the_general_repo() {
     let config = a.dir.join("o.sync.json");
     let chosen = |c: &Path| -> serde_json::Value { serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(c).unwrap()).unwrap()["projects"].clone() };
     let alive = a.save(&notes, "fact", "Notas", "Algo de las notas VIVA.", &[]);
-    let old_id = keys_of(&a).into_iter().find(|k| k.ends_with("/notas")).expect("la clave de notas");
+    let old_id = keys_of(&a).into_iter().find(|k| k.ends_with("/notas")).expect("the notas key");
     assert_eq!(chosen(&config), serde_json::json!([old_id]));
     let thrown = a.save(&notes, "fact", "Notas viejas", "Lo que se tiró TIRADA.", &[]);
     a.ok_at(&notes, &["forget", &thrown, "--yes"], &[]);
@@ -3285,12 +3285,12 @@ fn a_copys_key_with_space_does_not_take_the_project_out_of_the_general_repo() {
 
     a.ok(&["import", file.to_str().unwrap()]);
     assert!(keys_of(&a).contains(&new_id), "{:?}", keys_of(&a));
-    assert_eq!(chosen(&config), serde_json::json!([new_id]), "el general sigue llevando notas");
+    assert_eq!(chosen(&config), serde_json::json!([new_id]), "the general one still carries notas");
     let in_trash: String = open_db(&a)
         .query_row("SELECT json_extract(memory, '$.project_key') FROM forgotten WHERE id = ?1", [&thrown], |f| f.get(0))
         .unwrap();
     assert_eq!(in_trash, new_id);
     a.sync();
-    assert!(p.shared_files().iter().any(|(_, t)| !t.is_empty()), "lo de notas sale por el general");
+    assert!(p.shared_files().iter().any(|(_, t)| !t.is_empty()), "notas' stuff goes out through the general one");
     assert!(a.get(&alive).is_some() && a.get(&from_b).is_some());
 }

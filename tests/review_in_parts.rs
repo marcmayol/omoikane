@@ -140,7 +140,7 @@ fn partial_equals_full() {
     }
     review::refresh(&db).unwrap();
     let initial = snapshot(&db);
-    assert!(initial.0.len() > 20 && initial.1.len() > 20 && initial.2.len() > 20, "corpus pobre: {} {} {}", initial.0.len(), initial.1.len(), initial.2.len());
+    assert!(initial.0.len() > 20 && initial.1.len() > 20 && initial.2.len() > 20, "poor corpus: {} {} {}", initial.0.len(), initial.1.len(), initial.2.len());
 
     let mut forgotten: Vec<String> = Vec::new();
     for step in 1..=80 {
@@ -183,19 +183,19 @@ fn partial_equals_full() {
             }
         };
         review::refresh_for(&db, &before, &touched).unwrap();
-        assert!(fingerprint_up_to_date(&db), "huella, paso {step}");
+        assert!(fingerprint_up_to_date(&db), "fingerprint, step {step}");
         if step % 20 == 0 {
             let (partial, full) = (snapshot(&db), full_snapshot(&db, &dir, step));
             let different = partial.0.symmetric_difference(&full.0).count();
-            eprintln!("paso {step}: {} desfasadas, {} rotos, {} enlaces; {different} desfasadas distintas", full.0.len(), full.1.len(), full.2.len());
-            assert_eq!(partial.2, full.2, "enlaces, paso {step}");
-            assert_eq!(partial.1, full.1, "enlaces rotos, paso {step}");
-            assert_eq!(partial.0, full.0, "desfasadas, paso {step}");
+            eprintln!("step {step}: {} outdated, {} broken, {} links; {different} outdated differ", full.0.len(), full.1.len(), full.2.len());
+            assert_eq!(partial.2, full.2, "links, step {step}");
+            assert_eq!(partial.1, full.1, "broken links, step {step}");
+            assert_eq!(partial.0, full.0, "outdated, step {step}");
         }
     }
     // It really was reviewed in parts, not by redoing everything at each step.
-    assert!(partials(&db) >= 70, "solo {} por partes", partials(&db));
-    assert_ne!(snapshot(&db), initial, "las escrituras no han cambiado nada");
+    assert!(partials(&db) >= 70, "only {} in parts", partials(&db));
+    assert_ne!(snapshot(&db), initial, "the writes changed nothing");
 }
 
 /// What is approximated: which word is rare is taken from the last full recompute. A word that
@@ -236,8 +236,8 @@ fn rarity_is_fixed_until_the_next_full_run() {
     save_pair(&mut db, "Frontera oeste", "0.2.0");
     let partial = snapshot(&db).0.len();
     let full = full_snapshot(&db, &dir, 0).0.len();
-    eprintln!("por partes {partial} desfasadas, entera {full}");
-    assert_eq!(partial, full + 1, "la diferencia esperada es justo esa pareja");
+    eprintln!("in parts {partial} outdated, full {full}");
+    assert_eq!(partial, full + 1, "the expected difference is exactly that pair");
     // More than 5 % new memories: it's redone in full and adds up.
     for _ in 0..(ids.len() + 99) / 20 + 1 {
         let before = review::before(&db).unwrap();

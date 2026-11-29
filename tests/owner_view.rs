@@ -73,7 +73,7 @@ impl Server {
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        panic!("el servidor no arrancó");
+        panic!("the server did not start");
     }
 
     /// The JSON of `/api/overview`, with the token.
@@ -103,7 +103,7 @@ fn serve(p: &Fixture, cwd: &Path) -> Server {
 }
 
 fn find_space<'a>(v: &'a serde_json::Value, key: &str) -> &'a serde_json::Value {
-    v["spaces"].as_array().unwrap().iter().find(|s| s["key"] == key).unwrap_or_else(|| panic!("sin el espacio {key:?}: {v}"))
+    v["spaces"].as_array().unwrap().iter().find(|s| s["key"] == key).unwrap_or_else(|| panic!("space {key:?} missing: {v}"))
 }
 
 #[test]
@@ -147,14 +147,14 @@ fn owner_view_by_space() {
     let s = serve(&p, &home);
     let port = s.1;
     let no_token = s.request(&format!("GET /api/overview HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"));
-    assert!(no_token.starts_with("HTTP/1.1 401"), "sin token no: {no_token}");
+    assert!(no_token.starts_with("HTTP/1.1 401"), "not without a token: {no_token}");
     let foreign_host = s.request(&format!("GET /api/overview HTTP/1.1\r\nHost: malo.example:{port}\r\nAuthorization: Bearer secreto\r\nConnection: close\r\n\r\n"));
-    assert!(foreign_host.starts_with("HTTP/1.1 403"), "otro Host no: {foreign_host}");
+    assert!(foreign_host.starts_with("HTTP/1.1 403"), "not with another Host: {foreign_host}");
     let v = s.overview("");
     assert_eq!(v["scope"], "all", "{v}");
     let keys: Vec<&str> = v["spaces"].as_array().unwrap().iter().map(|s| s["key"].as_str().unwrap()).collect();
     assert_eq!(keys, ["acme", "globex", ""], "{v}");
-    assert_eq!(v["global_memories"], 1, "lo global no es de ningún cliente: {v}");
+    assert_eq!(v["global_memories"], 1, "global memories belong to no client: {v}");
 
     let acme = find_space(&v, "acme");
     assert_eq!(acme["memories"], 5, "{acme}");
@@ -171,9 +171,9 @@ fn owner_view_by_space() {
     assert_eq!(ana["memories"], 3, "{acme}");
     let carlos = authors.iter().find(|a| a["author"] == "Carlos").unwrap();
     assert_eq!(carlos["memories"], 2, "{acme}");
-    assert_eq!(carlos["recent"], 1, "la del año pasado no cuenta como reciente: {carlos}");
+    assert_eq!(carlos["recent"], 1, "last year's one does not count as recent: {carlos}");
     assert!(carlos["sources"].as_array().unwrap().iter().any(|f| f["source"] == "mcp:codex"), "{carlos}");
-    assert!(acme["recent"].as_array().unwrap().iter().all(|m| m["title"] != "Globex es Flutter"), "nada de otro espacio: {acme}");
+    assert!(acme["recent"].as_array().unwrap().iter().all(|m| m["title"] != "Globex es Flutter"), "nothing from another space: {acme}");
     // What is outdated: what Review shows and what nobody touches.
     assert_eq!(acme["review"]["kinds"]["outdated"], 1, "{acme}");
     assert!(acme["review"]["items"].as_array().unwrap().iter().any(|a| a["title"] == "Acme API: despliegue"), "{acme}");
@@ -185,7 +185,7 @@ fn owner_view_by_space() {
     assert_eq!(globex["projects"][0]["paused"], true, "{globex}");
     assert_eq!(globex["authors"][0]["author"], "Lucía", "{globex}");
     let personal = find_space(&v, "");
-    assert_eq!(personal["authors"][0]["author"], "", "sin autor: {personal}");
+    assert_eq!(personal["authors"][0]["author"], "", "no author: {personal}");
     // With more months, last year's one no longer counts as forgotten.
     assert_eq!(find_space(&s.overview("?months=24"), "acme")["untouched"]["count"], 0);
     drop(s);
@@ -196,7 +196,7 @@ fn owner_view_by_space() {
     assert_eq!(v["scope"], "space", "{v}");
     assert_eq!(v["space"], "acme", "{v}");
     let keys: Vec<&str> = v["spaces"].as_array().unwrap().iter().map(|s| s["key"].as_str().unwrap()).collect();
-    assert_eq!(keys, ["acme"], "nada de globex ni de lo personal: {v}");
+    assert_eq!(keys, ["acme"], "nothing from globex nor from the personal ones: {v}");
     assert_eq!(find_space(&v, "acme")["projects"].as_array().unwrap().len(), 2, "{v}");
     let text = v.to_string();
     assert!(!text.contains("Globex") && !text.contains("Idea de blog") && !text.contains("globex"), "{text}");

@@ -54,12 +54,12 @@ fn search_ignores_accents_separators_and_one_letter() {
     save(&mut db, &social, "Nota", "Una nota de social.");
     save(&mut db, &omoikane, "Nota", "Una nota de omoikane.");
     let (c, s, o) = (id_of(&db, &cronicas), id_of(&db, &social), id_of(&db, &omoikane));
-    assert_eq!(project::find(&db, "cronicas").unwrap(), c, "sin acento");
-    assert_eq!(project::find(&db, "Social Publish").unwrap(), s, "con espacio");
-    assert_eq!(project::find(&db, "social_publish").unwrap(), s, "con guion bajo");
-    assert_eq!(project::find(&db, "Omoikae").unwrap(), o, "a una letra, si nada más encaja");
-    assert_eq!(project::find(&db, "omoik").unwrap(), o, "un trozo sigue valiendo");
-    assert!(project::find(&db, "Omoi-kamo").is_err(), "a dos letras, no");
+    assert_eq!(project::find(&db, "cronicas").unwrap(), c, "without the accent");
+    assert_eq!(project::find(&db, "Social Publish").unwrap(), s, "with a space");
+    assert_eq!(project::find(&db, "social_publish").unwrap(), s, "with an underscore");
+    assert_eq!(project::find(&db, "Omoikae").unwrap(), o, "one letter off, if nothing else matches");
+    assert_eq!(project::find(&db, "omoik").unwrap(), o, "a fragment still works");
+    assert!(project::find(&db, "Omoi-kamo").is_err(), "two letters off, no");
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn gone_folder_continued_by_another() {
     // Another live project that doesn't name it doesn't count.
     let other = project_dir(&dir, "Balua");
     save(&mut db, &other, "Balua", "Fotos de platos.");
-    assert!(proposals(&db).is_empty(), "mientras la carpeta existe, nada");
+    assert!(proposals(&db).is_empty(), "while the folder exists, nothing");
     std::fs::remove_dir_all(&old).unwrap();
     let v = proposals(&db);
     assert_eq!(pairs(&v), vec![(names::CONTINUED, "Narrador".to_string(), "Aloud".to_string())], "{v:?}");
@@ -188,9 +188,9 @@ fn the_notice_shows_at_start_once_a_day() {
     // A real temporary folder (`%TEMP%`): the notice uses `is_temp_folder`.
     let up = project_dir(&dir, "d35c0488");
     save(&mut db, &up, "Algo subido", "Una nota.");
-    let a = names::start_notice(&db, &Scope::All).unwrap().expect("aviso");
+    let a = names::start_notice(&db, &Scope::All).unwrap().expect("notice");
     assert!(a.contains("omoi projects distinct") && a.contains("d35c0488"), "{a}");
-    assert!(names::start_notice(&db, &Scope::All).unwrap().is_none(), "una vez al día");
+    assert!(names::start_notice(&db, &Scope::All).unwrap().is_none(), "once a day");
     // And in the session-start block, through the review.
     let (dir2, mut db2) = fresh_db("aviso-sesion");
     let up2 = project_dir(&dir2, "subida");
@@ -215,7 +215,7 @@ fn the_recall_understands_a_misdictated_name() {
         recall::on_prompt(db, &home, &HookInput { session_id: session.into(), prompt: prompt.into(), ..Default::default() }, None).unwrap().unwrap_or_default()
     };
     // With 5 letters no longer: «trova» could be a normal word (like «tropa»).
-    assert!(names::misspelled(&db, &Scope::All, &["trova".to_string()], &[true]).unwrap().is_empty(), "trova (5 letras) no es Troba");
+    assert!(names::misspelled(&db, &Scope::All, &["trova".to_string()], &[true]).unwrap().is_empty(), "trova (5 letters) is not Troba");
     let t = ask(&mut db, "a", "cómo va trova esta semana");
     assert!(!t.contains("troba-releases"), "{t}");
     let t = ask(&mut db, "b", "en tokimicho de dónde salen las fechas del calendario");
@@ -223,7 +223,7 @@ fn the_recall_understands_a_misdictated_name() {
     // A word that is in some memory isn't touched, even if it is one letter away from a name.
     let terms: Vec<String> = ["trova", "tokimicho", "onmoikane", "socialpublish"].iter().map(|t| t.to_string()).collect();
     let fixes = names::misspelled(&db, &Scope::All, &terms, &[false, true, true, true]).unwrap();
-    assert_eq!(fixes, vec![(1, vec!["tokimichi".to_string()])], "trova está en alguna memoria; onmoikane y socialpublish no son proyectos de esta base");
+    assert_eq!(fixes, vec![(1, vec!["tokimichi".to_string()])], "trova is in some memory; onmoikane and socialpublish are not projects in this database");
     // A name with separators, written together or one letter off, gives its words.
     let sp = project_dir(&dir, "social-publish");
     save(&mut db, &sp, "Social", "Publica en redes.");
@@ -260,7 +260,7 @@ fn the_recall_doesnt_change_normal_words_nor_look_at_other_clients() {
     project::assign_space(&db, id_of(&db, &kawa), Some(acme)).unwrap();
     let t3: Vec<String> = ["kawaneco".to_string()].to_vec();
     let personal = Scope::Space(None);
-    assert!(names::misspelled(&db, &personal, &t3, &[true]).unwrap().is_empty(), "de otro cliente, no");
+    assert!(names::misspelled(&db, &personal, &t3, &[true]).unwrap().is_empty(), "from another client, no");
     assert_eq!(names::misspelled(&db, &Scope::Space(Some(acme)), &t3, &[true]).unwrap().len(), 1);
     assert_eq!(names::misspelled(&db, &Scope::All, &t3, &[true]).unwrap().len(), 1);
 }
@@ -279,11 +279,11 @@ fn searching_a_project_doesnt_leave_the_space() {
     project::assign_space(&db, id_of(&db, &a), Some(acme)).unwrap();
     project::assign_space(&db, id_of(&db, &b), Some(beta)).unwrap();
     let from_beta = Scope::Project { id: id_of(&db, &b), space: Some(beta) };
-    assert_eq!(project::find_in(&db, "beta", &from_beta).unwrap(), id_of(&db, &b), "«beta» encaja solo con el suyo, aunque «app» también con acme");
+    assert_eq!(project::find_in(&db, "beta", &from_beta).unwrap(), id_of(&db, &b), "«beta» only matches its own, though «app» also matches acme");
     let e = project::find_in(&db, "acme-app", &from_beta).unwrap_err().to_string();
     let known = e.split_once("known:").map(|(_, l)| l.to_string()).unwrap_or_default();
-    assert!(known.contains("beta-app") && !known.contains("acme"), "el error no nombra lo de otro cliente: {e}");
-    assert_eq!(project::find_in(&db, "app", &from_beta).unwrap(), id_of(&db, &b), "«app» solo encaja con el suyo");
+    assert!(known.contains("beta-app") && !known.contains("acme"), "the error doesn't name another client's projects: {e}");
+    assert_eq!(project::find_in(&db, "app", &from_beta).unwrap(), id_of(&db, &b), "«app» only matches its own");
     // Not by its folder either.
     assert!(project::find_in(&db, &a, &from_beta).is_err());
     assert_eq!(project::find_in(&db, "acme-app", &Scope::All).unwrap(), id_of(&db, &a));

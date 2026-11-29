@@ -101,9 +101,9 @@ fn trash_returns_the_forgotten_with_its_history() {
     // `restore` without an id shows the same.
     assert!(e.ok("o.db", &["restore"]).contains("Los precios van en céntimos"));
     e.ok("o.db", &["restore", &id[..12]]);
-    let m = e.get("o.db", &id).expect("vuelve");
+    let m = e.get("o.db", &id).expect("comes back");
     assert_eq!(m["content"], "Todos los importes en enteros de céntimos.");
-    assert_eq!(e.json("o.db", &["history", &id]).as_array().unwrap().len(), 1, "con su historial");
+    assert_eq!(e.json("o.db", &["history", &id]).as_array().unwrap().len(), 1, "with its history");
     assert!(e.json("o.db", &["trash"]).as_array().unwrap().is_empty());
     // Through MCP, with no new tool: `update` with restore.
     e.ok("o.db", &["forget", &id, "--yes"]);
@@ -141,27 +141,27 @@ fn export_and_import_rebuild_the_exact_db_and_can_be_repeated() {
     // Verdicts after the trash: on import, the one for a forgotten memory finds its memory.
     assert_eq!(types, ["header", "tombstone", "memory", "memory", "forgotten", "verdict", "end"], "{types:?}");
     assert_eq!(lines[6]["count"], 5);
-    assert_eq!(lines[2]["versions"].as_array().unwrap().len(), 1, "el historial viaja");
-    assert_eq!((lines[5]["reason"].as_str(), lines[5]["author"].as_str()), (Some("JWT replaced the cookie"), Some("agent")), "el veredicto con su motivo y su autor: {}", lines[5]);
+    assert_eq!(lines[2]["versions"].as_array().unwrap().len(), 1, "the history travels");
+    assert_eq!((lines[5]["reason"].as_str(), lines[5]["author"].as_str()), (Some("JWT replaced the cookie"), Some("agent")), "the verdict with its reason and author: {}", lines[5]);
     // Count only: the whole file is checked.
     let d = e.json("o2.db", &["import", f1.to_str().unwrap(), "--dry-run"]);
     assert_eq!((d["file"]["memories"].as_u64(), d["file"]["tombstones"].as_u64(), d["file"]["verdicts"].as_u64(), d["file"]["forgotten"].as_u64()), (Some(2), Some(1), Some(1), Some(1)));
-    assert!(e.get("o2.db", &a).is_none(), "--dry-run no importa nada");
+    assert!(e.get("o2.db", &a).is_none(), "--dry-run imports nothing");
     // Importing into an empty database: the same database.
     let r = e.json("o2.db", &["import", f1.to_str().unwrap()]);
     assert_eq!((r["new"].as_u64(), r["updated"].as_u64(), r["skipped_lines"].as_u64()), (Some(2), Some(0), Some(0)), "{r}");
-    let m = e.get("o2.db", &a).expect("llega con el mismo id");
+    let m = e.get("o2.db", &a).expect("arrives with the same id");
     assert_eq!(m["content"], "La autenticación usaba una cookie de sesión; ver JWT.");
-    assert_eq!(m["created_at"], e.get("o.db", &a).unwrap()["created_at"], "las fechas son las de origen");
+    assert_eq!(m["created_at"], e.get("o.db", &a).unwrap()["created_at"], "the dates are the original ones");
     assert_eq!(e.json("o2.db", &["history", &a]).as_array().unwrap().len(), 1);
-    assert_eq!(e.json("o2.db", &["trash"])[0]["id"], b.as_str(), "la papelera también");
-    assert!(e.get("o2.db", &b).is_none(), "lo olvidado sigue olvidado");
+    assert_eq!(e.json("o2.db", &["trash"])[0]["id"], b.as_str(), "the trash too");
+    assert!(e.get("o2.db", &b).is_none(), "what was forgotten stays forgotten");
     let o = e.omoi("o2.db", &["tool", "search"], Some("{\"query\":\"cookie de sesión\",\"all_projects\":true}"));
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
     let note = v.as_array().unwrap().iter().find(|x| x["id"] == a.as_str()).unwrap()["note"].as_str().unwrap_or("").to_string();
-    assert!(note.starts_with("superseded by") && note.ends_with(": JWT replaced the cookie"), "el veredicto también, con su motivo: {note}");
+    assert!(note.starts_with("superseded by") && note.ends_with(": JWT replaced the cookie"), "the verdict too, with its reason: {note}");
     let rev = e.json("o2.db", &["review", "--all"]);
-    let av = rev.as_array().unwrap().iter().find(|x| x["kind"] == "superseded").expect("sale en review");
+    let av = rev.as_array().unwrap().iter().find(|x| x["kind"] == "superseded").expect("shows up in review");
     assert_eq!((av["reason"].as_str(), av["author"].as_str()), (Some("JWT replaced the cookie"), Some("agent")), "{av}");
     // Exporting the copy gives the same file (minus the header, which carries the time).
     let f2 = e.file("copia2.jsonl");
@@ -203,7 +203,7 @@ fn encrypted_copy_is_only_read_with_the_key() {
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 3);
     assert!(lines[0].contains("\"encrypted\":true"));
-    assert!(!lines[1].contains("token") && serde_json::from_str::<serde_json::Value>(lines[1]).is_err(), "la memoria va cifrada");
+    assert!(!lines[1].contains("token") && serde_json::from_str::<serde_json::Value>(lines[1]).is_err(), "the memory is encrypted");
     let f = e.file("cifrada.jsonl");
     std::fs::write(&f, &text).unwrap();
     // With the key it reads in full; without it, it doesn't.
@@ -290,8 +290,8 @@ fn restoring_a_live_memory_removes_it_from_the_trash() {
     let o = e.omoi("o.db", &["restore", &id], None);
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(!o.status.success() && !err.contains("UNIQUE") && (err.contains("trash") || err.contains("papelera")), "{err}");
-    assert!(e.get("o.db", &id).is_some(), "sigue viva");
-    assert!(!e.ok("o.db", &["trash"]).contains("informes"), "y ya no está en la papelera");
+    assert!(e.get("o.db", &id).is_some(), "still alive");
+    assert!(!e.ok("o.db", &["trash"]).contains("informes"), "and it is no longer in the trash");
 }
 
 // --- What comes after 1.0 (A3 and A6) -----------------------------------------------------------------
@@ -323,7 +323,7 @@ fn parse_lines(text: &str) -> Vec<serde_json::Value> {
 
 /// The line with a given type and id (the memory's, or `memory_id` in verdicts).
 fn line_of<'a>(ls: &'a [serde_json::Value], ty: &str, id: &str) -> &'a serde_json::Value {
-    ls.iter().find(|l| l["type"] == ty && (l["id"] == id || l["memory_id"] == id)).unwrap_or_else(|| panic!("falta {ty} {id}"))
+    ls.iter().find(|l| l["type"] == ty && (l["id"] == id || l["memory_id"] == id)).unwrap_or_else(|| panic!("missing {ty} {id}"))
 }
 
 /// An export from a newer omoi: fields this version doesn't know in every line type, and a line of
@@ -369,7 +369,7 @@ fn a_new_field_survives_export_and_import() {
     for (ty, id) in [("memory", id), ("tombstone", forgotten), ("verdict", id), ("forgotten", in_trash)] {
         assert_eq!(line_of(&ls, ty, id)["futuro"], future, "{ty}: {}", line_of(&ls, ty, id));
     }
-    assert_eq!(line_of(&ls, "forgotten", in_trash)["memory"]["futuro"], future, "y dentro de la memoria de la papelera");
+    assert_eq!(line_of(&ls, "forgotten", in_trash)["memory"]["futuro"], future, "and inside the trashed memory");
 
     // Another round, in another database: the same.
     let f2 = e.file("vuelta.jsonl");
@@ -377,7 +377,7 @@ fn a_new_field_survives_export_and_import() {
     e.ok("o2.db", &["import", f2.to_str().unwrap()]);
     let ls2 = parse_lines(&e.ok("o2.db", &["export", "--all"]));
     for (ty, id) in [("memory", id), ("tombstone", forgotten), ("verdict", id), ("forgotten", in_trash)] {
-        assert_eq!(line_of(&ls2, ty, id)["futuro"], future, "{ty} tras la segunda vuelta");
+        assert_eq!(line_of(&ls2, ty, id)["futuro"], future, "{ty} after the second round trip");
     }
     // And the one in the trash, once restored, comes back with its own.
     e.ok("o2.db", &["restore", in_trash]);
@@ -410,7 +410,7 @@ fn trash_travels_with_its_project_space_and_verdicts() {
     assert!(p["memory"]["project_path"].is_string() && p["memory"].get("project").is_none(), "{p}");
     let s = line_of(&ls, "forgotten", &space_mem);
     assert_eq!((s["memory"]["project_key"].as_str(), s["memory"]["space_key"].as_str()), (Some(""), Some("acme")), "{s}");
-    assert_eq!(line_of(&ls, "verdict", &cookie)["relation"], "superseded", "el veredicto de la que está en la papelera");
+    assert_eq!(line_of(&ls, "verdict", &cookie)["relation"], "superseded", "the verdict of the one in the trash");
 
     // Another machine with nothing: on restore, each in its place, and the superseded one with its verdict.
     let f = e.file("papelera.jsonl");
@@ -420,7 +420,7 @@ fn trash_travels_with_its_project_space_and_verdicts() {
         e.ok("o2.db", &["restore", id]);
     }
     let m = e.get("o2.db", &space_mem).unwrap();
-    assert_eq!((m["space"].as_str(), m["project"].as_str()), (Some("acme"), Some("")), "de espacio, no global: {m}");
+    assert_eq!((m["space"].as_str(), m["project"].as_str()), (Some("acme"), Some("")), "space-scoped, not global: {m}");
     let m = e.get("o2.db", &cookie).unwrap();
     assert_eq!((m["project_key"].as_str(), m["space"].as_str()), (Some(key.as_str()), Some("acme")), "{m}");
     let rev = e.json("o2.db", &["review", "--all"]);

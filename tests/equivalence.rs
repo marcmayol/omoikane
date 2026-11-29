@@ -28,12 +28,12 @@ fn int8_model() -> Option<PathBuf> {
 #[test]
 fn ids_and_vectors_same_as_reference() {
     let Some(int8) = int8_model() else {
-        eprintln!("SALTADO: no está el modelo int8 (ver la cabecera de tests/equivalence.rs)");
+        eprintln!("SKIPPED: the int8 model is not there (see the header of tests/equivalence.rs)");
         return;
     };
     let dest = common::TempDir::new("equivalencia");
-    compile(&int8, &dest).expect("compilar");
-    let compiled = Model::open(&dest).expect("abrir");
+    compile(&int8, &dest).expect("compile");
+    let compiled = Model::open(&dest).expect("open");
 
     let corpus = include_str!("corpus.txt");
     let sentences: Vec<String> = corpus
@@ -42,7 +42,7 @@ fn ids_and_vectors_same_as_reference() {
         .map(String::from)
         .chain(SPECIAL.iter().map(|s| s.to_string()))
         .collect();
-    assert!(sentences.len() > 1800, "corpus demasiado corto: {}", sentences.len());
+    assert!(sentences.len() > 1800, "corpus too short: {}", sentences.len());
 
     let reference = tokenizers::Tokenizer::from_file(int8.join("tokenizer.json")).expect("tokenizer");
     let mut different = Vec::new();
@@ -53,7 +53,7 @@ fn ids_and_vectors_same_as_reference() {
             different.push(s.clone());
         }
     }
-    assert!(different.is_empty(), "{} frases con ids distintos, p. ej. {:?}", different.len(), &different[..different.len().min(3)]);
+    assert!(different.is_empty(), "{} sentences with different ids, e.g. {:?}", different.len(), &different[..different.len().min(3)]);
 
     let original = model2vec_rs::model::StaticModel::from_pretrained(&int8, None, None, None).expect("model2vec-rs");
     let a = original.encode_with_args(&sentences, None, 512);
@@ -64,6 +64,6 @@ fn ids_and_vectors_same_as_reference() {
             continue;
         }
         let c: f32 = va.iter().zip(&vb).map(|(x, y)| x * y).sum();
-        assert!(c >= 0.9999, "coseno {c} en {s:?}");
+        assert!(c >= 0.9999, "cosine {c} on {s:?}");
     }
 }

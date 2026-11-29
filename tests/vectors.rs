@@ -46,17 +46,17 @@ fn model() -> Option<WithModel> {
         .or_else(|| std::env::home_dir().map(|h| h.join(".omoikane/models/potion-multilingual-128M-int8")))
         .filter(|d| d.join("model.safetensors").exists());
     let Some(int8) = int8 else {
-        eprintln!("SALTADO: no está el modelo int8 (ver la cabecera de tests/equivalence.rs)");
+        eprintln!("SKIPPED: the int8 model is not there (see the header of tests/equivalence.rs)");
         return None;
     };
     let mut c = COMPILED.lock().unwrap_or_else(|e| e.into_inner());
     if c.is_none() {
         let dir = common::TempDir::new("test-modelo");
-        compile(&int8, &dir.join("modelo-test")).expect("compilar");
+        compile(&int8, &dir.join("modelo-test")).expect("compile");
         *c = Some((dir, 0));
     }
     let (dir, uses) = c.as_mut().unwrap();
-    let m = Model::open(&dir.join("modelo-test")).expect("abrir");
+    let m = Model::open(&dir.join("modelo-test")).expect("open");
     *uses += 1;
     Some(WithModel(Some(m)))
 }
@@ -111,7 +111,7 @@ fn the_vector_is_the_new_texts() {
     let c = Changes { content: Some("La tortilla lleva cebolla.".into()), ..Default::default() };
     memory::update(&mut db, &a.id, c, Some(&m)).unwrap();
     let p = vectors::similar(&db, &m, &vectors::text("Puerto", "La tortilla lleva cebolla."), None, None, -1.0, 1).unwrap();
-    assert!(p[0].1 > 0.999, "similitud {}", p[0].1);
+    assert!(p[0].1 > 0.999, "similarity {}", p[0].1);
 }
 
 #[test]
@@ -176,9 +176,9 @@ fn duplicate_threshold() {
             false_positives.push(format!("{s:.3} «{}» / «{b}»", mem.title));
         }
     }
-    eprintln!("duplicados detectados: {hits} de {duplicates}");
-    assert!(false_positives.is_empty(), "falsos positivos: {false_positives:?}");
-    assert!(hits * 3 >= duplicates, "solo {hits} de {duplicates} duplicados");
+    eprintln!("duplicates detected: {hits} of {duplicates}");
+    assert!(false_positives.is_empty(), "false positives: {false_positives:?}");
+    assert!(hits * 3 >= duplicates, "only {hits} of {duplicates} duplicates");
 }
 
 /// Search with tests/searches.tsv doesn't get worse: with a model at least as well as without it, and
@@ -214,9 +214,9 @@ fn search_quality() {
     let (without, noise_without) = measure(None);
     let (with, noise_with) = measure(Some(&m));
     // The vector only rescues: it can never take hits away from the words nor add noise.
-    assert!(with >= without, "con modelo {with}, sin modelo {without}");
+    assert!(with >= without, "with model {with}, without model {without}");
     assert_eq!(noise_without, 0);
-    assert_eq!(noise_with, 0, "{noise_with} consultas sin respuesta devuelven algo");
+    assert_eq!(noise_with, 0, "{noise_with} queries with no answer return something");
     // What comes up by words also carries its similarity.
     let r = search::search(&mut db, "el token caduca antes de tiempo", &o, Some(&m)).unwrap();
     assert_eq!(keys[&r[0].memory.id], "auth");
@@ -276,7 +276,7 @@ fn duplicates_among_trade_memories() {
     let new_id = memory::save(&mut db, trade_memory("android", t, c), Some(&m)).unwrap().id;
     memory::save(&mut db, trade_memory("web", t, c), Some(&m)).unwrap();
     let pairs = omoikane::review::trade_duplicates(&db, &Scope::All).unwrap();
-    assert_eq!(pairs.len(), 1, "solo las del mismo oficio: {pairs:?}");
+    assert_eq!(pairs.len(), 1, "only those of the same trade: {pairs:?}");
     assert_eq!((pairs[0].0.as_str(), pairs[0].1.as_str()), (new_id.as_str(), old.as_str()));
     let warnings = omoikane::review::notices(&db, &Scope::All).unwrap();
     let a: Vec<_> = warnings.iter().filter(|a| a.kind == omoikane::review::TRADE_DUPLICATE).collect();

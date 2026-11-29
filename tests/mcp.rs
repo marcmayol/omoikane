@@ -128,7 +128,7 @@ async fn the_tools_end_to_end() {
 #[tokio::test]
 async fn with_model_warns_about_duplicates() {
     let Some(p) = Fixture::new("duplicados", true) else {
-        eprintln!("SALTADO: no está el modelo int8");
+        eprintln!("SKIPPED: the int8 model is not there");
         return;
     };
     let c = p.client().await;

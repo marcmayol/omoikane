@@ -50,7 +50,7 @@ const TEXTS: [&str; 12] = [
 fn engine_and_tokenizer() {
     let dir = common::TempDir::new("motor");
     let Some(m) = compact(&dir) else {
-        eprintln!("motor: falta OMOIKANE_SEMANTIC_MODEL (EmbeddingGemma); se salta");
+        eprintln!("engine: OMOIKANE_SEMANTIC_MODEL (EmbeddingGemma) not set; skipped");
         return;
     };
     let long = "La memoria de un agente tiene que crecer sin volverse lenta. ".repeat(80); // ~900 tokens
@@ -83,8 +83,8 @@ fn engine_and_tokenizer() {
         let kind = kinds[i % 2];
         let (c, r, g) = (candle.vector(t, kind).unwrap(), fast.vector(t, kind).unwrap(), generic.vector(t, kind).unwrap());
         assert_eq!(r.len(), omoikane::gemma::DIM);
-        assert!(cosine(&c, &r) > 0.9999, "rápido {t:?}: {}", cosine(&c, &r));
-        assert!(cosine(&c, &g) > 0.9999, "genérico {t:?}: {}", cosine(&c, &g));
+        assert!(cosine(&c, &r) > 0.9999, "fast {t:?}: {}", cosine(&c, &r));
+        assert!(cosine(&c, &g) > 0.9999, "generic {t:?}: {}", cosine(&c, &g));
         singles.push(r);
     }
     // In batches, the same as one at a time (bit for bit on the same path).

@@ -21,13 +21,13 @@ const NEW: &str = env!("CARGO_BIN_EXE_omoi");
 /// 1.0.0: with another binary the test would prove nothing.
 fn binary_10() -> Option<PathBuf> {
     let Some(r) = std::env::var_os("OMOIKANE_COMPAT_BIN").filter(|r| !r.is_empty()) else {
-        eprintln!("compat: falta OMOIKANE_COMPAT_BIN (la ruta a un omoi 1.0.0); se salta");
+        eprintln!("compat: OMOIKANE_COMPAT_BIN (the path to an omoi 1.0.0) is missing; skipping");
         return None;
     };
     let r = PathBuf::from(r);
     let o = Command::new(&r).arg("--version").output().unwrap_or_else(|e| panic!("OMOIKANE_COMPAT_BIN={}: {e}", r.display()));
     let v = String::from_utf8_lossy(&o.stdout);
-    assert_eq!(v.trim(), "omoi 1.0.0", "OMOIKANE_COMPAT_BIN={} no es la 1.0.0", r.display());
+    assert_eq!(v.trim(), "omoi 1.0.0", "OMOIKANE_COMPAT_BIN={} is not 1.0.0", r.display());
     Some(r)
 }
 
@@ -198,7 +198,7 @@ impl Machine {
     /// The same from a folder (a project's: that way this machine knows it).
     fn sync_in(&self, cwd: &Path) -> serde_json::Value {
         let r = self.json_in(cwd, &["sync"]);
-        assert_eq!(r["ilegibles"].as_u64(), Some(0), "{}: nada ilegible entre versiones: {r}", self.who());
+        assert_eq!(r["ilegibles"].as_u64(), Some(0), "{}: nothing unreadable between versions: {r}", self.who());
         r
     }
 
@@ -293,13 +293,13 @@ fn v10_steps_away(p: &Harness, old: &Machine, key: &[u8]) -> bool {
     if m <= 1 {
         return false;
     }
-    eprintln!("compat: el commit pide min_reader {m}: la 1.0 no debe tocar el repositorio");
+    eprintln!("compat: the commit asks for min_reader {m}: 1.0 must not touch the repository");
     let commits = p.commits();
     old.save(&old.dir, "fact", "No debe subir", "Nada.", &["--global"]);
     let o = old.omoi_in(&old.dir, &["sync"]);
     assert!(!o.status.success());
     assert!(String::from_utf8_lossy(&o.stderr).contains("needs a newer version of omoi"), "{}", String::from_utf8_lossy(&o.stderr));
-    assert_eq!(p.commits(), commits, "no escribe nada en él");
+    assert_eq!(p.commits(), commits, "writes nothing to it");
     true
 }
 
@@ -318,18 +318,18 @@ fn from_one_machine_to_another(from: &Machine, to: &Machine) {
     let forgotten = from.save(&from.dir, "fact", &format!("El puerto de pagos, de {q}"), "Escucha en el 8080.", &["--global"]);
     from.sync_in(&pd);
     to.sync_in(&pa);
-    assert!(to.get(&forgotten).is_some(), "{}: llega de {q}", to.who());
+    assert!(to.get(&forgotten).is_some(), "{}: arrives from {q}", to.who());
     from.ok(&["forget", &forgotten, "--yes"]);
     from.sync_in(&pd);
     to.sync_in(&pa);
 
     // The memories, in this machine's project folder and with their history.
-    let m = to.get(&cookie).unwrap_or_else(|| panic!("{}: falta la memoria de {q}", to.who()));
+    let m = to.get(&cookie).unwrap_or_else(|| panic!("{}: the memory from {q} is missing", to.who()));
     assert_eq!(m["content"], "La autenticación usaba una cookie de sesión; ver JWT.");
     let path_a = pa.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
-    assert_eq!(m["project"].as_str(), Some(path_a.as_str()), "en la carpeta de {}: {m}", to.who());
+    assert_eq!(m["project"].as_str(), Some(path_a.as_str()), "in the folder of {}: {m}", to.who());
     let h = to.json_in(&pa, &["history", &cookie]);
-    assert_eq!(h.as_array().unwrap().len(), 1, "{}: el historial viaja: {h}", to.who());
+    assert_eq!(h.as_array().unwrap().len(), 1, "{}: the history travels: {h}", to.who());
     // The verdict, with its reason and its author.
     let rev = to.json_in(&pa, &["review", "--all"]);
     let av = rev
@@ -337,17 +337,17 @@ fn from_one_machine_to_another(from: &Machine, to: &Machine) {
         .unwrap()
         .iter()
         .find(|x| x["kind"] == "superseded" && x["memory_id"] == cookie.as_str())
-        .unwrap_or_else(|| panic!("{}: falta el veredicto de {q}: {rev}", to.who()));
+        .unwrap_or_else(|| panic!("{}: the verdict from {q} is missing: {rev}", to.who()));
     assert_eq!((av["other_id"].as_str(), av["reason"].as_str(), av["author"].as_str()), (Some(jwt.as_str()), Some("JWT replaced the cookie"), Some(person(from))), "{av}");
     // The forget arrives; what was forgotten is recovered from the other machine and comes back.
-    assert!(to.get(&forgotten).is_none(), "{}: el olvido de {q} llega", to.who());
-    assert!(to.ok(&["sync", "restore"]).contains("El puerto de pagos"), "{}: en la papelera de la sync", to.who());
+    assert!(to.get(&forgotten).is_none(), "{}: the forget from {q} arrives", to.who());
+    assert!(to.ok(&["sync", "restore"]).contains("El puerto de pagos"), "{}: in the sync trash", to.who());
     to.ok(&["sync", "restore", &forgotten]);
     assert_eq!(to.get(&forgotten).unwrap()["content"], "Escucha en el 8080.");
     to.sync_in(&pa);
     from.sync_in(&pd);
-    assert!(from.get(&forgotten).is_some(), "{q}: la recuperada en {} vuelve", to.who());
-    assert!(!from.ok(&["trash"]).contains("El puerto de pagos"), "{q}: y sale de su papelera");
+    assert!(from.get(&forgotten).is_some(), "{q}: the one recovered on {} comes back", to.who());
+    assert!(!from.ok(&["trash"]).contains("El puerto de pagos"), "{q}: and leaves its trash");
 }
 
 fn round_trip(bin_a: &Path, bin_b: &Path, name: &str) {
@@ -392,22 +392,22 @@ fn spaces_and_rotation(bin_a: &Path, bin_b: &Path, name: &str) {
     let general = a.save(&a.dir, "fact", "Mi editor es Helix", "Con el tema por defecto.", &["--global"]);
     a.sync();
     b.sync();
-    assert_eq!(b.get(&acme_one).unwrap_or_else(|| panic!("{}: falta la de acme", b.who()))["space"], "acme");
-    assert_eq!(b.get(&project_one).unwrap_or_else(|| panic!("{}: falta la del proyecto de acme", b.who()))["space"], "acme");
+    assert_eq!(b.get(&acme_one).unwrap_or_else(|| panic!("{}: the acme one is missing", b.who()))["space"], "acme");
+    assert_eq!(b.get(&project_one).unwrap_or_else(|| panic!("{}: the one from the acme project is missing", b.who()))["space"], "acme");
     assert!(b.get(&general).is_some());
     // In acme's repository, only acme's stuff.
     let acme_key = key_from_code(&code);
     let lines = p.lines_of(&acme);
     assert!(!lines.is_empty());
     for l in lines {
-        let j = decrypt_line(&acme_key, &l).unwrap_or_else(|| panic!("una línea de acme que no abre su clave: {l}"));
+        let j = decrypt_line(&acme_key, &l).unwrap_or_else(|| panic!("an acme line its key does not open: {l}"));
         assert_eq!(j["space_key"], "acme", "{j}");
     }
     // What B writes in acme comes back to A through acme's.
     let from_b = b.save(&b.dir, "gotcha", "La VPN de Acme corta a la hora", "Volver a entrar.", &["--space=acme"]);
     b.sync();
     a.sync();
-    assert_eq!(a.get(&from_b).unwrap_or_else(|| panic!("{}: falta la de {}", a.who(), b.who()))["space"], "acme");
+    assert_eq!(a.get(&from_b).unwrap_or_else(|| panic!("{}: the one from {} is missing", a.who(), b.who()))["space"], "acme");
 
     // A rotates the general key: B, with the old one, does not read the new stuff until it joins with the new code.
     let r = a.json_in(&a.dir, &["sync", "rotate", "--yes"]);
@@ -419,11 +419,11 @@ fn spaces_and_rotation(bin_a: &Path, bin_b: &Path, name: &str) {
     assert!(b.get(&after_rotating).is_none() && r["ilegibles"].as_u64().unwrap() > 0, "{}: {r}", b.who());
     assert!(b.ok(&["sync", "status"]).contains("key has changed"));
     b.ok(&["sync", "join", &new_code, "--yes"]);
-    assert!(b.get(&after_rotating).is_some(), "{}: con la clave nueva", b.who());
+    assert!(b.get(&after_rotating).is_some(), "{}: with the new key", b.who());
     let from_b = b.save(&b.dir, "fact", "Atlas se duerme a los 20 minutos", "Wake-on-lan.", &["--global"]);
     b.sync();
     a.sync();
-    assert!(a.get(&from_b).is_some(), "{}: lo de {} tras rotar", a.who(), b.who());
+    assert!(a.get(&from_b).is_some(), "{}: what {} wrote after rotating", a.who(), b.who());
 
     // B rotates acme's, and A does what B did.
     let r = b.json_in(&b.dir, &["sync", "rotate", "--space", "acme", "--yes"]);
@@ -434,7 +434,7 @@ fn spaces_and_rotation(bin_a: &Path, bin_b: &Path, name: &str) {
     let r = a.json_in(&a.dir, &["sync"]);
     assert!(a.get(&after_rotating).is_none(), "{}: {r}", a.who());
     a.ok(&["sync", "join", &new_acme_code, "--yes"]);
-    assert_eq!(a.get(&after_rotating).unwrap_or_else(|| panic!("{}: con la clave nueva de acme", a.who()))["space"], "acme");
+    assert_eq!(a.get(&after_rotating).unwrap_or_else(|| panic!("{}: with the new acme key", a.who()))["space"], "acme");
     a.sync();
     b.sync();
 }
@@ -497,7 +497,7 @@ fn what_a_1x_writes_passes_through_10_without_loss() {
     p.push_by_hand("global/m-futuro.jsonl", &file);
 
     let r = old.sync();
-    assert_eq!((r["nuevas"].as_u64(), r["de_version_nueva"].as_u64()), (Some(2), Some(2)), "la de la 1.x y la de A: {r}");
+    assert_eq!((r["nuevas"].as_u64(), r["de_version_nueva"].as_u64()), (Some(2), Some(2)), "the one from 1.x and the one from A: {r}");
     assert!(old.get(id).is_some());
     let old_machine = r["equipo"].as_str().unwrap().to_string();
     assert!(old.ok(&["sync", "status"]).contains("from a newer version"));
@@ -522,7 +522,7 @@ fn what_a_1x_writes_passes_through_10_without_loss() {
 
     // The commit receives it changed and with the field.
     c.sync();
-    assert_eq!(c.get(id).expect("llega al commit")["content"], "Cambiada por la 1.0.");
+    assert_eq!(c.get(id).expect("reaches the commit")["content"], "Cambiada por la 1.0.");
     let stored: String = c.db().query_row("SELECT extra FROM memory WHERE id = ?1", [id], |f| f.get(0)).unwrap();
     assert_eq!(serde_json::from_str::<serde_json::Value>(&stored).unwrap()["futuro"], future);
 }
@@ -601,7 +601,7 @@ fn verification_and_provenance_pass_through_10() {
     a.sync();
     let m = a.get(&id).unwrap();
     assert_eq!(m["content"], "Cambiado por la 1.0.");
-    assert!(m.get("verified").is_none(), "la 1.0 cambió el texto que se verificó: {m}");
+    assert!(m.get("verified").is_none(), "1.0 changed the text that was verified: {m}");
     assert_eq!(m["provenance"]["session"], "s-compat", "{m}");
 }
 
@@ -647,14 +647,14 @@ fn v10_opens_the_commits_database() {
         (v, l.and_then(|l| l.trim().parse::<i64>().ok()).unwrap_or(v))
     };
     if reader > 10 {
-        eprintln!("compat: el commit pide lector_minimo {reader}: la 1.0 no debe abrir la base");
+        eprintln!("compat: the commit asks for lector_minimo {reader}: 1.0 must not open the database");
         let before = db_files(&new.dir, "o.db");
         let o = old.omoi_in(&old.dir, &["get", &id]);
         assert!(!o.status.success());
         assert!(String::from_utf8_lossy(&o.stderr).contains("newer omoi"), "{}", String::from_utf8_lossy(&o.stderr));
-        assert_eq!(db_files(&new.dir, "o.db"), before, "sin tocarla");
+        assert_eq!(db_files(&new.dir, "o.db"), before, "without touching it");
     } else {
-        let m = old.get(&id).expect("la 1.0 la lee");
+        let m = old.get(&id).expect("1.0 reads it");
         assert_eq!(m["content"], "Todos los importes en enteros de céntimos.");
         assert_eq!(old.json_in(&project, &["history", &id]).as_array().unwrap().len(), 1);
         let s = old.json_in(&project, &["search", "céntimos"]);
@@ -673,9 +673,9 @@ fn v10_opens_the_commits_database() {
             q.query_map([&id], |f| f.get(0)).unwrap().map(Result::unwrap).collect()
         };
         assert_eq!(extras, vec!["{}".to_string(), "{}".to_string()]);
-        assert_eq!(version_of(&new.db()), version, "la 1.0 no le baja el esquema");
+        assert_eq!(version_of(&new.db()), version, "1.0 does not lower its schema");
         // And the commit keeps working with it.
-        assert_eq!(new.get(&from_10).expect("el commit ve lo de la 1.0")["content"], "En la base del commit.");
+        assert_eq!(new.get(&from_10).expect("the commit sees what 1.0 wrote")["content"], "En la base del commit.");
         assert_eq!(new.get(&id).unwrap()["pinned"], true);
         new.ok(&["restore", &forgotten]);
     }
@@ -696,15 +696,15 @@ fn v10_opens_the_commits_database() {
     }
     let with_future = |args: &[&str]| old.command(&old.dir).env("OMOIKANE_DB", &future).args(args).stdin(Stdio::null()).output().unwrap();
     let o = with_future(&["--json", "remember", "-k", "fact", "-t", "En una base futura", "--global", "La 1.0 escribe en ella."]);
-    assert!(o.status.success(), "la 1.0 abre una base que solo añade: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success(), "1.0 opens a database that only adds: {}", String::from_utf8_lossy(&o.stderr));
     let o = with_future(&["--json", "get", &global]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     {
         let db = rusqlite::Connection::open(&future).unwrap();
-        assert_eq!(version_of(&db), future_schema, "no le baja el esquema");
+        assert_eq!(version_of(&db), future_schema, "does not lower its schema");
         assert_eq!(db.query_row("SELECT count(*) FROM futura", [], |f| f.get::<_, i64>(0)).unwrap(), 1);
         let (all, with_value): (i64, i64) = db.query_row("SELECT count(*), count(*) FILTER (WHERE futura = 'x') FROM memory", [], |f| Ok((f.get(0)?, f.get(1)?))).unwrap();
-        assert_eq!(all, with_value, "la columna nueva sigue, con su valor por defecto");
+        assert_eq!(all, with_value, "the new column stays, with its default value");
         // And another that breaks: readable only from a schema 1.0 does not know.
         db.execute_batch(&format!("PRAGMA user_version = {0}; UPDATE meta SET v = '{0}' WHERE k = 'lector_minimo';", future_schema + 1)).unwrap();
     }
@@ -713,7 +713,7 @@ fn v10_opens_the_commits_database() {
     assert!(!o.status.success());
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("newer omoi") && err.contains("update omoi"), "{err}");
-    assert_eq!(db_files(&p.dir.join("pc"), "futura.db"), before, "sin tocarla");
+    assert_eq!(db_files(&p.dir.join("pc"), "futura.db"), before, "without touching it");
 }
 
 // --- omoi export / omoi import ------------------------------------------------------------------------
@@ -767,11 +767,11 @@ fn backup_from_one_to_another(p: &Harness, from: &Machine, to: &Machine, cwd: &P
     let version = header["version"].as_u64().unwrap();
     if version > 2 && !to.is_the_commit() {
         // The commit has raised the format: 1.0 must refuse and import nothing.
-        eprintln!("compat: el commit exporta el formato {version}: la 1.0 no debe importarlo");
+        eprintln!("compat: the commit exports format {version}: 1.0 must not import it");
         let o = to.omoi_in(cwd, &["import", file.to_str().unwrap()]);
         assert!(!o.status.success());
         assert!(String::from_utf8_lossy(&o.stderr).contains("comes from a newer omoi"), "{}", String::from_utf8_lossy(&o.stderr));
-        assert!(body(&to.ok_in(cwd, &["export", "--all"])).is_empty(), "{}: no mete nada", to.who());
+        assert!(body(&to.ok_in(cwd, &["export", "--all"])).is_empty(), "{}: imports nothing", to.who());
         return;
     }
     let r = to.json_in(cwd, &["import", file.to_str().unwrap()]);
@@ -781,7 +781,7 @@ fn backup_from_one_to_another(p: &Harness, from: &Machine, to: &Machine, cwd: &P
     let (before, after) = (body(&text), body(&String::from_utf8(o.stdout).unwrap()));
     assert_eq!(before.len(), after.len(), "{} → {}: {before:#?}\n{after:#?}", from.who(), to.who());
     for l in &before {
-        assert!(after.iter().any(|d| contained(l, d)), "{} → {}: se pierde {l:#}\nen {after:#?}", from.who(), to.who());
+        assert!(after.iter().any(|d| contained(l, d)), "{} → {}: {l:#} is lost\nin {after:#?}", from.who(), to.who());
     }
     let r = to.json_in(cwd, &["import", file.to_str().unwrap()]);
     assert_eq!((r["new"].as_u64(), r["updated"].as_u64(), r["forgotten"].as_u64()), (Some(0), Some(0), Some(0)), "{}: {r}", to.who());

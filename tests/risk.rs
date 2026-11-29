@@ -65,7 +65,7 @@ fn project(name: &str) -> (common::TempDir, Connection, String, i64) {
 #[test]
 fn one_line_with_what_changes_together() {
     let (_d, mut db, repo, _) = project("linea");
-    let t = recall::on_prompt(&mut db, &repo, &entry("s1", "arregla el fallo en sync.rs"), None).unwrap().expect("la historia");
+    let t = recall::on_prompt(&mut db, &repo, &entry("s1", "arregla el fallo en sync.rs"), None).unwrap().expect("the history");
     assert!(t.starts_with("<omoikane>") && t.ends_with("</omoikane>"), "{t}");
     assert!(
         t.contains(
@@ -110,7 +110,7 @@ fn no_file_in_message_skips_the_diary() {
     let t = recall::on_prompt(&mut db, &repo, &entry("s1", "qué tal ha ido la sincronización de ayer"), None).unwrap().unwrap_or_default();
     assert!(!t.contains("History of"), "{t}");
     let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'diary_hint')", [], |f| f.get(0)).unwrap();
-    assert!(!exists, "sin nada que decir no se crea la tabla");
+    assert!(!exists, "with nothing to say the table is not created");
     // With no diary (new database), nothing either: not even an error.
     let d2 = dir("vacia");
     let repo2 = omoikane::project::of_dir(&d2.join("repo")).unwrap();
@@ -155,8 +155,8 @@ fn by_name_only_the_busiest() {
 fn if_history_fails_recall_goes_on() {
     let (_d, mut db, repo, _) = project("falla");
     db.execute_batch("CREATE TABLE diary_hint (otra TEXT)").unwrap();
-    assert!(risk::on_prompt(&db, &repo, "s1", "mira src/sync.rs").is_err(), "la tabla rota hace fallar el historial");
-    let t = recall::on_prompt(&mut db, &repo, &entry("s1", "mira src/sync.rs"), None).unwrap().expect("las memorias siguen llegando");
+    assert!(risk::on_prompt(&db, &repo, "s1", "mira src/sync.rs").is_err(), "the broken table makes the history fail");
+    let t = recall::on_prompt(&mut db, &repo, &entry("s1", "mira src/sync.rs"), None).unwrap().expect("the memories still arrive");
     assert!(t.contains("El push de sync pierde el orden"), "{t}");
     assert!(!t.contains("History of"), "{t}");
     assert!(recall::on_session_start(&mut db, &repo, &entry("s2", "")).unwrap().is_some());

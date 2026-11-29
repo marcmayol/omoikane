@@ -71,7 +71,7 @@ fn screen(e: &mut State, width: u16, height: u16) -> String {
 
 fn assert_no_others(what: &str, text: &str) {
     for x in ["Globex", "globex", "Idea de blog"] {
-        assert!(!text.contains(x), "{what} enseña «{x}» desde acme:\n{text}");
+        assert!(!text.contains(x), "{what} shows «{x}» from acme:\n{text}");
     }
 }
 
@@ -86,17 +86,17 @@ fn other_client_not_visible_from_a_client_in_tui() {
     e.load(&mut db, None).unwrap();
     let t = titles(&e);
     assert!(t.contains(&"Acme usa Postgres".into()) && t.contains(&"Respuestas cortas".into()) && t.contains(&"Acme: norma del cliente".into()), "{t:?}");
-    assert!(!t.contains(&"Acme web en Astro".into()), "solo este proyecto: {t:?}");
-    assert_no_others("la lista", &t.join("\n"));
+    assert!(!t.contains(&"Acme web en Astro".into()), "only this project: {t:?}");
+    assert_no_others("the list", &t.join("\n"));
 
     // «All» from an Acme project is all of Acme, never everything (before 1.9 it was `Scope::All`).
     press(&mut e, &mut db, KeyCode::Char('a'));
     let t = titles(&e);
     assert!(t.contains(&"Acme web en Astro".into()), "{t:?}");
-    assert_no_others("«todos»", &t.join("\n"));
+    assert_no_others("«all»", &t.join("\n"));
     let p = screen(&mut e, 120, 40);
     assert!(p.contains("Acme"), "{p}");
-    assert_no_others("la pantalla", &p);
+    assert_no_others("the screen", &p);
     // The same when started with `--all`.
     let mut all_view = State::new("/acme-api".into());
     all_view.all = true;
@@ -108,16 +108,16 @@ fn other_client_not_visible_from_a_client_in_tui() {
     assert_eq!(e.space_filters(&db).unwrap().len(), 1);
     press(&mut e, &mut db, KeyCode::Char('e'));
     assert!(e.space.is_some());
-    assert_no_others("el filtro", &titles(&e).join("\n"));
+    assert_no_others("the filter", &titles(&e).join("\n"));
     press(&mut e, &mut db, KeyCode::Char('e'));
-    assert!(e.space.is_none(), "tras el único filtro, sin filtro");
+    assert!(e.space.is_none(), "after the only filter, no filter");
 
     // The trash: only what was forgotten in Acme.
     press(&mut e, &mut db, KeyCode::Char('t'));
     assert_eq!(e.view, View::Trash);
     let t: Vec<&str> = e.trash.iter().map(|o| o.forgotten.title.as_str()).collect();
     assert_eq!(t, ["Acme web: tirar"]);
-    assert_no_others("la papelera", &screen(&mut e, 120, 40));
+    assert_no_others("the trash", &screen(&mut e, 120, 40));
 
     // Globex's ones are not restored or deleted even with their id.
     let globex = forgotten_id(&db, "Globex: tirar");
@@ -147,7 +147,7 @@ fn project_without_space_sees_no_client() {
     assert!(!t.contains("Acme") && !t.contains("Globex"), "{t}");
     assert!(e.spaces.is_empty());
     press(&mut e, &mut db, KeyCode::Char('t'));
-    assert!(e.trash.is_empty(), "lo olvidado de los clientes no sale");
+    assert!(e.trash.is_empty(), "what was forgotten from clients doesn't show");
 }
 
 #[test]
@@ -158,21 +158,21 @@ fn user_folder_filters_by_space() {
     e.load(&mut db, None).unwrap();
     assert!(e.sees_all);
     assert_eq!(e.memories.len(), 6, "{:?}", titles(&e));
-    assert_eq!(e.space_filters(&db).unwrap().len(), 3, "acme, globex y sin espacio");
+    assert_eq!(e.space_filters(&db).unwrap().len(), 3, "acme, globex and no space");
 
     press(&mut e, &mut db, KeyCode::Char('e'));
     let t = titles(&e).join("\n");
     assert!(t.contains("Acme usa Postgres") && t.contains("Acme web en Astro") && t.contains("Respuestas cortas"), "{t}");
     assert!(!t.contains("Globex") && !t.contains("Idea de blog"), "{t}");
     let p = screen(&mut e, 120, 40);
-    assert!(p.contains("◇Acme"), "la memoria del espacio lleva su marca:\n{p}");
+    assert!(p.contains("◇Acme"), "the space memory carries its mark:\n{p}");
 
     press(&mut e, &mut db, KeyCode::Char('e'));
     let t = titles(&e).join("\n");
     assert!(t.contains("Globex es Flutter") && !t.contains("Acme") && !t.contains("Idea de blog"), "{t}");
     press(&mut e, &mut db, KeyCode::Char('t'));
     let t: Vec<&str> = e.trash.iter().map(|o| o.forgotten.title.as_str()).collect();
-    assert_eq!(t, ["Globex: tirar"], "la papelera con el filtro de Globex");
+    assert_eq!(t, ["Globex: tirar"], "the trash with the Globex filter");
     press(&mut e, &mut db, KeyCode::Esc);
 
     press(&mut e, &mut db, KeyCode::Char('e'));
@@ -182,7 +182,7 @@ fn user_folder_filters_by_space() {
     assert!(e.space.is_none());
     assert_eq!(e.memories.len(), 6);
     press(&mut e, &mut db, KeyCode::Char('t'));
-    assert_eq!(e.trash.len(), 2, "sin filtro, toda la papelera");
+    assert_eq!(e.trash.len(), 2, "no filter, the whole trash");
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn restore_and_purge_from_trash() {
     press(&mut e, &mut db, KeyCode::Char('s'));
     assert!(e.trash.is_empty());
     assert!(memory::trash(&db).unwrap().iter().all(|o| o.title != "Acme web: tirar"));
-    assert!(memory::trash(&db).unwrap().iter().any(|o| o.title == "Globex: tirar"), "lo de Globex sigue");
+    assert!(memory::trash(&db).unwrap().iter().any(|o| o.title == "Globex: tirar"), "Globex's stays");
 }
 
 /// The new screens fit in 80×24, in 120×40 and in a small terminal. With `--nocapture` they are shown.
@@ -229,7 +229,7 @@ fn screens_fit_small_terminals() {
         let list = screen(&mut e, width, height);
         e.view = View::Trash;
         let trash = screen(&mut e, width, height);
-        println!("--- lista {width}x{height} ---\n{list}\n--- papelera {width}x{height} ---\n{trash}");
+        println!("--- list {width}x{height} ---\n{list}\n--- trash {width}x{height} ---\n{trash}");
         if width >= 80 {
             // The whole help, even if it takes two rows, and the space column.
             assert!(list.contains("q salir") || list.contains("q quit"), "{list}");
@@ -244,7 +244,7 @@ fn screens_fit_small_terminals() {
     e.trash_list.select(Some(0));
     press(&mut e, &mut db, KeyCode::Char('x'));
     let confirm = screen(&mut e, 80, 24);
-    println!("--- borrar del todo 80x24 ---\n{confirm}");
+    println!("--- delete for good 80x24 ---\n{confirm}");
     assert!(confirm.contains("s / n") || confirm.contains("y / n"), "{confirm}");
 }
 
@@ -256,7 +256,7 @@ fn cli_trash_does_not_show_other_client() {
     let (from_acme, sees_all) = omoikane::http::trash_from(&b.db, "/acme-web").unwrap();
     assert!(!sees_all);
     let t: Vec<&str> = from_acme.iter().map(|o| o.title.as_str()).collect();
-    assert_eq!(t, vec!["Acme web: tirar"], "desde acme: {t:?}");
+    assert_eq!(t, vec!["Acme web: tirar"], "from acme: {t:?}");
     let (from_home, sees_all) = omoikane::http::trash_from(&b.db, &home()).unwrap();
     assert!(sees_all);
     assert_eq!(from_home.len(), 2);

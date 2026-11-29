@@ -121,7 +121,7 @@ fn on_start_blocking_ones_are_marked() {
     let mut db = db::open(&f.dir.join("o.db")).unwrap();
     let e = HookInput { session_id: "s1".into(), ..Default::default() };
     let t = recall::on_session_start(&mut db, &f.acme, &e).unwrap().unwrap();
-    let (_, rest) = t.split_once("Decisions waiting for the user").expect("la sección");
+    let (_, rest) = t.split_once("Decisions waiting for the user").expect("the section");
     assert!(rest.lines().next().unwrap().contains("the 2 marked BLOCKING first"), "{t}");
     let l: Vec<&str> = rest.lines().skip(1).take_while(|l| l.starts_with("- ")).collect();
     assert_eq!(l.len(), 5, "{t}");
@@ -370,7 +370,7 @@ fn data_is_not_searched_and_changes_on_its_own() {
     call(serde_json::json!({ "id": id, "data": { "fase": "alpha" } }));
     let o = omoi(&f.dir, root, &["export", "--all"], None);
     let text = String::from_utf8_lossy(&o.stdout).to_string();
-    let line: serde_json::Value = text.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).find(|l| l["id"] == id.as_str()).expect("la línea");
+    let line: serde_json::Value = text.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).find(|l| l["id"] == id.as_str()).expect("the line");
     assert_eq!(line["data"]["fase"], "alpha", "{line}");
     let other_dir = common::TempDir::new("kumi-datos-import");
     let copy = other_dir.join("copia.jsonl");

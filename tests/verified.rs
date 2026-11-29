@@ -98,7 +98,7 @@ fn a_person_verifies_and_it_shows_in_get_search_list_and_recall() {
     let e = Env::new("ver");
     let id = e.save("decision", "Pagos en céntimos enteros", "Decidido: el importe se guarda en céntimos, nunca en f32.");
     e.ok(&["update", &id, "--tag", "pagos", "--pin"]);
-    assert!(e.json(&["get", &id]).get("verified").is_none(), "nadie la ha verificado");
+    assert!(e.json(&["get", &id]).get("verified").is_none(), "nobody has verified it");
 
     // Without a terminal and without --yes, no; inside an agent's shell, not even with --yes.
     let o = e.omoi_with(&["verify", &id, "--by", "Marc"], None, &[]);
@@ -122,7 +122,7 @@ fn a_person_verifies_and_it_shows_in_get_search_list_and_recall() {
     assert_eq!(m["verified"]["by"], "Marc", "{m}");
     assert!(m["verified"]["at"].as_str().unwrap().starts_with("20"));
     // No new version: verifying doesn't change the text.
-    assert_eq!(e.json(&["history", &id]).as_array().unwrap().len(), 1, "la del --tag/--pin, y nada más");
+    assert_eq!(e.json(&["history", &id]).as_array().unwrap().len(), 1, "the --tag/--pin one, and nothing else");
     assert!(e.ok(&["get", &id]).contains("verified   by Marc"));
     // Search, list and recent.
     let r = e.json(&["search", "importe en céntimos"]);
@@ -156,15 +156,15 @@ fn changing_the_text_unverifies_it() {
     let id = e.save("gotcha", "El emulador no se mata con taskkill", "Usar adb emu kill.");
     e.ok(&["verify", &id, "--by", "Marc", "--yes"]);
     e.ok(&["update", &id, "--tag", "android", "--path", "src/x.rs", "--pin"]);
-    assert_eq!(e.json(&["get", &id])["verified"]["by"], "Marc", "etiquetas, rutas y fijarla no cambian lo que dice");
+    assert_eq!(e.json(&["get", &id])["verified"]["by"], "Marc", "tags, paths and pinning don't change what it says");
 
     let o = e.ok_with(&["update", &id, "--append", "Y esperar a que se cierre.", "-r", "más"], &[]);
     assert!(String::from_utf8_lossy(&o.stderr).contains("no longer verified"), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(e.json(&["get", &id]).get("verified").is_none());
     let extra: String = e.database().query_row("SELECT extra FROM memory WHERE id = ?1", [&id], |row| row.get(0)).unwrap();
     let extra: serde_json::Value = serde_json::from_str(&extra).unwrap();
-    assert!(extra.get("verified").is_none(), "el sello se va: {extra}");
-    assert!(extra.get("unverified_at").is_some(), "y se apunta cuándo: {extra}");
+    assert!(extra.get("verified").is_none(), "the stamp goes away: {extra}");
+    assert!(extra.get("unverified_at").is_some(), "and when is recorded: {extra}");
 
     // Via MCP: the agent changes the text and the response tells it.
     e.ok(&["verify", &id, "--by", "Marc", "--yes"]);
@@ -216,8 +216,8 @@ fn an_old_seal_does_not_come_back_after_changing_the_text() {
     std::fs::write(&f, format!("{}\n{text}\n{footer}\n", output.lines().next().unwrap())).unwrap();
     e.ok(&["import", f.to_str().unwrap()]);
     let m = e.json(&["get", &id]);
-    assert_eq!(m["content"], "Texto que la persona vio.", "la línea más nueva gana: {m}");
-    assert!(m.get("verified").is_none(), "el sello es de antes de quitárselo: {m}");
+    assert_eq!(m["content"], "Texto que la persona vio.", "the newest line wins: {m}");
+    assert!(m.get("verified").is_none(), "the stamp predates its removal: {m}");
     // And the date is kept, for the next time it arrives.
     let extra: String = e.database().query_row("SELECT extra FROM memory WHERE id = ?1", [&id], |row| row.get(0)).unwrap();
     assert!(extra.contains("unverified_at"), "{extra}");
@@ -343,7 +343,7 @@ fn they_travel_with_the_memory() {
     assert!(String::from_utf8_lossy(&o.stderr).contains("they come in unverified"), "{}", String::from_utf8_lossy(&o.stderr));
     let m = third.json(&["get", &id]);
     assert!(m.get("verified").is_none(), "{m}");
-    assert_eq!(m["provenance"]["commit"], SHA, "lo demás llega: {m}");
+    assert_eq!(m["provenance"]["commit"], SHA, "the rest arrives: {m}");
 }
 
 /// The provenance of a global memory (or a space one, or a trade one) doesn't carry the commit or the branch
@@ -430,13 +430,13 @@ fn the_web_verifies_only_from_the_browser() {
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        panic!("el servidor no arrancó: {}", std::fs::read_to_string(&log).unwrap_or_default());
+        panic!("the server didn't start: {}", std::fs::read_to_string(&log).unwrap_or_default());
     };
     let origin = format!("http://127.0.0.1:{port}");
     // The view's token, from the page (what the button does).
     let (_, page) = request("GET", "/", "", &[]);
     let marker = "name=\"omoikane-view\" content=\"";
-    let i = page.find(marker).expect("la página lleva el token") + marker.len();
+    let i = page.find(marker).expect("the page carries the token") + marker.len();
     let token = page[i..].split('"').next().unwrap().to_string();
     assert!(token.len() >= 32 && !token.contains("OMOIKANE"), "{token}");
     let verify = |body: &str, headers: &[(&str, &str)]| request("POST", "/api/verify", body, headers);
@@ -526,5 +526,5 @@ fn the_link_to_a_memory() {
     }
     let output = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(output.contains(&link), "{output}");
-    assert!(page.contains("startsWith('memoria/')") && page.contains("function renderMemory"), "la página abre #/memoria/<id>");
+    assert!(page.contains("startsWith('memoria/')") && page.contains("function renderMemory"), "the page opens #/memoria/<id>");
 }

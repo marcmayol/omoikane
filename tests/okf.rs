@@ -74,16 +74,16 @@ fn round_trip_to_an_empty_database() {
     assert_eq!((n.memories, n.created, n.hubs), (6, 6, 2), "{n:?}");
     let root = read(&bundle.join("index.md"));
     assert!(root.starts_with("---\nokf_version: \"0.2\"\n---\n"), "{root}");
-    assert!(read(&bundle.join("log.md")).contains("\n## 20"), "registro por días");
+    assert!(read(&bundle.join("log.md")).contains("\n## 20"), "log by day");
     let fs = files(&bundle);
     assert!(fs.contains("p/decision/la-autenticación-va-con-jwt.md") && fs.contains("_global/preference/commits-en-inglés.md"), "{fs:?}");
     assert!(fs.contains("p/overview.md") && fs.contains("p/decision/index.md"), "{fs:?}");
     let jwt = read(&bundle.join("p/decision/la-autenticación-va-con-jwt.md"));
     assert!(jwt.starts_with("---\ntype: Decision\n"), "{jwt}");
-    assert!(jwt.contains("code_refs: [src/auth.rs]") && jwt.contains("paths: [\"/etc/hosts\"]"), "las absolutas, fuera de code_refs: {jwt}");
+    assert!(jwt.contains("code_refs: [src/auth.rs]") && jwt.contains("paths: [\"/etc/hosts\"]"), "absolute paths, outside code_refs: {jwt}");
     // An OKF actor has no spaces: they go as `%20` and come back on import.
-    assert!(jwt.contains("verified:\n  - { by: \"human:Marc%20Mayol\", at: ") && jwt.contains(&seal.at), "el sello, como `verified` de una persona: {jwt}");
-    assert!(jwt.contains("tags: [auth, verified]"), "la etiqueta es una etiqueta más: {jwt}");
+    assert!(jwt.contains("verified:\n  - { by: \"human:Marc%20Mayol\", at: ") && jwt.contains(&seal.at), "the seal, as a person's `verified`: {jwt}");
+    assert!(jwt.contains("tags: [auth, verified]"), "the tag is just another tag: {jwt}");
     let cookie = read(&bundle.join("p/decision/las-sesiones-van-por-cookie.md"));
     assert!(cookie.contains("status: deprecated") && cookie.contains("[La autenticación va con JWT](/p/decision/la-autenticación-va-con-jwt.md)"), "{cookie}");
     let t = read(&bundle.join("p/gotcha/cuidado-comillas-y-almohadilla.md"));
@@ -111,10 +111,10 @@ fn round_trip_to_an_empty_database() {
     let without_key = |t: &[String]| t.iter().filter(|t| !t.starts_with(memory::TOPIC_TAG)).cloned().collect::<Vec<_>>();
     for (x, y) in va.iter().zip(&vz) {
         assert_eq!((&x.title, &x.content, x.kind, without_key(&x.tags), &x.paths), (&y.title, &y.content, y.kind, without_key(&y.tags), &y.paths));
-        assert_ne!(x.id, y.id, "id nuevo: {}", x.title);
+        assert_ne!(x.id, y.id, "new id: {}", x.title);
         assert!(memory::key_of(y).is_some_and(|k| k.starts_with("okf:")), "{y:?}");
         assert_eq!((&x.created_at, &x.updated_at), (&y.created_at, &y.updated_at), "{}", x.title);
-        assert_eq!(x.verified, y.verified, "el sello vuelve con su fecha: {}", x.title);
+        assert_eq!(x.verified, y.verified, "the seal comes back with its date: {}", x.title);
         assert!(!y.pinned && !y.global() && y.project == "/q", "{y:?}");
     }
     let id_in_z = |t: &str| vz.iter().find(|m| m.title == t).unwrap().id.clone();
@@ -129,7 +129,7 @@ fn round_trip_to_an_empty_database() {
 
     // Again: nothing new or changed.
     let r = okf::import_with(&mut z, None, &b, &Destination::Project("/q".into()), trusting).unwrap();
-    assert_eq!((r.created, r.updated, r.unchanged, r.verdicts, r.verified), (0, 0, 6, 0, 0), "el mismo sello no se vuelve a poner: {r:?}");
+    assert_eq!((r.created, r.updated, r.unchanged, r.verdicts, r.verified), (0, 0, 6, 0, 0), "the same seal is not put again: {r:?}");
     assert_eq!(all_memories(&z).len(), 6);
 
     // And exporting the new database gives the same concepts (except the project name).
@@ -164,10 +164,10 @@ fn someone_elses_bundle() {
     let b = okf::read(&dir.join("repo")).unwrap();
     assert_eq!(b.concepts.len(), 3);
     let dry = okf::import(&mut db, None, &b, &Destination::Project("/r".into()), true, true).unwrap();
-    assert_eq!((dry.created, all_memories(&db).len()), (3, 0), "en seco no escribe");
+    assert_eq!((dry.created, all_memories(&db).len()), (3, 0), "a dry run writes nothing");
     let r = okf::import_with(&mut db, None, &b, &Destination::Project("/r".into()), okf::ImportOptions { dry_run: false, verify: true, trust_verified: true }).unwrap();
     assert_eq!((r.created, r.failed, r.verified, r.not_verified), (3, 0, 1, 0), "{r:?}");
-    assert_eq!(r.redacted.len(), 1, "el token se tapa: {r:?}");
+    assert_eq!(r.redacted.len(), 1, "the token is redacted: {r:?}");
     let g = memory::by_key(&db, &Scope::All, "okf:architecture/governance-model").unwrap().unwrap();
     assert_eq!(g.kind, Kind::Decision);
     assert_eq!(g.paths, ["cmd/okf/main.go", "pkg/okf/types.go"]);
@@ -177,11 +177,11 @@ fn someone_elses_bundle() {
     // The person's `verified` is the seal, with its original date; neither a tag nor data.
     assert_eq!(g.verified, Some(verified::Verified { by: "ahormati".into(), at: "2026-06-25T09:00:00.000Z".into() }));
     assert!(!g.tags.iter().any(|t| t.starts_with("verified")), "{:?}", g.tags);
-    assert!(g.content.starts_with("3-tier governance model.\n\n# Governance") && !g.content.contains('\r'), "la descripción, delante: {}", g.content);
+    assert!(g.content.starts_with("3-tier governance model.\n\n# Governance") && !g.content.contains('\r'), "the description, first: {}", g.content);
     let d = &memory::data_of(&db, &[g.id.as_str()]).unwrap()[&g.id];
     assert_eq!(d["okf"]["governance"], "constraint");
     assert_eq!(d["okf"]["sources"][0]["resource"], "https://example.com/adr");
-    assert_eq!(d["okf"]["verified"], json!([{ "by": "process:nightly", "at": "2026-06-26T02:00:00Z" }]), "solo el del proceso");
+    assert_eq!(d["okf"]["verified"], json!([{ "by": "process:nightly", "at": "2026-06-26T02:00:00Z" }]), "only the process one");
     let layers = memory::by_key(&db, &Scope::All, "okf:architecture/layers").unwrap().unwrap();
     assert_eq!((layers.kind, layers.title.as_str()), (Kind::Fact, "layers"));
     assert!(layers.tags.contains(&"deprecated".to_string()) && layers.content.contains("[redacted:github-token]"), "{layers:?}");
@@ -201,7 +201,7 @@ fn someone_elses_bundle() {
         assert!(t.contains(x), "{x}: {t}");
     }
     let c = read(&out.join("r/architecture/layers.md"));
-    assert!(c.contains("type: Architecture") && c.contains("status: deprecated"), "el tipo original vuelve: {c}");
+    assert!(c.contains("type: Architecture") && c.contains("status: deprecated"), "the original type comes back: {c}");
     // Without the seal, the person's `verified` no longer comes out (the process's one does).
     assert!(verified::unverify(&mut db, &g.id).unwrap());
     okf::export(&db, &out, ExportScope::Personal).unwrap();
@@ -221,7 +221,7 @@ fn someone_elses_bundle() {
     let g = memory::by_key(&other, &Scope::All, "okf:architecture/governance-model").unwrap().unwrap();
     assert_eq!(g.verified, None);
     let d = &memory::data_of(&other, &[g.id.as_str()]).unwrap()[&g.id];
-    assert_eq!(d["okf"]["verified"], json!([{ "by": "process:nightly", "at": "2026-06-26T02:00:00Z" }]), "la de la persona no se guarda ni como dato");
+    assert_eq!(d["okf"]["verified"], json!([{ "by": "process:nightly", "at": "2026-06-26T02:00:00Z" }]), "the person's one is not kept, not even as data");
     let unsealed = dir.join("sin");
     okf::export(&other, &unsealed, ExportScope::Personal).unwrap();
     let t = read(&unsealed.join("r/architecture/governance-model.md"));
@@ -387,9 +387,9 @@ fn through_the_cli() {
     let (ok, s) = omoi(&["import", "--okf", b]);
     assert!(ok && s.contains("1 unchanged"), "{s}");
     let (ok, s) = omoi(&["export", "--okf", b, "--obsidian", b]);
-    assert!(!ok, "--okf y --obsidian a la vez: {s}");
+    assert!(!ok, "--okf and --obsidian at once: {s}");
     let (ok, s) = omoi(&["import", "--space", "x"]);
-    assert!(!ok, "--space sin --okf: {s}");
+    assert!(!ok, "--space without --okf: {s}");
 
     // A person's `verified`: from an agent's shell it comes in unsealed and warns; from the
     // person's terminal, with the seal.
@@ -413,7 +413,7 @@ fn through_the_cli() {
     let before = omoi(&["list", "--all", "--json"]).1;
     let (ok, s) = omoi(&["import", "--okf", b, "--space", "cliente"]);
     assert!(!ok && s.contains("space «cliente»") && s.contains("1 memories from outside that space") && s.contains("--yes"), "{s}");
-    assert_eq!(omoi(&["list", "--all", "--json"]).1, before, "nada importado");
+    assert_eq!(omoi(&["list", "--all", "--json"]).1, before, "nothing imported");
     let (ok, s) = omoi(&["import", "--okf", a, "--space", "cliente", "--trust-verified"]);
     assert!(!ok && s.contains("1 verified by a person") && s.contains("--yes"), "{s}");
     // Dry run says so without asking anything; with --yes, they come in.
@@ -452,7 +452,7 @@ fn concept_file(bundle: &Path, title: &str) -> std::path::PathBuf {
             }
         }
     }
-    panic!("no está «{title}»");
+    panic!("«{title}» is not there");
 }
 
 /// What gives a concept power (global, pinned, verified) only counts if it came from this database: what is
@@ -488,7 +488,7 @@ fn only_this_database_comes_in_global_pinned_or_verified() {
     .unwrap();
     for (conn, b) in [(&mut z, okf::read(&foreign).unwrap()), (&mut db::open(&dir.join("y.db")).unwrap(), okf::read(&bundle).unwrap())] {
         let dry_run = okf::import(conn, None, &b, &Destination::Project("/q".into()), true, true).unwrap();
-        assert_eq!((dry_run.global, dry_run.pinned, dry_run.verified, dry_run.ignored_global, dry_run.ignored_pinned, dry_run.untrusted_verified), (0, 0, 0, 1, 1, 1), "en seco lo dice: {dry_run:?}");
+        assert_eq!((dry_run.global, dry_run.pinned, dry_run.verified, dry_run.ignored_global, dry_run.ignored_pinned, dry_run.untrusted_verified), (0, 0, 0, 1, 1, 1), "a dry run says so: {dry_run:?}");
         let r = okf::import(conn, None, &b, &Destination::Project("/q".into()), false, true).unwrap();
         assert_eq!((r.created, r.foreign, r.global, r.pinned, r.verified, r.untrusted_verified), (1, 1, 0, 0, 0, 1), "{r:?}");
         let m = all_memories(conn).remove(0);
@@ -603,7 +603,7 @@ fn bundles_with_limits() {
     let mut db = db::open(&dir.join("o.db")).unwrap();
     let r = okf::import(&mut db, None, &okf::read(&data_dir).unwrap(), &Destination::Project("/q".into()), false, true).unwrap();
     assert_eq!((r.created, r.failed), (0, 1), "{r:?}");
-    assert!(all_memories(&db).is_empty(), "sin memoria a medias");
+    assert!(all_memories(&db).is_empty(), "no half-written memory");
 }
 
 /// From the home folder, importing a bundle would make everything global: it refuses without --global; and the
@@ -686,13 +686,13 @@ fn a_foreign_concept_does_not_rewrite_local_by_id() {
     assert_eq!((r.created, r.updated, r.failed, r.foreign), (4, 0, 0, 4), "{r:?}");
     for x in &before {
         let m = memory::get(&a, &x.id).unwrap();
-        assert_eq!((&m.title, &m.content, m.pinned, &m.project, &m.tags), (&x.title, &x.content, x.pinned, &x.project, &x.tags), "intacta: {}", x.title);
+        assert_eq!((&m.title, &m.content, m.pinned, &m.project, &m.tags), (&x.title, &x.content, x.pinned, &x.project, &x.tags), "untouched: {}", x.title);
     }
     let new_ones: Vec<Memory> = all_memories(&a).into_iter().filter(|m| m.title.starts_with("Reescrita")).collect();
     assert_eq!(new_ones.len(), 4);
     for m in &new_ones {
         assert!(m.project == "/q" && !m.pinned && !m.global() && ![&global, &other, &trade].contains(&&m.id), "{m:?}");
-        assert!(memory::key_of(m).is_some_and(|k| k.starts_with("okf:")), "por la clave del concepto: {m:?}");
+        assert!(memory::key_of(m).is_some_and(|k| k.starts_with("okf:")), "by the concept key: {m:?}");
     }
     // Again: the same four, updated by the concept's key.
     let r = okf::import(&mut a, None, &b, &Destination::Project("/q".into()), false, true).unwrap();
@@ -753,7 +753,7 @@ fn an_imported_trade_memory_goes_through_leak_checks() {
     std::fs::write(foreign.join("limpia.md"), "---\ntype: Gotcha\ntitle: Emulador limpio\ntags: [trade:android]\n---\nSe mata con adb emu kill.\n").unwrap();
     let b = okf::read(&foreign).unwrap();
     let r = okf::import(&mut a, None, &b, &Destination::Project(String::new()), true, true).unwrap();
-    assert_eq!((r.created, r.failed), (1, 1), "también en seco: {r:?}");
+    assert_eq!((r.created, r.failed), (1, 1), "also in a dry run: {r:?}");
     let r = okf::import(&mut a, None, &b, &Destination::Project(String::new()), false, true).unwrap();
     assert_eq!((r.created, r.failed), (1, 1), "{r:?}");
     let titles: Vec<String> = all_memories(&a).into_iter().map(|m| m.title).collect();
@@ -781,7 +781,7 @@ fn a_lowercase_id_is_the_same() {
     }
     let r = okf::import(&mut a, None, &okf::read(&bundle).unwrap(), &Destination::Project("/p".into()), false, true).unwrap();
     assert_eq!((r.failed, r.skipped_forgotten, r.unchanged, r.created, r.foreign), (0, 1, 1, 0, 0), "{r:?}");
-    assert!(memory::get(&a, &forgotten).is_err(), "sigue olvidada");
+    assert!(memory::get(&a, &forgotten).is_err(), "still forgotten");
 }
 
 /// A network path is not opened: neither the bundle of `import --okf` nor the destination of `export --okf`.
@@ -844,14 +844,14 @@ fn the_signature_covers_everything_applied() {
         ("key", original.replace("  key: auth-jwt", "  key: auth-jwt2")),
     ];
     for (what, text) in &edits {
-        assert_ne!(text, &original, "{what}: el retoque no cambió nada");
+        assert_ne!(text, &original, "{what}: the tweak changed nothing");
         std::fs::write(&fx, text).unwrap();
         let r = okf::import(&mut a, None, &okf::read(&bundle).unwrap(), &Destination::Project("/p".into()), false, true).unwrap();
         assert_eq!((r.foreign, r.verdicts), (1, 0), "{what}: {r:?}");
         let m = memory::get(&a, &x).unwrap();
-        assert_eq!((&m.tags, &m.paths, &m.content), (&before.tags, &before.paths, &before.content), "{what}: la memoria de aquí no cambia");
-        assert_eq!(memory::data_of(&a, &[x.as_str()]).unwrap().remove(&x), data_before, "{what}: ni sus datos");
-        assert!(verdicts::pairs(&a).unwrap().is_empty(), "{what}: ni veredictos");
+        assert_eq!((&m.tags, &m.paths, &m.content), (&before.tags, &before.paths, &before.content), "{what}: the local memory does not change");
+        assert_eq!(memory::data_of(&a, &[x.as_str()]).unwrap().remove(&x), data_before, "{what}: nor its data");
+        assert!(verdicts::pairs(&a).unwrap().is_empty(), "{what}: nor verdicts");
         // What came in separately (to the destination), removed, for the next edit.
         for m in all_memories(&a).into_iter().filter(|m| m.id != x && m.id != y) {
             memory::forget_for_good(&mut a, &m.id).unwrap();
@@ -903,7 +903,7 @@ fn an_old_bundle_does_not_go_back() {
     let r = okf::import(&mut a, None, &okf::read(&old_one).unwrap(), &Destination::Project("/p".into()), false, true).unwrap();
     assert_eq!((r.skipped_older, r.verified, r.foreign, r.created), (1, 0, 0, 0), "{r:?}");
     let m = memory::get(&a, &x).unwrap();
-    assert_eq!((m.content.as_str(), m.verified.is_none()), ("La autenticación va con passkeys.", true), "no vuelve atrás: {m:?}");
+    assert_eq!((m.content.as_str(), m.verified.is_none()), ("La autenticación va con passkeys.", true), "does not go back: {m:?}");
     // The `contradicts` of its old concept, neither (the Cookies one, up to date, says nothing about JWT).
     assert!(verdicts::pairs(&a).unwrap().is_empty());
     // Exported now, it is applied as always (nothing changes).
@@ -962,9 +962,9 @@ fn accented_names_in_nfd() {
     let folder = bundle.join("p").join("fact");
     std::fs::rename(folder.join("té-verde.md"), folder.join("te\u{301}-verde.md")).unwrap();
     let b = okf::read(&bundle).unwrap();
-    assert!(b.concepts.iter().any(|c| c.id == "p/fact/té-verde"), "el id del concepto, en NFC");
+    assert!(b.concepts.iter().any(|c| c.id == "p/fact/té-verde"), "the concept id, in NFC");
     let r = okf::import(&mut db, None, &b, &Destination::Project("/p".into()), false, false).unwrap();
-    assert_eq!((r.created, r.unchanged, r.foreign), (0, 2, 0), "es el mismo concepto, con su firma: {r:?}");
+    assert_eq!((r.created, r.unchanged, r.foreign), (0, 2, 0), "it is the same concept, with its signature: {r:?}");
     assert_eq!(all_memories(&db).len(), 2);
 
     // Re-exporting as a mirror: the concept stays, only once and with its name in NFC. On a system that doesn't
@@ -973,7 +973,7 @@ fn accented_names_in_nfd() {
     let n = okf::export(&db, &bundle, ExportScope::Personal).unwrap();
     let fs = files(&bundle);
     let te: Vec<_> = fs.iter().filter(|f| okf::nfc(f).contains("té-verde")).collect();
-    assert_eq!(te.len(), 1, "una sola vez: {fs:?} {n:?}");
+    assert_eq!(te.len(), 1, "only once: {fs:?} {n:?}");
     // On macOS the file system doesn't distinguish the two forms and lists the name as it was created (NFD):
     // it is the same file, unchanged, and it isn't rewritten.
     if cfg!(not(target_os = "macos")) {
@@ -1013,7 +1013,7 @@ fn provenance_goes_in_sources() {
     okf::import(&mut z, None, &okf::read(&bundle).unwrap(), &Destination::Project("/q".into()), false, true).unwrap();
     let m = all_memories(&z).remove(0);
     assert_eq!(m.provenance.as_ref(), Some(&p), "{m:?}");
-    assert_eq!(memory::data_of(&z, &[m.id.as_str()]).unwrap().get(&m.id), None, "sin data.okf.sources");
+    assert_eq!(memory::data_of(&z, &[m.id.as_str()]).unwrap().get(&m.id), None, "no data.okf.sources");
 
     // Someone else's bundle's `sources` is saved and goes ahead of ours when exporting again.
     std::fs::write(&f, t.replacen("sources:\n", "sources:\n  - { id: wiki, resource: \"https://wiki.example/pagina\" }\n", 1)).unwrap();

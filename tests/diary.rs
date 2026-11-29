@@ -272,7 +272,7 @@ fn lines_without_project_and_pruned() {
     let new_dir = d.join("nueva");
     std::fs::create_dir_all(new_dir.join(".git")).unwrap();
     let other = omoikane::project::register(&db, &omoikane::project::of_dir(&new_dir).unwrap()).unwrap();
-    assert_eq!(other, id, "SQLite reutiliza el id");
+    assert_eq!(other, id, "SQLite reuses the id");
     assert!(only(other).is_empty());
     // And from its folder they are still there, with the folder as the project.
     assert_eq!(from(&repo), vec!["despues", "antes"]);

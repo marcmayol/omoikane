@@ -31,7 +31,7 @@ fn kinds_of(t: &str) -> Vec<&'static str> {
 fn assert_clean(t: &str) {
     let t = unmark(t);
     let hs = findings(&t);
-    assert!(hs.is_empty(), "falso positivo en «{t}»: {:?} → «{}»", hs, secrets::redact(&t).0);
+    assert!(hs.is_empty(), "false positive in «{t}»: {:?} → «{}»", hs, secrets::redact(&t).0);
 }
 
 #[test]
@@ -265,10 +265,10 @@ fn measure() {
         for _ in 0..n {
             hs += std::hint::black_box(redact(std::hint::black_box(t))).1.len();
         }
-        eprintln!("redactar {} caracteres, {name}: {:.1} µs ({} hallazgos)", t.chars().count(), t0.elapsed().as_secs_f64() * 1e6 / n as f64, hs / n);
+        eprintln!("redact {} characters, {name}: {:.1} µs ({} findings)", t.chars().count(), t0.elapsed().as_secs_f64() * 1e6 / n as f64, hs / n);
     }
     let Ok(path) = std::env::var("OMOIKANE_MEDIR_DB") else {
-        eprintln!("OMOIKANE_MEDIR_DB no está: sin medida de Revisar");
+        eprintln!("OMOIKANE_MEDIR_DB not set: no Review measurement");
         return;
     };
     let db = omoikane::db::open(std::path::Path::new(&path)).unwrap();
@@ -282,13 +282,13 @@ fn measure() {
         let t0 = std::time::Instant::now();
         let v = omoikane::review::notices(&db, &omoikane::memory::Scope::All).unwrap();
         warnings.push(t0.elapsed().as_secs_f64() * 1000.0);
-        eprintln!("  {} memorias, {flagged} con hallazgos, {} avisos `secret` de {}", all.len(), v.iter().filter(|a| a.kind == "secret").count(), v.len());
+        eprintln!("  {} memories, {flagged} with findings, {} `secret` notices out of {}", all.len(), v.iter().filter(|a| a.kind == "secret").count(), v.len());
     }
     let total_chars: usize = all.iter().map(|m| m.title.len() + m.content.len()).sum();
     scan.sort_by(f64::total_cmp);
     warnings.sort_by(f64::total_cmp);
-    eprintln!("escaneo de secretos: mediana {:.0} ms ({:?}); {:.1} MB de texto", scan[2], scan, total_chars as f64 / 1e6);
-    eprintln!("revisar::avisos entero: mediana {:.0} ms ({:?})", warnings[2], warnings);
+    eprintln!("secret scan: median {:.0} ms ({:?}); {:.1} MB of text", scan[2], scan, total_chars as f64 / 1e6);
+    eprintln!("whole review::notices: median {:.0} ms ({:?})", warnings[2], warnings);
 }
 
 /// Walks a database (a COPY) and shows each finding: to calibrate with real memories.
@@ -296,7 +296,7 @@ fn measure() {
 #[ignore]
 fn audit_db() {
     let Ok(path) = std::env::var("OMOIKANE_AUDITAR_DB") else {
-        eprintln!("OMOIKANE_AUDITAR_DB no está: nada que auditar");
+        eprintln!("OMOIKANE_AUDITAR_DB not set: nothing to audit");
         return;
     };
     let db = rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
@@ -317,7 +317,7 @@ fn audit_db() {
             }
         }
     }
-    eprintln!("{} memorias, {n} con hallazgos, {:?}", rows.len(), t0.elapsed());
+    eprintln!("{} memories, {n} with findings, {:?}", rows.len(), t0.elapsed());
 }
 
 // --- Through the CLI -------------------------------------------------------------------------------
@@ -425,7 +425,7 @@ fn off_review_doctor_and_redact() {
     let o = e.omoi(&["--json", "remember", "-k", "fact", "-t", "Token de GitHub", &text], None, &redaction_off);
     assert!(!String::from_utf8_lossy(&o.stderr).contains("redacted"));
     let id = serde_json::from_slice::<serde_json::Value>(&o.stdout).unwrap()["id"].as_str().unwrap().to_string();
-    assert_eq!(e.content(&id), text, "con OMOIKANE_REDACT=0 se guarda tal cual");
+    assert_eq!(e.content(&id), text, "with OMOIKANE_REDACT=0 it is saved as is");
     let doctor = String::from_utf8(e.omoi(&["doctor"], None, &redaction_off).stdout).unwrap();
     assert!(doctor.contains("redaction OFF (OMOIKANE_REDACT=0)"), "{doctor}");
 
@@ -488,7 +488,7 @@ fn handwritten_passwords() {
     ] {
         assert_eq!(redact(t).0, expected, "{t}");
         assert_eq!(kinds_of(t), vec!["password"], "{t}");
-        assert_eq!(redact(expected).0, expected, "volver a pasarlo cambia «{expected}»");
+        assert_eq!(redact(expected).0, expected, "running it again changes «{expected}»");
     }
 }
 

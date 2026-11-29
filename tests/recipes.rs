@@ -18,16 +18,16 @@ fn recipe_arrives_whole_when_asked_and_only_then() {
     let e = |s: &str, p: &str| HookInput { session_id: s.into(), prompt: p.into(), ..Default::default() };
 
     // Asked for: it arrives whole, with every step, even if the message shares no rare words.
-    let t = recall::on_prompt(&mut db, "/p", &e("s1", "publica la 0.10.1"), None).unwrap().expect("la receta");
+    let t = recall::on_prompt(&mut db, "/p", &e("s1", "publica la 0.10.1"), None).unwrap().expect("the recipe");
     assert!(t.contains("A saved procedure for this") && t.contains("5. Actualizar el plugin") && t.contains("renombrar omoi.exe"), "{t}");
     // Not repeated in the same session.
     assert!(recall::on_prompt(&mut db, "/p", &e("s1", "publica también la 0.10.2"), None).unwrap().is_none_or(|t| !t.contains("A saved procedure")));
 
     // Talking about a release is not asking for one («publicación» is not «publica»).
     let t = recall::on_prompt(&mut db, "/p", &e("s2", "qué tal fue la publicación de ayer"), None).unwrap();
-    assert!(t.is_none_or(|t| !t.contains("A saved procedure")), "no debería traer la receta");
+    assert!(t.is_none_or(|t| !t.contains("A saved procedure")), "should not bring the recipe");
     // Two words: «saca versión» with the accent also works.
-    let t = recall::on_prompt(&mut db, "/p", &e("s3", "saca versión nueva cuando puedas"), None).unwrap().expect("la receta");
+    let t = recall::on_prompt(&mut db, "/p", &e("s3", "saca versión nueva cuando puedas"), None).unwrap().expect("the recipe");
     assert!(t.contains("A saved procedure"), "{t}");
     // Another project doesn't see it.
     assert!(recall::on_prompt(&mut db, "/otro", &e("s4", "publica la web"), None).unwrap().is_none_or(|t| !t.contains("A saved procedure")));
@@ -47,10 +47,10 @@ fn a_lone_word_is_not_enough_outside_its_project() {
     };
     // What is not releasing a version: the noise «publica» brought in real messages.
     for (i, p) in ["publica un post en linkedin sobre el paper", "pues publica", "vale me encanta como esta publica", "Publícalo tú dentro de 10 minutos"].iter().enumerate() {
-        assert!(!asks(&mut db, &format!("n{i}"), p), "no debería traer la receta: {p}");
+        assert!(!asks(&mut db, &format!("n{i}"), p), "should not bring the recipe: {p}");
     }
     // What is: a word from its title or its project, a phrase from `when:` or two of its words.
     for (i, p) in ["publica la versión nueva", "publica lumbre ya", "saca versión cuando puedas", "publica la release de hoy"].iter().enumerate() {
-        assert!(asks(&mut db, &format!("s{i}"), p), "debería traer la receta: {p}");
+        assert!(asks(&mut db, &format!("s{i}"), p), "should bring the recipe: {p}");
     }
 }

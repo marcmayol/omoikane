@@ -111,7 +111,7 @@ fn migrates_a_schema_9_database_without_losing_anything() {
         .unwrap();
     }
     let db = db::open(&path).unwrap();
-    assert!(Path::new(&format!("{}.antes-del-esquema-10", path.display())).exists(), "copia antes de migrar");
+    assert!(Path::new(&format!("{}.antes-del-esquema-10", path.display())).exists(), "backup before migrating");
     assert_eq!(one(&db, "PRAGMA user_version"), db::SCHEMA_VERSION);
     let ok: String = db.query_row("PRAGMA integrity_check", [], |f| f.get(0)).unwrap();
     assert_eq!(ok, "ok");
@@ -138,7 +138,7 @@ fn migrates_a_schema_9_database_without_losing_anything() {
         db.query_row("SELECT project_id FROM memory WHERE id = ?1", [id], |f| f.get(0)).unwrap()
     }
     let pid = |id: &str| -> i64 { pid_of(&db, id) };
-    assert_eq!(pid(&ids[0]), pid(&ids[1]), "clones del mismo repositorio");
+    assert_eq!(pid(&ids[0]), pid(&ids[1]), "clones of the same repository");
     assert_eq!(pid(&ids[0]), pid(&ids[7]));
     assert_ne!(pid(&ids[0]), pid(&ids[2]));
     assert_eq!(pid(&ids[5]), 0, "global");
@@ -150,7 +150,7 @@ fn migrates_a_schema_9_database_without_losing_anything() {
     assert_eq!((foreign_key.as_str(), is_foreign), ("git:github.com/ana/app", true));
     let list = project::list(&db, None, None, 50).unwrap();
     assert!(list.iter().any(|p| p.path == gone_path && p.gone), "{list:?}");
-    assert!(!list.iter().any(|p| p.path == foreign && p.gone), "lo de otro equipo no «ya no está»");
+    assert!(!list.iter().any(|p| p.path == foreign && p.gone), "another machine's folder is not «gone»");
     assert_eq!(memory::get(&db, &ids[0]).unwrap().project, web_a);
     // Verdict, still valid; stamps in today's format (comparing as text = comparing stamps).
     assert_eq!(verdicts::pairs(&db).unwrap().len(), 1);
@@ -188,7 +188,7 @@ fn a_newer_schema_database_opens_if_its_min_reader_allows_it() {
     {
         let db = db::open(&path).unwrap();
         assert_eq!(memory::recent(&db, &Scope::All, None, 10).unwrap().len(), 1);
-        assert_eq!(one(&db, "PRAGMA user_version"), 11, "no la baja ni la toca");
+        assert_eq!(one(&db, "PRAGMA user_version"), 11, "neither lowers nor touches it");
     }
     {
         // One that breaks: readable only from 12.
@@ -374,21 +374,21 @@ fn a_moved_folder_is_still_its_project() {
     // With `origin`: the folder moves and the project follows it by itself (same key, the main path changes).
     std::fs::rename(dir.join("app"), dir.join("app-nueva")).unwrap();
     let new_id = project::of_dir(&dir.join("app-nueva")).unwrap();
-    assert_eq!(memory::recent(&db, &Scope::from_project(&db, &new_id).unwrap(), None, 10).unwrap().len(), 1, "ya se ve antes de apuntarla");
+    assert_eq!(memory::recent(&db, &Scope::from_project(&db, &new_id).unwrap(), None, 10).unwrap().len(), 1, "already visible before recording it");
     // When the session starts there, it's recorded and announced once.
     let e = HookInput { session_id: "s".into(), ..Default::default() };
     let r = recall::on_session_start(&mut db, &new_id, &e).unwrap().unwrap();
     assert!(r.contains("used to be in") && r.contains("La app usa Kotlin"), "{r}");
     assert_eq!(memory::get(&db, &id).unwrap().project, new_id);
     let r = recall::on_session_start(&mut db, &new_id, &e).unwrap().unwrap();
-    assert!(!r.contains("used to be in"), "solo una vez");
+    assert!(!r.contains("used to be in"), "only once");
     // Without `origin`: a new folder with the same name doesn't join by itself (it could be something
     // else); the old one shows up as «gone», and `projects move` takes it.
     std::fs::rename(dir.join("notas"), dir.join("notas-2026")).unwrap();
     std::fs::create_dir_all(dir.join("otra").join("notas")).unwrap();
     let other = project::of_dir(&dir.join("otra").join("notas")).unwrap();
     let other_pid = project::register(&db, &other).unwrap();
-    assert_ne!(other_pid, memory::get(&db, &notes_id).unwrap().project_id, "mismo nombre, otra carpeta");
+    assert_ne!(other_pid, memory::get(&db, &notes_id).unwrap().project_id, "same name, another folder");
     assert!(project::list(&db, None, None, 50).unwrap().iter().any(|p| p.path == no_git && p.gone));
     let moved = project::of_dir(&dir.join("notas-2026")).unwrap();
     let pid = memory::get(&db, &notes_id).unwrap().project_id;
@@ -416,9 +416,9 @@ fn merging_two_projects_keeps_ids_and_leaves_the_newest_status() {
     for id in [&ea, &other, &eb] {
         assert_eq!(memory::get(&db, id).unwrap().project_id, pb);
     }
-    assert_eq!(memory::history(&db, &other).unwrap().len(), 1, "con su historial");
-    assert_eq!(verdicts::last_in_chain(&db, &ea).unwrap().map(|x| x.0), Some(eb.clone()), "el estado viejo, sustituido por el nuevo");
-    assert_eq!(project::resolve(&db, &a).unwrap().map(|x| x.0), Some(pb), "la carpeta vieja ya es del nuevo");
+    assert_eq!(memory::history(&db, &other).unwrap().len(), 1, "with its history");
+    assert_eq!(verdicts::last_in_chain(&db, &ea).unwrap().map(|x| x.0), Some(eb.clone()), "the old state, superseded by the new one");
+    assert_eq!(project::resolve(&db, &a).unwrap().map(|x| x.0), Some(pb), "the old folder now belongs to the new one");
 }
 
 // --- Verdicts by logical clock and unknown kinds ---------------------------------------------------
@@ -441,10 +441,10 @@ fn a_verdict_holds_even_with_skewed_wall_clocks() {
     .unwrap();
     omoikane::clock::receive(&db, &stamp).unwrap();
     verdicts::set(&db, &a, &b, verdicts::SUPERSEDED, "la nueva", "user").unwrap();
-    assert!(verdicts::pairs(&db).unwrap().contains_key(&verdicts::pair_key(&a, &b)), "vale ya");
+    assert!(verdicts::pairs(&db).unwrap().contains_key(&verdicts::pair_key(&a, &b)), "valid now");
     assert_eq!(verdicts::last_in_chain(&db, &a).unwrap().map(|x| x.0), Some(b.clone()));
     let (at, changed_at): (String, String) = db.query_row("SELECT v.at, m.updated_at FROM verdict v JOIN memory m ON m.id = v.memory_id", [], |f| Ok((f.get(0)?, f.get(1)?))).unwrap();
-    assert!(changed_at > at, "con la regla de antes no valdría: {changed_at} > {at}");
+    assert!(changed_at > at, "with the old rule it wouldn't be valid: {changed_at} > {at}");
     // Pinning or tagging it doesn't expire it; changing the text does.
     memory::update(&mut db, &a, Changes { pinned: Some(true), tags: Some(vec!["puertos".into()]), ..Default::default() }, None).unwrap();
     assert!(verdicts::pairs(&db).unwrap().contains_key(&verdicts::pair_key(&a, &b)));
@@ -542,7 +542,7 @@ fn the_migration_puts_a_person_in_dir_keys() {
         }
         assert_eq!(the_key(&db), format!("dir:{person}/notas"));
         drop(db);
-        assert_eq!(db::person_of(&db::open(&path).unwrap()), person, "estable");
+        assert_eq!(db::person_of(&db::open(&path).unwrap()), person, "stable");
     }
 }
 
@@ -566,7 +566,7 @@ fn a_schema_10_database_without_a_person_is_brought_up_to_date() {
     assert!(person.starts_with("u-"), "{person}");
     assert_eq!(the_key(&db), format!("dir:{person}/notas"));
     assert_eq!(one(&db, "SELECT count(*) FROM tombstone WHERE space_key = ''"), 1);
-    assert_eq!(one(&db, "SELECT count(*) FROM project WHERE hlc = ''"), 2, "la columna, vacía");
+    assert_eq!(one(&db, "SELECT count(*) FROM project WHERE hlc = ''"), 2, "the column, empty");
 }
 
 /// The same old database opened by several processes (here, threads) at once: updating it checks and
@@ -655,7 +655,7 @@ fn by_id_spaces_do_not_cross_either() {
     assert!(error && t.contains("different spaces"), "{t}");
     let db = db::open(&path).unwrap();
     assert_eq!(one(&db, "SELECT count(*) FROM verdict"), 0);
-    assert!(memory::get(&db, &globex).is_ok(), "no se absorbió");
+    assert!(memory::get(&db, &globex).is_ok(), "it was not absorbed");
     drop(db);
     // With a global one, yes: it's visible from both.
     let (t, error) = call(&a_web, "update", serde_json::json!({ "id": acme, "compatible": [global] }));
@@ -693,7 +693,7 @@ fn remember_neither_judges_nor_names_another_space() {
         let l = t.to_lowercase();
         assert!(!l.contains(&globex.to_lowercase()) && !l.contains(&globex[..10].to_lowercase()) && !l.contains("globex") && !l.contains("acme"), "{args}: {t}");
         let db = db::open(&path).unwrap();
-        assert_eq!(one(&db, "SELECT count(*) FROM memory"), before, "nada guardado: {args}");
+        assert_eq!(one(&db, "SELECT count(*) FROM memory"), before, "nothing saved: {args}");
         assert_eq!(one(&db, "SELECT count(*) FROM verdict"), 0);
     }
     // From the user's folder, the `update` error across spaces doesn't state ids or names either.

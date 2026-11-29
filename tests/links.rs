@@ -40,7 +40,7 @@ fn broken_links_and_the_neighbour_in_recall() {
 
     // A message about the kiln brings the note and, through its link, the preference not to open it while hot.
     let e = HookInput { session_id: "s1".into(), prompt: "vamos a programar el horno ondina con el programa lento a 1240 grados y luego abrirlo".into(), ..Default::default() };
-    let t = recall::on_prompt(&mut db, "", &e, None).unwrap().expect("algo");
+    let t = recall::on_prompt(&mut db, "", &e, None).unwrap().expect("something");
     assert!(t.contains("Horno de cerámica Ondina"), "{t}");
-    assert!(t.contains("80 grados"), "la preferencia enlazada debería venir: {t}");
+    assert!(t.contains("80 grados"), "the linked preference should come along: {t}");
 }

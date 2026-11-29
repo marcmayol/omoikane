@@ -37,11 +37,11 @@ fn proposes_once_what_repeats_and_not_what_is_already_saved() {
     for i in 0..recipes::MIN_SESSIONS - 1 {
         let c = conversation(&d, &format!("s{i}"), &review_prs);
         recipes::record(&db, &format!("s{i}"), &recipes::steps(&c).unwrap()).unwrap();
-        assert!(!recipes::propose(&db, "/web", &format!("s{i}"), &recipes::steps(&c).unwrap()).unwrap(), "con {} sesiones aún no", i + 1);
+        assert!(!recipes::propose(&db, "/web", &format!("s{i}"), &recipes::steps(&c).unwrap()).unwrap(), "not yet with {} sessions", i + 1);
     }
     let c = conversation(&d, "ultima", &review_prs);
     let steps = recipes::steps(&c).unwrap();
-    assert_eq!(steps, ["git fetch", "gh issue", "gh pr"], "sin lo que solo mira ni lo que falló");
+    assert_eq!(steps, ["git fetch", "gh issue", "gh pr"], "without what only looks nor what failed");
     recipes::record(&db, "ultima", &steps).unwrap();
     assert!(recipes::propose(&db, "/web", "ultima", &steps).unwrap());
     // Once: the next session that ends doesn't propose it again.
@@ -70,5 +70,5 @@ fn proposes_once_what_repeats_and_not_what_is_already_saved() {
         let c = conversation(&d, &format!("p{i}"), &publish);
         recipes::record(&db2, &format!("p{i}"), &recipes::steps(&c).unwrap()).unwrap();
     }
-    assert!(!recipes::propose(&db2, "/web", "p", &recipes::steps(&conversation(&d, "p0", &publish)).unwrap()).unwrap(), "la cubre la receta guardada: {:?}", candidates::all(&db2).unwrap());
+    assert!(!recipes::propose(&db2, "/web", "p", &recipes::steps(&conversation(&d, "p0", &publish)).unwrap()).unwrap(), "the saved recipe covers it: {:?}", candidates::all(&db2).unwrap());
 }

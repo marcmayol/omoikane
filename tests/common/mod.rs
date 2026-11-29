@@ -15,7 +15,7 @@ pub struct TempDir(PathBuf);
 impl TempDir {
     /// Empty: if one from before with the same name and pid was left over, it is deleted first.
     pub fn new(name: &str) -> TempDir {
-        assert!(!name.is_empty() && !name.contains(['/', '\\', '.']), "nombre de carpeta temporal: {name}");
+        assert!(!name.is_empty() && !name.contains(['/', '\\', '.']), "temporary folder name: {name}");
         let dir = std::env::temp_dir().join(format!("omoi-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

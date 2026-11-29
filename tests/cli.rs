@@ -130,7 +130,7 @@ fn move_between_projects() {
     let id = e.json(&["remember", "-k", "fact", "-t", "La web usa Astro", "Astro 5 con Tailwind."])["id"].as_str().unwrap().to_string();
     let v = e.json(&["update", &id, "--project", other.join(".").to_str().unwrap()]);
     assert!(v["project"].as_str().unwrap().ends_with("otro"), "{v}");
-    assert!(e.json(&["history", &id]).as_array().unwrap().is_empty(), "mover no crea versión");
+    assert!(e.json(&["history", &id]).as_array().unwrap().is_empty(), "moving does not create a version");
     // From the previous repo it is no longer seen; from the new one, it is.
     assert!(e.json(&["search", "astro"]).as_array().unwrap().is_empty());
     assert_eq!(e.json(&["--dir", other.to_str().unwrap(), "search", "astro"]).as_array().unwrap().len(), 1);
@@ -185,16 +185,16 @@ fn export_to_obsidian() {
     for r in [&r1, &r2] {
         let global = std::fs::read_to_string(root.join("_global").join(format!("Repetida ({}).md", suffix(&r["id"])))).unwrap();
         assert!(!global.contains("[[omoikane-global") && !global.contains("
-# "), "lo global no cuelga de ninguna nota de grupo: {global}");
+# "), "global memories hang from no group note: {global}");
     }
     let note_a = std::fs::read_to_string(root.join("repo").join(format!("{fa}.md"))).unwrap();
     assert!(note_a.starts_with("---\nomoikane: "), "{note_a}");
     assert!(note_a.contains(&format!("[[{fb}|nota-b]]")), "{note_a}");
-    assert!(note_a.contains("no-existe") && !note_a.contains("[[no-existe"), "un enlace roto va en texto: {note_a}");
+    assert!(note_a.contains("no-existe") && !note_a.contains("[[no-existe"), "a broken link goes as text: {note_a}");
     assert!(note_a.contains("\\#d62828") && note_a.contains("tags: [\"gotcha\", \"nota-a\"]"), "{note_a}");
     assert!(note_a.contains("[[proyecto-repo]]"));
     assert!(root.join("repo").join("proyecto-repo.md").exists() && root.join("_global").exists());
-    assert_eq!(std::fs::read_dir(root.join("_ficheros")).unwrap().count(), 1, "src/x.rs, citado dos veces");
+    assert_eq!(std::fs::read_dir(root.join("_ficheros")).unwrap().count(), 1, "src/x.rs, cited twice");
     assert!(vault.join(".obsidian").join("graph.json").exists());
     let all_text = |d: &Path| -> String {
         let mut s = String::new();
@@ -206,7 +206,7 @@ fn export_to_obsidian() {
         }
         s
     };
-    assert!(!all_text(&root).contains("Solo de acme"), "nada de un espacio en el vault personal");
+    assert!(!all_text(&root).contains("Solo de acme"), "nothing from a space in the personal vault");
 
     // A space, in its vault: only its own, without the global ones.
     let other = e.dir.join("vault-acme");
@@ -218,7 +218,7 @@ fn export_to_obsidian() {
     std::fs::write(root.join("repo").join("mia.md"), "---\ntitle: mía\n---\nNota mía.\n").unwrap();
     e.ok(&["forget", b["id"].as_str().unwrap(), "--yes"]);
     let n = e.json(&["export", "--obsidian", vault.to_str().unwrap()]);
-    assert!(n["deleted"].as_u64().unwrap() >= 2, "la nota y la del fichero: {n}");
+    assert!(n["deleted"].as_u64().unwrap() >= 2, "the note and the file's note: {n}");
     assert!(!root.join("repo").join(format!("{fb}.md")).exists() && root.join("repo").join("mia.md").exists());
     let note_a = std::fs::read_to_string(root.join("repo").join(format!("{fa}.md"))).unwrap();
     assert!(note_a.contains("nota-b") && !note_a.contains("[[Usamos Y"), "{note_a}");
@@ -231,7 +231,7 @@ fn export_to_obsidian() {
 fn edit(path: &Path, f: impl FnOnce(String) -> String) {
     let t = std::fs::read_to_string(path).unwrap();
     let new = f(t.clone());
-    assert_ne!(t, new, "la edición no cambia nada en {}", path.display());
+    assert_ne!(t, new, "the edit changes nothing in {}", path.display());
     std::fs::write(path, new).unwrap();
 }
 
@@ -279,7 +279,7 @@ fn import_from_obsidian() {
     assert_eq!(m["kind"], "fact");
     assert_eq!(m["content"], format!("Ver [[nota-b]] y [[no-existe]].\nEl rojo es #d62828.\nTercera línea, editada en #obsidian y con [[{}]].", id(&b)));
     let tags: Vec<&str> = m["tags"].as_array().unwrap().iter().map(|t| t.as_str().unwrap()).collect();
-    assert!(tags.contains(&"nueva") && tags.contains(&"review:2099-01-01") && !tags.iter().any(|t| t.starts_with("trade")), "las que llevan `:` no se tocan: {tags:?}");
+    assert!(tags.contains(&"nueva") && tags.contains(&"review:2099-01-01") && !tags.iter().any(|t| t.starts_with("trade")), "tags with `:` are not touched: {tags:?}");
     let h = e.json(&["history", &id(&a)]);
     assert_eq!(h[0]["title"], "Cuidado con X");
     assert_eq!(h[0]["reason"], "obsidian import");
@@ -343,7 +343,7 @@ fn import_from_obsidian() {
     let r = e.json(&["import", "--obsidian", v]);
     assert_eq!(r["created"].as_u64(), Some(1), "{r}");
     let recent = e.json(&["recent"]);
-    let new_one = recent.as_array().unwrap().iter().find(|m| m["title"] == "Idea nueva").expect("la nota nueva es una memoria");
+    let new_one = recent.as_array().unwrap().iter().find(|m| m["title"] == "Idea nueva").expect("the new note is a memory");
     assert_eq!((new_one["kind"].as_str(), new_one["pinned"].as_bool(), new_one["project"].as_str().is_some_and(|p| p.ends_with("repo"))), (Some("decision"), Some(false), true), "{new_one}");
     assert!(!new_one["tags"].as_array().unwrap().iter().any(|t| t.as_str().unwrap().starts_with("trade:")), "{new_one}");
     // Its file becomes Omoikane's copy, and another import does not duplicate it.
@@ -396,7 +396,7 @@ fn obsidian_what_does_not_get_in_is_not_lost() {
         assert!(s.len() == 1 && s[0]["note"] == "repo/idea.md" && s[0]["reason"].as_str().unwrap().contains(&id(&m)), "{r}");
         let now = e.json(&["get", &id(&m)]);
         assert_eq!((now["content"].as_str(), now["pinned"].as_bool(), now["verified"].is_object()), (Some("La base de datos es Postgres 16 (revisado)."), Some(true), true), "{now}");
-        assert!(std::fs::read_to_string(&idea).unwrap().contains("MongoDB"), "la exportación no pisa la nota");
+        assert!(std::fs::read_to_string(&idea).unwrap().contains("MongoDB"), "the export does not overwrite the note");
     }
     // An unsigned note that says the same as its memory does nothing (and makes room for its copy).
     std::fs::write(&idea, "---\nkind: decision\n---\nLa base de datos es Postgres 16 (revisado).\n").unwrap();
@@ -421,9 +421,9 @@ fn obsidian_what_does_not_get_in_is_not_lost() {
     let r = e.json(&["import", "--obsidian", v]);
     assert_eq!(r["foreign"].as_array().unwrap(), &vec![serde_json::json!("repo/Despliegue.md")], "{r}");
     assert_eq!((r["updated"].as_u64(), r["export"]["kept"].as_u64()), (Some(0), Some(1)), "{r}");
-    assert!(std::fs::read_to_string(&a_md).unwrap().contains("EDICIÓN IMPORTANTE"), "la edición sigue en el vault");
+    assert!(std::fs::read_to_string(&a_md).unwrap().contains("EDICIÓN IMPORTANTE"), "the edit stays in the vault");
     assert_eq!(e.json(&["get", &id(&a)])["content"], "Se despliega a mano.");
-    assert!(std::fs::read_to_string(&b_md).unwrap().contains("\nsig: \""), "la intacta se rehace firmada");
+    assert!(std::fs::read_to_string(&b_md).unwrap().contains("\nsig: \""), "the untouched one is rewritten signed");
     assert_eq!(e.json(&["get", &id(&b)])["content"], "Escucha en el 8010.");
     // What the message says is true: without the `omoikane:` line, it gets in as a new memory.
     edit(&a_md, |t| t.replacen(&format!("omoikane: \"{}\"\n", id(&a)), "", 1));
@@ -484,7 +484,7 @@ fn int8_model() -> Option<PathBuf> {
 #[test]
 fn model_duplicates_and_meaning() {
     let Some(int8) = int8_model() else {
-        eprintln!("SALTADO: no está el modelo int8");
+        eprintln!("SKIPPED: the int8 model is not there");
         return;
     };
     let e = TestEnv::new("modelo");
@@ -531,7 +531,7 @@ fn tools_without_mcp() {
     let list: serde_json::Value = serde_json::from_str(&e.ok(&["tool"])).unwrap();
     let names: Vec<&str> = list["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for n in ["remember", "search", "get", "update", "forget", "history", "context", "recent", "decisions"] {
-        assert!(names.contains(&n), "falta {n} en {names:?}");
+        assert!(names.contains(&n), "{n} missing from {names:?}");
     }
     assert!(list["instructions"].as_str().unwrap().contains("long-term memory"));
 
@@ -544,7 +544,7 @@ fn tools_without_mcp() {
     let saved: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(saved["saved"], true);
     let full = e.json(&["get", saved["id"].as_str().unwrap()]);
-    assert_eq!(full["source"], "mcp:claude-code", "quien llama a `omoi tool` dice quién es");
+    assert_eq!(full["source"], "mcp:claude-code", "whoever calls `omoi tool` says who they are");
 
     let o = e.omoi_with(&["tool", "search"], Some(r#"{"query":"puerto servidor"}"#), &[]);
     let r: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
@@ -601,7 +601,7 @@ fn setup_for_other_agents() {
         let o = e.omoi_with(&["setup", a, "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
         assert!(o.status.success(), "{a}: {}", String::from_utf8_lossy(&o.stderr));
         let o = e.omoi_with(&["setup", a, "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
-        assert!(String::from_utf8_lossy(&o.stdout).contains("nothing to do"), "{a} la segunda vez");
+        assert!(String::from_utf8_lossy(&o.stdout).contains("nothing to do"), "{a} the second time");
     }
     let read = |f: &str| serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(home.join(f)).unwrap()).unwrap();
     let g = read(".gemini/settings.json");
@@ -656,11 +656,11 @@ fn setup_for_other_agents() {
         ".config/kilo/commands/omoikane-web.md",
         ".grok/commands/omoikane-web.md",
     ] {
-        let t = std::fs::read_to_string(home.join(f)).unwrap_or_else(|_| panic!("falta {f}"));
+        let t = std::fs::read_to_string(home.join(f)).unwrap_or_else(|_| panic!("{f} missing"));
         assert!(t.contains("serve --open") && t.contains("127.0.0.1:7438"), "{f}: {t}");
         // And next to it `/omoikane`, which makes the agent save.
         let g = f.replace("omoikane-web", "omoikane");
-        let t = std::fs::read_to_string(home.join(&g)).unwrap_or_else(|_| panic!("falta {g}"));
+        let t = std::fs::read_to_string(home.join(&g)).unwrap_or_else(|_| panic!("{g} missing"));
         assert!(t.contains("Save to Omoikane now") && t.contains("`status`") && !t.contains("serve --open"), "{g}: {t}");
     }
     let gemini = std::fs::read_to_string(home.join(".gemini/commands/omoikane.toml")).unwrap();
@@ -688,7 +688,7 @@ fn setup_sets_aside_on_close_in_other_agents() {
         let o = e.omoi_with(&["setup", a, "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
         assert!(o.status.success(), "{a}: {}", String::from_utf8_lossy(&o.stderr));
         let o = e.omoi_with(&["setup", a, "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
-        assert!(String::from_utf8_lossy(&o.stdout).contains("nothing to do"), "{a} la segunda vez: {}", String::from_utf8_lossy(&o.stdout));
+        assert!(String::from_utf8_lossy(&o.stdout).contains("nothing to do"), "{a} the second time: {}", String::from_utf8_lossy(&o.stdout));
     }
     let read = |f: &str| serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(home.join(f)).unwrap()).unwrap();
     let codex = read(".codex/hooks.json");
@@ -707,7 +707,7 @@ fn setup_sets_aside_on_close_in_other_agents() {
     let copilot = read(".copilot/hooks/omoikane.json");
     assert!(copilot["hooks"]["SessionEnd"].to_string().contains("--session-end") && copilot["hooks"]["SessionStart"].to_string().contains("--session-start"));
     let plugin = std::fs::read_to_string(home.join(".config/opencode/plugins/omoikane.ts")).unwrap();
-    assert!(plugin.contains("session.compacted") && plugin.contains("--session-end") && !plugin.contains("viejo"), "el plugin viejo se rehace");
+    assert!(plugin.contains("session.compacted") && plugin.contains("--session-end") && !plugin.contains("viejo"), "the old plugin is rewritten");
     // A plugin that is not Omoikane's is not touched.
     std::fs::write(home.join(".config/opencode/plugins/omoikane.ts"), "// mío\n").unwrap();
     let o = e.omoi_with(&["setup", "opencode", "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
@@ -768,7 +768,7 @@ fn on_close_finds_grok_conversation_by_id() {
     };
     let c = context(&e);
     assert!(c["set_aside"].to_string().contains("la letra más grande"), "{c}");
-    assert!(context(&e).get("set_aside").is_none(), "solo una vez");
+    assert!(context(&e).get("set_aside").is_none(), "only once");
 }
 
 /// A user's own `/omoikane-web` command is not touched, nor a `/omoikane` that Omoikane did not write.
@@ -859,11 +859,11 @@ fn import_odd_entries_without_model() {
     let s = e.ok(&["import", f]);
     assert!(s.contains("imported 4") && s.contains("0 failed"), "{s}");
     let s = e.ok(&["import", f]);
-    assert!(s.contains("imported 0") && s.contains("4 skipped"), "sin modelo, la segunda vez no debe duplicar: {s}");
+    assert!(s.contains("imported 0") && s.contains("4 skipped"), "without a model, the second time must not duplicate: {s}");
     let all = e.json(&["recent", "-n", "10"]);
     let long_one = all.as_array().unwrap().iter().find(|m| m["title"].as_str().unwrap().starts_with("ttt")).unwrap();
     assert!(long_one["title"].as_str().unwrap().chars().count() <= 200);
-    assert!(long_one["content"].as_str().unwrap().contains(&long), "el título entero no se pierde");
+    assert!(long_one["content"].as_str().unwrap().contains(&long), "the whole title is not lost");
 }
 
 /// `omoi serve`: health without and with a token, and a tool over POST, like the MCP ones.
@@ -902,7 +902,7 @@ fn http_server() {
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        panic!("el servidor no arrancó");
+        panic!("the server did not start");
     };
     let h = format!("Host: 127.0.0.1:{port}");
     let without = request(&format!("GET /health HTTP/1.1\r\n{h}\r\nConnection: close\r\n\r\n"));
@@ -1096,7 +1096,7 @@ fn working_folder_can_be_on_the_network() {
     let local = std::fs::canonicalize(&repo).unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
     let unc = format!(r"\\localhost\{}$\{}", &local[..1], &local[3..]);
     if !Path::new(&unc).join("src").is_dir() {
-        eprintln!("{unc} no se puede abrir en este equipo: no se comprueba");
+        eprintln!("{unc} cannot be opened on this machine: not checked");
         return;
     }
     let omoi = |cwd: &str, args: &[&str], input: Option<&str>| -> Output {
@@ -1178,7 +1178,7 @@ fn tags_without_variants() {
     let m = e.json(&["tags", "--merge", "tests", "test"]);
     assert_eq!(m["changed"], 1, "{m}");
     assert_eq!(e.json(&["tags"]).as_array().unwrap().len(), 0);
-    assert!(!e.omoi(&["tags", "--merge", "opens", "open"]).status.success(), "las del sistema no se unen");
+    assert!(!e.omoi(&["tags", "--merge", "opens", "open"]).status.success(), "system tags are not merged");
 }
 
 /// `--evidence KIND:DETAIL` (1.13) when saving and when changing, and `get` says what it is based on.

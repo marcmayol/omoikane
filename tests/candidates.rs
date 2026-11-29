@@ -198,7 +198,7 @@ fn sets_aside_each_subagents_report() {
     asks["message"]["stop_reason"] = json!("tool_use");
     let running = [side(user("Revisa el sync")), side(asks)];
     std::fs::write(sub.join("agent-a3.jsonl"), running.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n")).unwrap();
-    assert!(candidates::from_subagent(&sub.join("agent-a3.jsonl")).unwrap().is_none(), "uno que no ha acabado no se aparta");
+    assert!(candidates::from_subagent(&sub.join("agent-a3.jsonl")).unwrap().is_none(), "one that hasn't finished is not set aside");
     // A big one (here 1 MB of tools in the middle): only the start and the end are read.
     let filler = side(tool_result("b1", &"x".repeat(1000)));
     let mut big = vec![side(user("Revisa el benchmark entero")), side(tool("b1", "Bash", json!({"command": "ls"})))];
@@ -213,12 +213,12 @@ fn sets_aside_each_subagents_report() {
     assert_eq!(c.kind, candidates::SUBAGENT);
     assert_eq!(c.text, format!("Eres el agente «velocidad» de una revisión. → {report}"));
     assert_eq!(only, report);
-    assert!(candidates::from_subagent(&sub.join("agent-a2.jsonl")).unwrap().is_none(), "con un secreto no se aparta");
+    assert!(candidates::from_subagent(&sub.join("agent-a2.jsonl")).unwrap().is_none(), "one with a secret is not set aside");
 
     candidates::set_aside(&db, "/web", "s1", &session).unwrap();
     let all = candidates::all(&db).unwrap();
     assert_eq!(all.iter().filter(|c| c.kind == "subagent").count(), 1, "{all:?}");
-    assert!(all.iter().any(|c| c.text.contains("sin el fondo verde")), "lo de la sesión principal sigue: {all:?}");
+    assert!(all.iter().any(|c| c.text.contains("sin el fondo verde")), "the main session's ones are still there: {all:?}");
     // PreCompact and then SessionEnd: it isn't duplicated.
     let n = all.len();
     candidates::set_aside(&db, "/web", "s1", &session).unwrap();

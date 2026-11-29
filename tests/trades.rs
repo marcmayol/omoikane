@@ -136,7 +136,7 @@ fn an_android_gotcha_does_not_reach_a_clients_website() {
     assert!(!Harness::ids(&p.tool_ok(&web, "recent", json!({}))).contains(&id));
     assert!(!Harness::ids(&p.tool_ok(&web, "search", json!({ "query": "emulador taskkill adb", "all_projects": true }))).contains(&id));
     let (g, error) = p.tool(&web, "get", json!({ "id": id }));
-    assert!(error, "por su id tampoco: {g}");
+    assert!(error, "not by its id either: {g}");
     assert!(!p.recall(&web, "s-web", "el emulador se queda colgado si lo cierro con taskkill").contains("taskkill /F"));
     // An Android project of another client and one with no client do.
     for cwd in [&app, &mine] {
@@ -235,7 +235,7 @@ fn trade_preferences_for_client_or_personal() {
     let r = p.tool_ok(&app, "remember", json!({ "title": "Pantallas con Scaffold y su padding", "content": "Cada pantalla nueva va dentro de un Scaffold y usa su innerPadding.", "kind": "preference", "trade": "android" }));
     assert_eq!(r["saved"], true, "{r}");
     // At start, in the preferences block: the web one only on the client's website; the Android one, in the app.
-    let (_, client_prefs) = p.at_start(&client, "s1").split_once("preferences and the pinned memories").map(|(a, b)| (a.to_string(), b.to_string())).expect("bloque");
+    let (_, client_prefs) = p.at_start(&client, "s1").split_once("preferences and the pinned memories").map(|(a, b)| (a.to_string(), b.to_string())).expect("block");
     assert!(client_prefs.contains("Revisar GEO y SEO") && client_prefs.contains("[trade web, client projects]"), "{client_prefs}");
     assert!(!client_prefs.contains("Scaffold"), "{client_prefs}");
     let personal_start = p.at_start(&personal, "s2");
@@ -307,19 +307,19 @@ fn promoting_a_clients_memory_creates_a_new_one() {
     assert_eq!(p.tool_ok(&beta, "history", json!({ "id": new_id })), json!([]));
     assert!(p.tool(&beta, "history", json!({ "id": id })).1);
     assert_eq!(p.ok(&beta, &["--json", "history", &new_id]).trim(), "[]");
-    assert!(!p.omoi(&beta, &["--json", "history", &id], "").status.success(), "por la CLI tampoco");
+    assert!(!p.omoi(&beta, &["--json", "history", &id], "").status.success(), "not through the CLI either");
     let ids = Harness::ids(&p.tool_ok(&beta, "search", json!({ "query": "emulador taskkill adb" })));
     assert!(ids.contains(&new_id) && !ids.contains(&id), "{ids:?}");
     // A verdict from acme on the trade memory: from beta, the note says nothing about acme.
     p.tool_ok(&app, "remember", json!({ "title": "En acme-app el AVD se cierra con su botón", "content": "Así lo pide Acme.", "kind": "gotcha", "supersedes": [new_id] }));
     let r = p.tool_ok(&beta, "search", json!({ "query": "emulador taskkill adb" }));
-    let m = r.as_array().unwrap().iter().find(|m| m["id"] == new_id.as_str()).expect("la de oficio").clone();
+    let m = r.as_array().unwrap().iter().find(|m| m["id"] == new_id.as_str()).expect("the trade one").clone();
     assert!(m["note"].as_str().is_some_and(|n| n.contains("not in this scope")) && !m.to_string().to_lowercase().contains("acme"), "{m}");
     let t = p.recall(&beta, "s1", "el emulador se cuelga al cerrarlo con taskkill");
     assert!(t.contains("Cerrarlo con adb emu kill") && !t.to_lowercase().contains("acme"), "{t}");
     // From acme, the note does name it.
     let r = p.tool_ok(&app, "search", json!({ "query": "emulador taskkill adb" }));
-    let m = r.as_array().unwrap().iter().find(|m| m["id"] == new_id.as_str()).expect("la de oficio").clone();
+    let m = r.as_array().unwrap().iter().find(|m| m["id"] == new_id.as_str()).expect("the trade one").clone();
     assert!(m["note"].as_str().is_some_and(|n| n.contains("AVD se cierra")), "{m}");
     // On the CLI, the same: `--trade` with the client's text exits with code 2; rewritten, another memory.
     let id2 = p.tool_ok(&app, "remember", json!({ "title": "Acme firma con su keystore", "content": "Gradle lo lee de keystore.properties.", "kind": "fact" }))["id"].as_str().unwrap().to_string();
@@ -336,7 +336,7 @@ fn promoting_a_clients_memory_creates_a_new_one() {
     p.tool_ok(&mine, "update", json!({ "id": pid, "append": "O la 8.8.", "reason": "probado" }));
     let r = p.tool_ok(&mine, "update", json!({ "id": pid, "trade": "android" }));
     assert!(r["id"] == pid.as_str() && r.get("promoted_from").is_none(), "{r}");
-    assert!(p.tool_ok(&beta, "history", json!({ "id": pid })).as_array().is_some_and(|v| !v.is_empty()), "su historial viene con ella");
+    assert!(p.tool_ok(&beta, "history", json!({ "id": pid })).as_array().is_some_and(|v| !v.is_empty()), "its history comes with it");
     // What a previous version promoted with the same id from a client (`historial_local`): its
     // history does not show from a project, but does from the general folder.
     rusqlite::Connection::open(p.dir.join("o.db")).unwrap().execute("INSERT INTO meta(k, v) VALUES ('historial_local:' || ?1, '1')", [&pid]).unwrap();
@@ -376,7 +376,7 @@ fn leak_checks_look_at_tags_key_and_data() {
         let r = base(extra.clone());
         assert!(r["saved"] == false && kinds(&r).contains(&kind.to_string()), "{extra}: {r}");
         let fields: Vec<&str> = r["trade_leaks"].as_array().unwrap().iter().filter(|f| f["type"] == kind).filter_map(|f| f["field"].as_str()).collect();
-        assert!(fields.contains(&field), "{extra}: se esperaba el campo {field}: {r}");
+        assert!(fields.contains(&field), "{extra}: expected the field {field}: {r}");
     }
     // Reserved ones do not count.
     let r = base(json!({ "tags": ["review:2026-12-01", "status", "blocking", "open"], "review_reason": "si el SDK sigue en beta" }));
@@ -413,7 +413,7 @@ fn resolving_a_trade_decision_goes_through_leak_check() {
     assert!(r["resolved"] == false && kinds(&r).contains(&"project".to_string()), "{r}");
     let o = p.omoi(&beta, &["decisions", "--resolve", &id, "--answer", "Como en acme."], "");
     assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stdout));
-    assert!(p.tool_ok(&beta, "get", json!({ "id": id }))["tags"].to_string().contains("open"), "nada se guardó");
+    assert!(p.tool_ok(&beta, "get", json!({ "id": id }))["tags"].to_string().contains("open"), "nothing was saved");
     let r = p.tool_ok(&beta, "decisions", json!({ "resolve": id, "answer": "Siempre con adb emu kill." }));
     assert_eq!(r["resolved"], true, "{r}");
     // Not again.
@@ -440,7 +440,7 @@ fn force_does_not_skip_leaks() {
         p.tool_ok(&app, "remember", v)
     };
     let r = save("En globex-tienda pasa siempre.", json!({ "force": true }));
-    assert_eq!(r["saved"], false, "force no salta las fugas: {r}");
+    assert_eq!(r["saved"], false, "force doesn't skip the leaks: {r}");
     let r = save("El plugin globex-tienda de Gradle lo rompe.", json!({ "allow_leaks": true }));
     assert_eq!(r["saved"], true, "{r}");
     for text in [r"El AVD vive en C:\Users\ana\.android\avd.", "Ver https://github.com/globex/tienda/issues/1."] {
@@ -475,7 +475,7 @@ fn a_malformed_incoming_date_does_not_block() {
         .unwrap();
     p.ok(&app, &["update", &id, "--tag", "open", "--tag", "review:pronto", "--tag", "topic:almacen", "--tag", "datos"]);
     let o = p.omoi(&app, &["update", &id, "--tag", "review:luego"], "");
-    assert!(!o.status.success(), "una nueva mal escrita sí se rechaza");
+    assert!(!o.status.success(), "a badly written new one is rejected");
     p.ok(&app, &["remember", "-k", "decision", "-t", "¿SQLite o Room?", "--key", "almacen", "--tag", "open", "Asumo Room, con migraciones."]);
     p.ok(&app, &["decisions", "--resolve", &id, "--answer", "Room."]);
     assert!(p.tool_ok(&app, "get", json!({ "id": id }))["tags"].to_string().contains("resolved"));
@@ -490,7 +490,7 @@ fn notes_do_not_name_another_client() {
     let t = p.tool_ok(&beta, "remember", json!({ "title": "El emulador se cuelga con taskkill", "content": "Cerrarlo con adb emu kill.", "kind": "gotcha", "trade": "android" }))["id"].as_str().unwrap().to_string();
     p.tool_ok(&app, "remember", json!({ "title": "En acme-app el AVD se cierra con su botón", "content": "Así lo pide Acme.", "kind": "gotcha", "supersedes": [t] }));
     let r = p.tool_ok(&beta, "search", json!({ "query": "emulador taskkill adb" }));
-    let m = r.as_array().unwrap().iter().find(|m| m["id"] == t.as_str()).expect("la de oficio").clone();
+    let m = r.as_array().unwrap().iter().find(|m| m["id"] == t.as_str()).expect("the trade one").clone();
     assert!(!m.to_string().to_lowercase().contains("acme"), "{m}");
     let text = p.recall(&beta, "s1", "el emulador se cuelga al cerrarlo con taskkill");
     assert!(text.contains("adb emu kill") && !text.to_lowercase().contains("acme"), "{text}");
@@ -544,7 +544,7 @@ fn a_clients_memory_is_not_absorbed_into_a_trade_one() {
     p.tool_ok(&app, "update", json!({ "id": a, "append": "Y en el de Ana.", "reason": "visto" }));
     let (r, error) = p.tool(&app, "update", json!({ "id": t, "content": "Cerrarlo con adb emu kill; taskkill lo cuelga.", "absorb": [a] }));
     assert!(error && r.to_string().contains("client"), "{r}");
-    assert!(p.tool_ok(&app, "get", json!({ "id": a }))["title"] == "En acme-app el emulador se cuelga", "sigue en su sitio");
+    assert!(p.tool_ok(&app, "get", json!({ "id": a }))["title"] == "En acme-app el emulador se cuelga", "stays where it was");
     // Into one from the same client, it is.
     let b = p.tool_ok(&app, "remember", json!({ "title": "El emulador de acme-app necesita la API 35", "content": "Con la 34 no arranca.", "kind": "fact" }))["id"].as_str().unwrap().to_string();
     p.tool_ok(&app, "update", json!({ "id": b, "content": "Con la 34 no arranca y taskkill lo cuelga.", "absorb": [a] }));

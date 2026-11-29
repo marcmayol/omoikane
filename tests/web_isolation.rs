@@ -86,13 +86,13 @@ impl Server {
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        panic!("el servidor no arrancó");
+        panic!("the server didn't start");
     }
 
     fn get(&self, path: &str) -> String {
         let (e, c) = self.request("GET", path, "");
         assert_eq!(e, 200, "GET {path}: {c}
-stderr del servidor: {}", std::fs::read_to_string(&self.2).unwrap_or_default());
+server stderr: {}", std::fs::read_to_string(&self.2).unwrap_or_default());
         c
     }
 
@@ -129,7 +129,7 @@ fn with_dir(path: &str, folder: &Path) -> String {
 /// What must not show from acme: nothing from globex nor the personal stuff without a space.
 fn no_others(what: &str, text: &str) {
     for x in ["Globex", "globex", "Idea de blog", "notas"] {
-        assert!(!text.contains(x), "{what} enseña «{x}» desde acme: {text}");
+        assert!(!text.contains(x), "{what} shows «{x}» from acme: {text}");
     }
 }
 
@@ -187,8 +187,8 @@ fn web_only_shows_the_space_it_started_in() {
     // From an acme project: only acme (both projects) and the global ones, in every view.
     let s = serve(&p, &p.project("acme-api"));
     let memories = s.get("/api/memories");
-    assert!(memories.contains("Acme usa Postgres") && memories.contains("Acme web en Astro"), "todo el espacio: {memories}");
-    assert!(memories.contains("Respuestas cortas"), "y lo global: {memories}");
+    assert!(memories.contains("Acme usa Postgres") && memories.contains("Acme web en Astro"), "the whole space: {memories}");
+    assert!(memories.contains("Respuestas cortas"), "and the global ones: {memories}");
     no_others("/api/memories", &memories);
     let projects: serde_json::Value = serde_json::from_str(&s.get("/api/projects")).unwrap();
     assert_eq!(projects["scope"]["scope"], "space", "{projects}");
@@ -199,7 +199,7 @@ fn web_only_shows_the_space_it_started_in() {
     assert!(names.iter().all(|n| n.starts_with("acme")), "{projects}");
     no_others("/api/projects", &projects.to_string());
     let review = s.get("/api/review");
-    assert!(review.contains("Acme API: despliegue"), "lo de acme sí: {review}");
+    assert!(review.contains("Acme API: despliegue"), "acme's ones yes: {review}");
     no_others("/api/review", &review);
     let trash = s.get("/api/trash");
     assert!(trash.contains(&forgotten_acme), "{trash}");
@@ -217,7 +217,7 @@ fn web_only_shows_the_space_it_started_in() {
     assert_eq!(e, 200, "{c}");
     no_others("/tools/recent", &c);
     let (e, c) = s.post("/tools/get", serde_json::json!({ "id": globex }));
-    assert_eq!(e, 400, "get de otro cliente: {c}");
+    assert_eq!(e, 400, "get from another client: {c}");
     no_others("/tools/get", &c);
 
     // Writing outside: nothing changes.
@@ -251,10 +251,10 @@ fn web_only_shows_the_space_it_started_in() {
         assert_eq!(e, 400, "{d}: {c}");
         assert!(t.elapsed() < std::time::Duration::from_secs(3), "{d}: {:?}", t.elapsed());
     }
-    assert_eq!(p.count("SELECT count(*) FROM memory WHERE id = ?1 AND pinned = 0 AND content LIKE '%sk-test%'", &globex), 1, "globex sigue igual");
-    assert_eq!(p.count("SELECT count(*) FROM forgotten WHERE id = ?1", &forgotten_globex), 1, "sigue en la papelera");
-    assert_eq!(p.count("SELECT count(*) FROM verdict WHERE memory_id = ?1 OR other_id = ?1", &globex_old), 0, "sin veredicto");
-    assert_eq!(p.count("SELECT count(*) FROM candidate WHERE text LIKE ?1", "%globex%"), 1, "la candidata sigue");
+    assert_eq!(p.count("SELECT count(*) FROM memory WHERE id = ?1 AND pinned = 0 AND content LIKE '%sk-test%'", &globex), 1, "globex stays the same");
+    assert_eq!(p.count("SELECT count(*) FROM forgotten WHERE id = ?1", &forgotten_globex), 1, "still in the trash");
+    assert_eq!(p.count("SELECT count(*) FROM verdict WHERE memory_id = ?1 OR other_id = ?1", &globex_old), 0, "no verdict");
+    assert_eq!(p.count("SELECT count(*) FROM candidate WHERE text LIKE ?1", "%globex%"), 1, "the candidate stays");
     // Inside, yes.
     let (e, c) = s.post("/api/restore", serde_json::json!({ "id": forgotten_acme }));
     assert_eq!(e, 200, "{c}");
@@ -265,7 +265,7 @@ fn web_only_shows_the_space_it_started_in() {
     for d in [home.clone(), p.project("globex"), p.project("notas")] {
         for path in ["/api/memories", "/api/projects", "/api/overview", "/search?q=Flutter", "/tools"] {
             let (e, c) = s.request("GET", &with_dir(path, &d), "");
-            assert_eq!(e, 403, "{path} con dir={}: {c}", d.display());
+            assert_eq!(e, 403, "{path} with dir={}: {c}", d.display());
         }
         let (e, c) = s.request("POST", &with_dir("/tools/forget", &d), &serde_json::json!({ "id": globex }).to_string());
         assert_eq!(e, 403, "{c}");
@@ -314,7 +314,7 @@ fn web_only_shows_the_space_it_started_in() {
     assert!(only_acme.contains("Acme usa Postgres"), "{only_acme}");
     no_others("?dir=acme-api desde casa", &only_acme);
     let (e, c) = s.post("/api/redact", serde_json::json!({ "id": globex }));
-    assert_eq!(e, 200, "desde casa sí: {c}");
+    assert_eq!(e, 200, "from home yes: {c}");
 }
 
 /// 1.7.1: `/api/sync` from a client only shows that space's repository, never the URL or the
@@ -359,7 +359,7 @@ fn web_sync_only_shows_the_space_repository() {
     assert_eq!(v["author"], "Marc en Acme", "{v}");
     let text = v.to_string();
     for x in ["personal", "Personal", "globex", "Globex"] {
-        assert!(!text.contains(x), "desde acme enseña «{x}»: {text}");
+        assert!(!text.contains(x), "from acme it shows «{x}»: {text}");
     }
     drop(s);
 

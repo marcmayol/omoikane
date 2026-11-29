@@ -126,11 +126,11 @@ fn several_processes_at_once_leave_just_one() {
         }
     }
     let db = db::open(&db_path).unwrap();
-    assert_eq!(with_key(&db, "kumi-perfil"), 1, "una sola memoria con la clave");
+    assert_eq!(with_key(&db, "kumi-perfil"), 1, "a single memory with the key");
     let total: i64 = db.query_row("SELECT count(*) FROM memory", [], |f| f.get(0)).unwrap();
     assert_eq!(total, 1);
     let versions: i64 = db.query_row("SELECT count(*) FROM memory_version", [], |f| f.get(0)).unwrap();
-    assert_eq!(versions, 23, "24 escrituras: una crea y 23 actualizan");
+    assert_eq!(versions, 23, "24 writes: one creates and 23 update");
     // And it is read by the key.
     let o = Command::new(env!("CARGO_BIN_EXE_omoi"))
         .current_dir(&repo)
@@ -243,9 +243,9 @@ fn kumis_route_on_three_levels() {
     let r = save(&mut db, trade.clone(), &["trade:web"], serde_json::json!({"tests": ["web", "cyber"], "ruta": ["web"]}));
     assert!(!r.created);
     let stamp = r.memory.updated_at.clone();
-    assert_eq!(versions(&db), before, "lo mismo no deja versión");
+    assert_eq!(versions(&db), before, "the same content leaves no version");
     let r = save(&mut db, trade.clone(), &["trade:web"], serde_json::json!({"ruta": ["web"], "tests": ["web"]}));
-    assert_eq!(versions(&db), before, "solo los datos no dejan versión");
+    assert_eq!(versions(&db), before, "data alone leaves no version");
     assert!(r.memory.updated_at >= stamp);
     assert_eq!(memory::data_of(&db, &[r.memory.id.as_str()]).unwrap()[&r.memory.id], serde_json::json!({"ruta": ["web"], "tests": ["web"]}));
     let other = NewMemory { content: "Otra ruta por defecto.".into(), ..trade.clone() };
@@ -314,9 +314,9 @@ fn importing_again_respects_its_fine_as_is() {
         rev.as_array().unwrap().iter().any(|a| a["kind"] == "superseded" && a["memory_id"] == old.as_str())
     };
     omoi("b.db", &["import", export]);
-    assert!(superseded(), "la que pierde queda sustituida al importar");
+    assert!(superseded(), "the losing one is superseded on import");
     omoi("b.db", &["review", "--dismiss", &old, "--kind", "superseded", "--other", &newer]);
     assert!(!superseded());
     omoi("b.db", &["import", export]);
-    assert!(!superseded(), "importar otra vez no vuelve a ponerla sustituida");
+    assert!(!superseded(), "importing again does not mark it superseded again");
 }

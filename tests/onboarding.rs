@@ -59,7 +59,7 @@ fn the_first_session_in_a_space_project_brings_the_teams_work() {
     let (_dir, mut db) = database("bienvenida");
     two_clients(&mut db);
     let t = recall::on_session_start(&mut db, "/acme/web", &input("s1", "startup")).unwrap().unwrap();
-    let (_, arrival) = t.split_once("First session in this project").unwrap_or_else(|| panic!("sin bienvenida: {t}"));
+    let (_, arrival) = t.split_once("First session in this project").unwrap_or_else(|| panic!("no welcome: {t}"));
     assert!(arrival.contains("space acme"), "{t}");
     // The other projects, with their status; this session's, no.
     assert!(arrival.contains("- api (2 memories): API: migrando a JWT — Login hecho"), "{t}");

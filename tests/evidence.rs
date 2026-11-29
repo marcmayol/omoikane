@@ -55,7 +55,7 @@ fn inferred_weighs_less_until_verified() {
 
     let r = p.ok("search", json!({ "query": "índice se recalcula cada noche" }));
     let ids: Vec<&str> = r.as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
-    assert_eq!(ids.first().copied(), tested["id"].as_str(), "la comprobada primero: {r}");
+    assert_eq!(ids.first().copied(), tested["id"].as_str(), "the checked one first: {r}");
 
     let g = p.ok("get", json!({ "id": inferred["id"] }));
     assert_eq!(g["evidence"][0]["kind"], "inferred", "{g}");
@@ -64,7 +64,7 @@ fn inferred_weighs_less_until_verified() {
     let u = p.ok("update", json!({ "id": inferred["id"], "evidence": [{ "kind": "tested", "detail": "lo vi en el log de las 03:00" }] }));
     assert_eq!(u["based_on"], "inferred, tested", "{u}");
     let h = p.ok("history", json!({ "id": inferred["id"] }));
-    assert_eq!(h.as_array().map(Vec::len), Some(0), "sin versión nueva: {h}");
+    assert_eq!(h.as_array().map(Vec::len), Some(0), "no new version: {h}");
 
     // Without detail it is not evidence.
     let (e, error) = p.call("remember", json!({ "kind": "fact", "title": "Otra", "content": "Algo distinto.", "evidence": [{ "kind": "doc", "detail": " " }] }));

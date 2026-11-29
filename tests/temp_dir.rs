@@ -20,5 +20,5 @@ fn deleted_even_if_a_file_is_released_late() {
     });
     drop(t);
     release.join().unwrap();
-    assert!(!path.exists(), "quedó {}", path.display());
+    assert!(!path.exists(), "left behind: {}", path.display());
 }

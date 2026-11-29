@@ -103,7 +103,7 @@ fn review_date_by_kind() {
     db.execute("UPDATE memory SET recalled_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 days'), recall_count = 3 WHERE id = ?1", [&decision]).unwrap();
     assert!(!warnings(&db).iter().any(|a| a.0 == review::DUE));
     db.execute("UPDATE memory SET recalled_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-140 days') WHERE id = ?1", [&decision]).unwrap();
-    assert!(warnings(&db).iter().any(|a| a.0 == review::DUE), "recordada hace 140 días: sí toca");
+    assert!(warnings(&db).iter().any(|a| a.0 == review::DUE), "recalled 140 days ago: due");
     // «Fine as is» resets the clock.
     review::dismiss(&db, &decision, review::DUE, "").unwrap();
     assert!(!warnings(&db).iter().any(|a| a.0 == review::DUE));
@@ -121,7 +121,7 @@ fn review_date_set_by_hand() {
     // Saved a month ago with today's date.
     db.execute("UPDATE memory SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days'), created_at = updated_at", []).unwrap();
     let dates: Vec<String> = warnings(&db).into_iter().filter(|a| a.0 == review::REVIEW_DATE).map(|a| a.1).collect();
-    assert_eq!(dates, vec![token.clone()], "la de mañana aún no");
+    assert_eq!(dates, vec![token.clone()], "tomorrow's one not yet");
     let a = review::notices(&db, &Scope::All).unwrap().into_iter().find(|a| a.kind == review::REVIEW_DATE).unwrap();
     assert_eq!(a.detail, format!("review date {today} reached: is it still true?"));
     // It shows in recall (it may no longer hold) and in search.
@@ -131,7 +131,7 @@ fn review_date_set_by_hand() {
     // A single reached date is enough for the startup warning, far below the threshold.
     let counts = review::pending(&db, &Scope::All).unwrap();
     assert_eq!(counts.get(review::REVIEW_DATE), Some(&1));
-    let warning = review::notice(&db, &counts, 2).unwrap().expect("avisa con una sola");
+    let warning = review::notice(&db, &counts, 2).unwrap().expect("warns with a single one");
     assert!(warning.contains("1 review dates reached"), "{warning}");
     // «Fine as is» marks it as reviewed.
     review::dismiss(&db, &token, review::REVIEW_DATE, "").unwrap();
