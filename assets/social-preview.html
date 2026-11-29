@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- Source of assets/social-preview.png (1280x640, GitHub social preview).
+     Render it with scripts/social-preview.sh after changing the text. -->
+<html><head><meta charset="utf-8"><style>
+@font-face{font-family:Shippori;src:url(fonts/shippori-600.woff2)}
+@font-face{font-family:Plex;src:url(fonts/plex-sans.woff2)}
+@font-face{font-family:PlexMono;src:url(fonts/plex-mono-400.woff2)}
+html,body{margin:0;width:1280px;height:640px;overflow:hidden;background:#07060a}
+.bg{position:absolute;inset:0;background:url(banner-original.jpg) right center/auto 640px no-repeat}
+.scrim{position:absolute;inset:0;background:linear-gradient(90deg,#07060a 0%,#07060a 42%,rgba(7,6,10,.7) 52%,rgba(7,6,10,0) 64%)}
+.t{position:absolute;left:72px;top:0;bottom:0;width:640px;display:flex;flex-direction:column;justify-content:center}
+.kanji{font-family:Shippori;font-size:34px;color:#e9b872;letter-spacing:.2em;margin-bottom:6px}
+h1{font-family:Shippori;font-weight:600;font-size:96px;line-height:1;margin:0 0 28px;color:#f6deb0;text-shadow:0 0 28px rgba(240,160,70,.45)}
+p{font-family:Plex;font-size:38px;line-height:1.22;margin:0 0 26px;color:#f3ece2;font-weight:500;text-shadow:0 2px 12px #07060a}
+.s{font-family:PlexMono;font-size:21px;color:#c9a57a;text-shadow:0 2px 10px #07060a}
+</style></head><body><div class="bg"></div><div class="scrim"></div>
+<div class="t"><div class="kanji">思兼</div><h1>Omoikane</h1>
+<p>Local memory for AI coding agents</p>
+<div class="s">One binary · one SQLite file · automatic recall</div></div></body></html>
