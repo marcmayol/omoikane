@@ -22,7 +22,7 @@
 //!   --a-bin / --b-bin    the `omoi` of each configuration (by default, the one in `target/release`)
 //!   --a-env / --b-env    K=V for that configuration (can be repeated)
 //!   --a-extra / --b-extra <tsv>  memories (`m` lines) that only that configuration's database has
-//!   --rondas <n>         passes per case to measure time (default 1)
+//!   --rounds <n>         passes per case to measure time (default 1)
 //!   --json <file>        what each configuration injected in each case, to look at later
 //!
 //! Each configuration has its own copy of the database and its own Omoikane folder
@@ -91,7 +91,7 @@ fn read_tsv(f: &Path) -> Result<(Vec<Mem>, Vec<Case>)> {
                 message: message.to_string(),
                 cwd: rest.first().filter(|c| !c.is_empty()).map(|c| c.to_string()),
             }),
-            _ => bail!("{}:{}: línea que no es `m` ni `q`", f.display(), i + 1),
+            _ => bail!("{}:{}: a line that is neither `m` nor `q`", f.display(), i + 1),
         }
     }
     Ok((ms, qs))
@@ -207,7 +207,7 @@ impl Side {
         // With `OMOIKANE_TRAZA` in the configuration, the whole trace; otherwise, the start of an error.
         if !err.trim().is_empty() && round == 0 {
             let trace = self.env.iter().any(|(k, _)| k == "OMOIKANE_TRAZA");
-            eprintln!("[{}] caso {}: {}", self.name, case + 1, if trace { err.to_string() } else { short(&err, 200) });
+            eprintln!("[{}] case {}: {}", self.name, case + 1, if trace { err.to_string() } else { short(&err, 200) });
         }
         Ok((injected_ids(&String::from_utf8_lossy(&out.stdout)), ms))
     }
@@ -220,8 +220,8 @@ fn main() -> Result<()> {
     let (mut a, mut b) = (Config::default(), Config::default());
     let mut i = 0;
     while i < args.len() {
-        let value = || args.get(i + 1).cloned().ok_or_else(|| anyhow!("falta el valor de {}", args[i]));
-        let pair = |v: String| -> Result<(String, String)> { v.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())).ok_or_else(|| anyhow!("{v}: se esperaba K=V")) };
+        let value = || args.get(i + 1).cloned().ok_or_else(|| anyhow!("missing the value of {}", args[i]));
+        let pair = |v: String| -> Result<(String, String)> { v.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())).ok_or_else(|| anyhow!("{v}: expected K=V")) };
         match args[i].as_str() {
             "--base" => base = Some(value()?.into()),
             "--a-bin" => a.bin = Some(value()?.into()),
@@ -230,18 +230,18 @@ fn main() -> Result<()> {
             "--b-env" => b.env.push(pair(value()?)?),
             "--a-extra" => a.extra = Some(value()?.into()),
             "--b-extra" => b.extra = Some(value()?.into()),
-            "--rondas" => rounds = value()?.parse()?,
+            "--rounds" => rounds = value()?.parse()?,
             "--json" => json = Some(value()?.into()),
             x if !x.starts_with("--") && cases_file.is_none() => {
                 cases_file = Some(x.into());
                 i += 1;
                 continue;
             }
-            x => bail!("opción desconocida: {x}"),
+            x => bail!("unknown option: {x}"),
         }
         i += 2;
     }
-    let cases_file = cases_file.ok_or_else(|| anyhow!("uso: eval CASOS [--base db] [--a-bin|--b-bin omoi] [--a-env|--b-env K=V] [--a-extra|--b-extra tsv] [--rondas n] [--json f]"))?;
+    let cases_file = cases_file.ok_or_else(|| anyhow!("usage: eval CASES [--base db] [--a-bin|--b-bin omoi] [--a-env|--b-env K=V] [--a-extra|--b-extra tsv] [--rounds n] [--json f]"))?;
     let (mems, cases) = read_tsv(&cases_file)?;
 
     // Everything in its own temporary folder, which is never the user's Omoikane folder.
@@ -252,7 +252,7 @@ fn main() -> Result<()> {
         && let Ok(home) = home.canonicalize()
         && tmp.starts_with(&home)
     {
-        bail!("la carpeta temporal está dentro de {}", home.display());
+        bail!("the temp folder is inside {}", home.display());
     }
     // It is deleted at the end, also if something fails: it may hold the copy of a real database.
     let _cleanup = Cleanup(tmp.clone());
@@ -263,7 +263,7 @@ fn main() -> Result<()> {
     if let Some(b) = &base {
         copy_db(b, &base_db)?;
     }
-    let folders = tmp.join("proyectos");
+    let folders = tmp.join("projects");
     let mut keys = save(&base_db, &mems, &folders)?;
 
     let release = std::env::current_exe()?.parent().and_then(Path::parent).map(|d| d.join(format!("omoi{}", std::env::consts::EXE_SUFFIX)));
@@ -276,13 +276,13 @@ fn main() -> Result<()> {
         if let Some(extra) = &cfg.extra {
             let (ms, qs) = read_tsv(extra)?;
             if !qs.is_empty() {
-                bail!("{}: un fichero extra solo lleva memorias (`m`)", extra.display());
+                bail!("{}: an extra file only holds memories (`m`)", extra.display());
             }
             keys.extend(save(&db, &ms, &folders)?);
         }
-        let bin = cfg.bin.or(release.clone()).ok_or_else(|| anyhow!("¿qué omoi? usa --{}-bin", name.to_lowercase()))?;
+        let bin = cfg.bin.or(release.clone()).ok_or_else(|| anyhow!("which omoi? use --{}-bin", name.to_lowercase()))?;
         if !bin.exists() {
-            bail!("{} no existe (cargo build --release)", bin.display());
+            bail!("{} does not exist (cargo build --release)", bin.display());
         }
         sides.push(Side { name, bin, env: cfg.env, home, db, output: Vec::new(), times: Vec::new(), titles: BTreeMap::new() });
     }
@@ -307,7 +307,7 @@ fn main() -> Result<()> {
                 let by_title: Vec<&String> = all.iter().filter(|x| x.1.eq_ignore_ascii_case(e)).map(|x| &x.0).collect();
                 if by_id.len() == 1 { Some(by_id[0].clone()) } else if by_title.len() == 1 { Some(by_title[0].clone()) } else { None }
             });
-            s.insert(id.ok_or_else(|| anyhow!("caso {}: «{e}» no es una clave, un id ni un título único", n + 1))?);
+            s.insert(id.ok_or_else(|| anyhow!("case {}: «{e}» is not a key, an id or a unique title", n + 1))?);
         }
         expected.push(s);
     }
@@ -340,9 +340,9 @@ fn main() -> Result<()> {
     };
     let positives = expected.iter().filter(|e| !e.is_empty()).count();
     let negatives = cases.len() - positives;
-    println!("# Recall: {} casos ({positives} con memoria esperada, {negatives} sin ninguna) · {}", cases.len(), cases_file.display());
+    println!("# Recall: {} cases ({positives} with an expected memory, {negatives} with none) · {}", cases.len(), cases_file.display());
     if let Some(b) = &base {
-        println!("base: copia de {} ({} memorias)", b.display(), all.len());
+        println!("base: copy of {} ({} memories)", b.display(), all.len());
     }
     for l in &sides {
         println!("{}: {} {:?}", l.name, l.bin.display(), l.env);
@@ -351,30 +351,30 @@ fn main() -> Result<()> {
     println!("| | A | B |\n|---|---|---|");
     let mut rows: Vec<(String, [String; 2])> = Vec::new();
     let mut row = |name: &str, f: &dyn Fn(&Side) -> String| rows.push((name.to_string(), [f(&sides[0]), f(&sides[1])]));
-    row("casos bien", &|l| {
+    row("right cases", &|l| {
         let n = (0..cases.len()).filter(|&n| right(n, &l.output[n])).count();
-        format!("{n} de {} ({:.0} %)", cases.len(), 100.0 * n as f64 / cases.len().max(1) as f64)
+        format!("{n} of {} ({:.0} %)", cases.len(), 100.0 * n as f64 / cases.len().max(1) as f64)
     });
-    row("con memoria esperada: trae alguna", &|l| {
+    row("with an expected memory: brings one", &|l| {
         let n = (0..cases.len()).filter(|&n| !expected[n].is_empty() && right(n, &l.output[n])).count();
-        format!("{n} de {positives}")
+        format!("{n} of {positives}")
     });
-    row("sin memoria esperada: nada (correcto)", &|l| {
+    row("with no expected memory: nothing (right)", &|l| {
         let n = (0..cases.len()).filter(|&n| expected[n].is_empty() && l.output[n].is_empty()).count();
-        format!("{n} de {negatives}")
+        format!("{n} of {negatives}")
     });
-    row("precisión (inyectadas que tocaban)", &|l| {
+    row("precision (injected that were expected)", &|l| {
         let total: usize = l.output.iter().map(Vec::len).sum();
         let ok: usize = (0..cases.len()).map(|n| l.output[n].iter().filter(|g| inside(g, &expected[n])).count()).sum();
-        format!("{ok} de {total} ({:.0} %)", 100.0 * ok as f64 / total.max(1) as f64)
+        format!("{ok} of {total} ({:.0} %)", 100.0 * ok as f64 / total.max(1) as f64)
     });
-    row("cobertura (esperadas que llegan)", &|l| {
+    row("coverage (expected that arrive)", &|l| {
         let total: usize = expected.iter().map(BTreeSet::len).sum();
         let ok: usize = (0..cases.len()).map(|n| expected[n].iter().filter(|e| l.output[n].iter().any(|g| e.starts_with(g.as_str()))).count()).sum();
-        format!("{ok} de {total} ({:.0} %)", 100.0 * ok as f64 / total.max(1) as f64)
+        format!("{ok} of {total} ({:.0} %)", 100.0 * ok as f64 / total.max(1) as f64)
     });
-    row("memorias inyectadas por caso", &|l| format!("{:.2}", l.output.iter().map(Vec::len).sum::<usize>() as f64 / cases.len().max(1) as f64));
-    row("tiempo P50 / P95 (ms)", &|l| format!("{:.1} / {:.1}", percentile(&l.times, 0.5), percentile(&l.times, 0.95)));
+    row("memories injected per case", &|l| format!("{:.2}", l.output.iter().map(Vec::len).sum::<usize>() as f64 / cases.len().max(1) as f64));
+    row("time P50 / P95 (ms)", &|l| format!("{:.1} / {:.1}", percentile(&l.times, 0.5), percentile(&l.times, 0.95)));
     for (name, [x, y]) in &rows {
         println!("| {name} | {x} | {y} |");
     }
@@ -382,13 +382,13 @@ fn main() -> Result<()> {
     let title = |l: &Side, g: &str| l.titles.iter().find(|(id, _)| id.starts_with(g)).map(|(_, t)| short(t, 60)).unwrap_or_else(|| g.to_string());
     let list = |l: &Side, n: usize| -> String {
         if l.output[n].is_empty() {
-            "nada".into()
+            "nothing".into()
         } else {
             l.output[n].iter().map(|g| format!("{}{}", if inside(g, &expected[n]) { "✓ " } else { "✗ " }, title(l, g))).collect::<Vec<_>>().join("; ")
         }
     };
     let expected_text = |n: usize| -> String {
-        if expected[n].is_empty() { "nada".into() } else { expected[n].iter().map(|e| title(&sides[1], &e[..12.min(e.len())])).collect::<Vec<_>>().join("; ") }
+        if expected[n].is_empty() { "nothing".into() } else { expected[n].iter().map(|e| title(&sides[1], &e[..12.min(e.len())])).collect::<Vec<_>>().join("; ") }
     };
     let (mut fixed, mut broken, mut others) = (Vec::new(), Vec::new(), Vec::new());
     for n in 0..cases.len() {
@@ -401,10 +401,10 @@ fn main() -> Result<()> {
             others.push(n);
         }
     }
-    for (header, v) in [("Arreglados (mal en A, bien en B)", &fixed), ("Rotos (bien en A, mal en B)", &broken), ("Otros cambios (igual de bien o de mal)", &others)] {
+    for (header, v) in [("Fixed (wrong in A, right in B)", &fixed), ("Broken (right in A, wrong in B)", &broken), ("Other changes (equally right or wrong)", &others)] {
         println!("\n## {header}: {}", v.len());
         for &n in v.iter() {
-            println!("- #{} «{}»\n  esperado: {}\n  A: {}\n  B: {}", n + 1, short(&cases[n].message, 110), expected_text(n), list(&sides[0], n), list(&sides[1], n));
+            println!("- #{} «{}»\n  expected: {}\n  A: {}\n  B: {}", n + 1, short(&cases[n].message, 110), expected_text(n), list(&sides[0], n), list(&sides[1], n));
         }
     }
 
@@ -412,10 +412,10 @@ fn main() -> Result<()> {
         let v: Vec<serde_json::Value> = (0..cases.len())
             .map(|n| {
                 serde_json::json!({
-                    "caso": n + 1, "mensaje": cases[n].message, "esperadas": expected[n],
+                    "case": n + 1, "message": cases[n].message, "expected": expected[n],
                     "a": sides[0].output[n], "b": sides[1].output[n],
-                    "a_titulos": sides[0].output[n].iter().map(|g| title(&sides[0], g)).collect::<Vec<_>>(),
-                    "b_titulos": sides[1].output[n].iter().map(|g| title(&sides[1], g)).collect::<Vec<_>>(),
+                    "a_titles": sides[0].output[n].iter().map(|g| title(&sides[0], g)).collect::<Vec<_>>(),
+                    "b_titles": sides[1].output[n].iter().map(|g| title(&sides[1], g)).collect::<Vec<_>>(),
                 })
             })
             .collect();

@@ -4,15 +4,15 @@
 //!   cargo build --release && cargo run --release --example performance -- [options]
 //!
 //! Options:
-//!   --contra <version>   the Release to compare against (default: the latest published); it is downloaded
+//!   --against <version>  the Release to compare against (default: the latest published); it is downloaded
 //!                        from GitHub and checked as on an update: signature of `SHA256SUMS` with the
 //!                        Omoikane key and SHA-256 of the package
 //!   --a-bin <omoi>       instead of downloading it, this binary as the old one
 //!   --b-bin <omoi>       the new one (default: the one in `target/release`)
-//!   --memorias <n>       size of the synthetic database (default 10,000)
-//!   --rondas <n>         measurements per test and binary (default 30)
-//!   --margen <x>         how much slower is tolerated, as a proportion of the median (default 0.25)
-//!   --minimo-ms <ms>     and in milliseconds: below this it doesn't count as slower (default 5)
+//!   --memories <n>       size of the synthetic database (default 10,000)
+//!   --rounds <n>         measurements per test and binary (default 30)
+//!   --margin <x>         how much slower is tolerated, as a proportion of the median (default 0.25)
+//!   --min-ms <ms>        and in milliseconds: below this it doesn't count as slower (default 5)
 //!
 //! How it avoids the false positives of a noisy machine (GitHub runners are):
 //! - Both binaries are measured on the same machine, at the same moment and on copies of the same
@@ -106,7 +106,7 @@ fn create_db(db: &Path, folders: &Path, n: usize) -> Result<PathBuf> {
     }
     let kinds = [Kind::Fact, Kind::Decision, Kind::Gotcha, Kind::Fact, Kind::Preference, Kind::Fact];
     let save = |c: &mut rusqlite::Connection, project: String, kind: Kind, title: String, content: String| -> Result<()> {
-        memory::save(c, NewMemory { project, kind: Some(kind), title, content, source: "rendimiento".into(), ..Default::default() }, None)?;
+        memory::save(c, NewMemory { project, kind: Some(kind), title, content, source: "performance".into(), ..Default::default() }, None)?;
         Ok(())
     };
     // The real ones, so the queries find theirs among the filler.
@@ -234,14 +234,14 @@ fn measure(test: Test, sides: &[Side; 2], cwd: &Path, queries: &[String], rounds
     // Warm up: the first call pays for the cold disk cache and doesn't count.
     for l in sides {
         for _ in 0..3 {
-            test.measure(l, cwd, &queries[0], &format!("calentar-{pass}"))?;
+            test.measure(l, cwd, &queries[0], &format!("warmup-{pass}"))?;
         }
     }
     let mut m = Measurement { a: Vec::new(), b: Vec::new(), same: 0, queries: 0 };
     for r in 0..rounds {
         let q = &queries[r % queries.len()];
         // The same session for both (each with its own database): the recall doesn't repeat what was already injected.
-        let session = format!("rendimiento-{pass}-{r}");
+        let session = format!("performance-{pass}-{r}");
         let order = if r % 2 == 0 { [0, 1] } else { [1, 0] };
         let mut ids: [Vec<String>; 2] = Default::default();
         for k in order {
@@ -263,34 +263,34 @@ fn main() -> Result<()> {
     let (mut n, mut rounds, mut margin, mut min_ms) = (10_000usize, 30usize, 0.25f64, 5.0f64);
     let mut i = 0;
     while i < args.len() {
-        let value = args.get(i + 1).cloned().ok_or_else(|| anyhow!("falta el valor de {}", args[i]))?;
+        let value = args.get(i + 1).cloned().ok_or_else(|| anyhow!("missing the value of {}", args[i]))?;
         match args[i].as_str() {
-            "--contra" => against = Some(value.trim_start_matches('v').to_string()),
+            "--against" => against = Some(value.trim_start_matches('v').to_string()),
             "--a-bin" => a_bin = Some(value.into()),
             "--b-bin" => b_bin = Some(value.into()),
-            "--memorias" => n = value.parse()?,
-            "--rondas" => rounds = value.parse()?,
-            "--margen" => margin = value.replace(',', ".").parse()?,
-            "--minimo-ms" => min_ms = value.replace(',', ".").parse()?,
-            x => bail!("opción desconocida: {x} (mira el principio de examples/performance.rs)"),
+            "--memories" => n = value.parse()?,
+            "--rounds" => rounds = value.parse()?,
+            "--margin" => margin = value.replace(',', ".").parse()?,
+            "--min-ms" => min_ms = value.replace(',', ".").parse()?,
+            x => bail!("unknown option: {x} (see the top of examples/performance.rs)"),
         }
         i += 2;
     }
-    anyhow::ensure!(rounds >= 5, "al menos 5 rondas");
+    anyhow::ensure!(rounds >= 5, "at least 5 rounds");
 
-    let tmp = std::env::temp_dir().join(format!("omoi-rendimiento-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("omoi-performance-{}", std::process::id()));
     std::fs::create_dir_all(&tmp)?;
     let tmp = tmp.canonicalize()?;
     if let Some(home) = std::env::home_dir().map(|h| h.join(".omoikane"))
         && let Ok(home) = home.canonicalize()
         && tmp.starts_with(&home)
     {
-        bail!("la carpeta temporal está dentro de {}", home.display());
+        bail!("the temp folder is inside {}", home.display());
     }
     let cleanup = Cleanup(tmp.clone());
 
     let release = std::env::current_exe()?.parent().and_then(Path::parent).map(|d| d.join(format!("omoi{}", std::env::consts::EXE_SUFFIX)));
-    let b_bin = b_bin.or(release).filter(|b| b.exists()).ok_or_else(|| anyhow!("no está el omoi nuevo: cargo build --release (o --b-bin)"))?;
+    let b_bin = b_bin.or(release).filter(|b| b.exists()).ok_or_else(|| anyhow!("the new omoi is missing: cargo build --release (or --b-bin)"))?;
     let (a_bin, a_origin) = match a_bin {
         Some(b) => {
             let origin = b.display().to_string();
@@ -299,22 +299,22 @@ fn main() -> Result<()> {
         None => {
             let v = match against {
                 Some(v) => v,
-                None => omoikane::update::latest().context("¿cuál es la última Release? (o --contra <versión>)")?,
+                None => omoikane::update::latest().context("which is the latest Release? (or --against <version>)")?,
             };
-            eprintln!("bajando omoi {v} y comprobando su firma y su SHA-256…");
-            (omoikane::update::download_version(&v, &tmp.join("antes"))?, format!("Release v{v}, signature and SHA-256 checked"))
+            eprintln!("downloading omoi {v} and checking its signature and its SHA-256…");
+            (omoikane::update::download_version(&v, &tmp.join("before"))?, format!("Release v{v}, signature and SHA-256 checked"))
         }
     };
     let version = |b: &Path| -> String {
         Command::new(b).arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
     };
 
-    eprintln!("creando una base de {n} memorias…");
+    eprintln!("creating a database of {n} memories…");
     let t = Instant::now();
     let base = tmp.join("base.db");
-    let cwd = create_db(&base, &tmp.join("proyectos"), n)?;
-    eprintln!("  en {:.1} s", t.elapsed().as_secs_f64());
-    let no_models = tmp.join("sin-modelos");
+    let cwd = create_db(&base, &tmp.join("projects"), n)?;
+    eprintln!("  in {:.1} s", t.elapsed().as_secs_f64());
+    let no_models = tmp.join("no-models");
     std::fs::create_dir_all(&no_models)?;
     let side = |name: &str, bin: PathBuf| -> Result<Side> {
         let home = tmp.join(name);
@@ -335,7 +335,7 @@ fn main() -> Result<()> {
     );
     let mut failed = Vec::new();
     for test in [Test::Recall, Test::SearchProject, Test::SearchAll] {
-        eprintln!("midiendo {}…", test.name());
+        eprintln!("measuring {}…", test.name());
         let is_slow = |m: &Measurement| {
             let (a, b) = (percentile(&m.a, 0.5), percentile(&m.b, 0.5));
             b > a * (1.0 + margin) && b - a > min_ms
@@ -343,7 +343,7 @@ fn main() -> Result<()> {
         let mut m = measure(test, &sides, &cwd, &queries, rounds, 0)?;
         let mut verdict = "ok";
         if is_slow(&m) {
-            eprintln!("  más lenta: se mide otra vez");
+            eprintln!("  slower: measuring it again");
             let again = measure(test, &sides, &cwd, &queries, rounds, 1)?;
             verdict = if is_slow(&again) { "**slower**" } else { "ok (slower once, not twice)" };
             if is_slow(&again) {
@@ -368,7 +368,7 @@ fn main() -> Result<()> {
         let _ = std::fs::OpenOptions::new().append(true).create(true).open(f).and_then(|mut f| f.write_all(report.as_bytes()));
     }
     if !failed.is_empty() {
-        eprintln!("más lento que la versión anterior: {}", failed.join(", "));
+        eprintln!("slower than the previous version: {}", failed.join(", "));
         // `exit` doesn't run the `Drop`s: the temp folder is deleted first.
         drop(cleanup);
         std::process::exit(1);

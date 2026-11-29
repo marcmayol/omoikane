@@ -1,8 +1,9 @@
 //! Measure the 0.4 improvements with real notes (not uploaded to the repo) and questions with their answer.
 //!
-//!   cargo run --release --example improvements -- busqueda NOTAS TSV...
+//!   cargo run --release --example improvements -- search NOTES TSV...
+//!   cargo run --release --example improvements -- failures NOTES TSV
 //!
-//! NOTAS: folder of Claude Code notes (one .md per note with `description:` in the front matter).
+//! NOTES: folder of Claude Code notes (one .md per note with `description:` in the front matter).
 //! TSV: `<kind><TAB><file><TAB><question>` (file `-` if it has no answer).
 
 use anyhow::{Result, anyhow};
@@ -15,14 +16,14 @@ use std::path::Path;
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("busqueda") if args.len() >= 3 => search(Path::new(&args[1]), &args[2..]),
-        Some("fallos") if args.len() == 3 => failures(Path::new(&args[1]), &args[2]),
-        _ => Err(anyhow!("uso: mejoras busqueda NOTAS TSV...")),
+        Some("search") if args.len() >= 3 => search(Path::new(&args[1]), &args[2..]),
+        Some("failures") if args.len() == 3 => failures(Path::new(&args[1]), &args[2]),
+        _ => Err(anyhow!("usage: improvements search NOTES TSV... | improvements failures NOTES TSV")),
     }
 }
 
 fn model() -> Result<Model> {
-    omoikane::models::open_current()?.ok_or_else(|| anyhow!("sin modelo: omoi model install"))
+    omoikane::models::open_current()?.ok_or_else(|| anyhow!("no model: omoi model install"))
 }
 
 pub fn notes(dir: &Path) -> Result<Vec<(String, String, String)>> {
@@ -47,6 +48,7 @@ pub fn notes(dir: &Path) -> Result<Vec<(String, String, String)>> {
 pub fn questions(tsv: &str) -> Result<Vec<(String, String, String)>> {
     Ok(std::fs::read_to_string(tsv)?
         .lines()
+        // "tipo" is the header row of the (private) TSV files: kept as it is.
         .filter(|l| !l.trim().is_empty() && !l.starts_with("tipo\t"))
         .filter_map(|l| {
             let c: Vec<&str> = l.split('\t').collect();
@@ -57,7 +59,7 @@ pub fn questions(tsv: &str) -> Result<Vec<(String, String, String)>> {
 
 fn search(dir: &Path, tsvs: &[String]) -> Result<()> {
     let m = model()?;
-    let tmp = std::env::temp_dir().join(format!("omoi-mejoras-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("omoi-improvements-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let mut db = omoikane::db::open(&tmp.join("o.db"))?;
     let mut file_of = HashMap::new();
@@ -66,15 +68,15 @@ fn search(dir: &Path, tsvs: &[String]) -> Result<()> {
         file_of.insert(memory::save(&mut db, n, Some(&m))?.id, f);
     }
     let o = SearchOptions { scope: Scope::from_project(&db, "/p")?, kind: None, tags: vec![], limit: 5 };
-    let mut configs: Vec<(String, Fusion)> = vec![("rescate (0.5.0)".into(), Fusion::Fallback)];
+    let mut configs: Vec<(String, Fusion)> = vec![("fallback (0.5.0)".into(), Fusion::Fallback)];
     for from in [0.30f32, 0.40, 0.50, 0.60] {
         for slots in [1usize, 2] {
-            configs.push((format!("reserva {slots} desde {from}"), Fusion::Reserve { slots, min_similarity: from }));
+            configs.push((format!("reserve {slots} from {from}"), Fusion::Reserve { slots, min_similarity: from }));
         }
     }
     for tsv in tsvs {
         let qs = questions(tsv)?;
-        println!("\n=== {tsv}: {} preguntas", qs.len());
+        println!("\n=== {tsv}: {} questions", qs.len());
         let kinds: Vec<String> = qs.iter().map(|q| q.0.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
         print!("{:<26}", "");
         for t in &kinds {
@@ -124,7 +126,7 @@ fn search(dir: &Path, tsvs: &[String]) -> Result<()> {
 /// The ones that fail (top-1) in a TSV, with what came out first.
 pub fn failures(dir: &Path, tsv: &str) -> Result<()> {
     let m = model()?;
-    let tmp = std::env::temp_dir().join(format!("omoi-fallos-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("omoi-failures-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let mut db = omoikane::db::open(&tmp.join("o.db"))?;
     let mut file_of = HashMap::new();
@@ -140,8 +142,8 @@ pub fn failures(dir: &Path, tsv: &str) -> Result<()> {
         let r = search_with(&mut db, &q, &o, Some(&m), omoikane::vectors::SEARCH_SIMILARITY, Fusion::Fallback)?;
         let pos = r.iter().position(|x| file_of[&x.memory.id] == f);
         if pos != Some(0) {
-            let first = r.first().map_or("(nada)".to_string(), |x| file_of[&x.memory.id].clone());
-            println!("[{kind}] puesto {:?}  «{q}»\n    buena: {f}   primera: {first}", pos.map(|p| p + 1));
+            let first = r.first().map_or("(none)".to_string(), |x| file_of[&x.memory.id].clone());
+            println!("[{kind}] rank {:?}  «{q}»\n    right: {f}   first: {first}", pos.map(|p| p + 1));
         }
     }
     Ok(())

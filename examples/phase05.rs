@@ -1,8 +1,8 @@
 //! Phase 0.5: load the model in milliseconds without changing a single vector.
 //!
-//!   cargo run --release --example phase05 -- compilar        int8 → mappable format
-//!   cargo run --release --example phase05 -- abrir           open + first vector (measure cold)
-//!   cargo run --release --example phase05 -- equivalencia D… ids and vectors against tokenizers and model2vec-rs
+//!   cargo run --release --example phase05 -- compile         int8 → mappable format
+//!   cargo run --release --example phase05 -- open            open + first vector (measure cold)
+//!   cargo run --release --example phase05 -- equivalence D…  ids and vectors against tokenizers and model2vec-rs
 
 use anyhow::{Result, anyhow};
 use omoikane::embed::{Model, compile};
@@ -22,17 +22,17 @@ fn main() -> Result<()> {
     let int8 = models_dir().join("potion-multilingual-128M-int8");
     let fast = models_dir().join("potion-multilingual-128M-omoi");
     match args.first().map(String::as_str) {
-        Some("compilar") => {
+        Some("compile") => {
             let t = Instant::now();
             compile(&int8, &fast)?;
-            println!("compilado en {:.0} ms → {}", ms(t), fast.display());
+            println!("compiled in {:.0} ms → {}", ms(t), fast.display());
             for f in std::fs::read_dir(&fast)? {
                 let f = f?;
                 println!("  {:<20} {:>8.1} MB", f.file_name().to_string_lossy(), f.metadata()?.len() as f64 / 1e6);
             }
             Ok(())
         }
-        Some("abrir") => {
+        Some("open") => {
             let dir = args.get(1).map_or(fast, PathBuf::from);
             let t = Instant::now();
             let m = Model::open(&dir)?;
@@ -45,10 +45,10 @@ fn main() -> Result<()> {
             for f in HARD.iter().take(10) {
                 std::hint::black_box(m.vector(f)?);
             }
-            println!("abrir {open_ms:.1} ms · primer vector {first_ms:.2} ms · 10 más {:.2} ms · dim {}", ms(t), v.len());
+            println!("open {open_ms:.1} ms · first vector {first_ms:.2} ms · 10 more {:.2} ms · dim {}", ms(t), v.len());
             Ok(())
         }
-        Some("residente") => {
+        Some("resident") => {
             // Opens, encodes a corpus and stays alive so its memory can be measured from outside.
             let m = Model::open(&fast)?;
             let sentences = corpus(&args[2..]);
@@ -56,23 +56,23 @@ fn main() -> Result<()> {
             for f in &sentences {
                 std::hint::black_box(m.vector(f)?);
             }
-            println!("{} frases en {:.0} ms; esperando", sentences.len(), ms(t));
+            println!("{} sentences in {:.0} ms; waiting", sentences.len(), ms(t));
             std::thread::sleep(std::time::Duration::from_secs(args.get(1).map_or(Ok(20), |s| s.parse())?));
             Ok(())
         }
-        Some("residente-m2v") => {
+        Some("resident-m2v") => {
             // The same with model2vec-rs, to compare.
             let m = model2vec_rs::model::StaticModel::from_pretrained(&int8, None, None, None)?;
             let sentences = corpus(&args[2..]);
             for batch in sentences.chunks(512) {
                 std::hint::black_box(m.encode_with_args(batch, None, 512));
             }
-            println!("{} frases; esperando", sentences.len());
+            println!("{} sentences; waiting", sentences.len());
             std::thread::sleep(std::time::Duration::from_secs(args.get(1).map_or(Ok(20), |s| s.parse())?));
             Ok(())
         }
-        Some("equivalencia") => equivalence(&int8, &fast, &args[1..]),
-        _ => Err(anyhow!("uso: fase05 compilar | abrir [DIR] | residente[-m2v] SEG DIR… | equivalencia DIR…")),
+        Some("equivalence") => equivalence(&int8, &fast, &args[1..]),
+        _ => Err(anyhow!("usage: phase05 compile | open [DIR] | resident[-m2v] SECS DIR… | equivalence DIR…")),
     }
 }
 
@@ -127,7 +127,7 @@ fn corpus(dirs: &[String]) -> Vec<String> {
 
 fn equivalence(int8: &Path, fast: &Path, dirs: &[String]) -> Result<()> {
     let sentences = corpus(dirs);
-    println!("{} frases", sentences.len());
+    println!("{} sentences", sentences.len());
 
     let reference = tokenizers::Tokenizer::from_file(int8.join("tokenizer.json")).map_err(|e| anyhow!("{e}"))?;
     let original = model2vec_rs::model::StaticModel::from_pretrained(int8, None, None, None)?;
@@ -144,7 +144,7 @@ fn equivalence(int8: &Path, fast: &Path, dirs: &[String]) -> Result<()> {
         if a != b {
             differing_ids += 1;
             if differing_ids <= 5 {
-                println!("ids distintos: {f:?}\n  tokenizers {a:?}\n  omoi       {b:?}");
+                println!("different ids: {f:?}\n  tokenizers {a:?}\n  omoi       {b:?}");
             }
         }
     }
@@ -162,17 +162,17 @@ fn equivalence(int8: &Path, fast: &Path, dirs: &[String]) -> Result<()> {
             }
         }
     }
-    println!("tokens comparados      {tokens}");
-    println!("frases con ids distintos  {differing_ids} de {}", sentences.len());
-    println!("coseno mínimo con model2vec-rs  {worst:.6}  ({worst_sentence:.80?})");
+    println!("tokens compared        {tokens}");
+    println!("sentences with different ids  {differing_ids} of {}", sentences.len());
+    println!("minimum cosine with model2vec-rs  {worst:.6}  ({worst_sentence:.80?})");
 
     let sample: Vec<&String> = sentences.iter().take(2000).collect();
     let t = Instant::now();
     for f in &sample {
         std::hint::black_box(new_model.vector(f)?);
     }
-    println!("vector medio            {:.3} ms", ms(t) / sample.len() as f64);
-    anyhow::ensure!(differing_ids == 0 && worst >= 0.9999, "NO equivalente");
-    println!("EQUIVALENTE");
+    println!("mean vector             {:.3} ms", ms(t) / sample.len() as f64);
+    anyhow::ensure!(differing_ids == 0 && worst >= 0.9999, "NOT equivalent");
+    println!("EQUIVALENT");
     Ok(())
 }

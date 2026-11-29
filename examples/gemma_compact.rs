@@ -11,11 +11,12 @@ fn main() -> anyhow::Result<()> {
     let (source, dest) = (&a[0], &a[1]);
     let t = Instant::now();
     compact(source, dest)?;
-    println!("compactado en {:.1} s", t.elapsed().as_secs_f64());
+    println!("compacted in {:.1} s", t.elapsed().as_secs_f64());
     let original = Gemma::load(source)?;
     let t = Instant::now();
     let compact = Gemma::load(dest)?;
-    println!("carga del compacto: {:.2} s", t.elapsed().as_secs_f64());
+    println!("loading the compact one: {:.2} s", t.elapsed().as_secs_f64());
+    // Spanish and English on purpose: the model is multilingual (test input).
     let texts = [
         ("¿por qué falla el login en Windows?", TextKind::Query),
         ("How does the cat clone guess which language to colorize when reading from a pipe?", TextKind::Query),
@@ -28,12 +29,12 @@ fn main() -> anyhow::Result<()> {
         let y = compact.vector(text, kind)?;
         let c: f32 = x.iter().zip(&y).map(|(a, b)| a * b).sum();
         worst = worst.min(c);
-        println!("coseno {c:.5}  {text}");
+        println!("cosine {c:.5}  {text}");
     }
     let t = Instant::now();
     for _ in 0..20 {
         compact.vector(texts[1].0, TextKind::Query)?;
     }
-    println!("peor coseno {worst:.5}; consulta media {:.1} ms", t.elapsed().as_secs_f64() * 1000.0 / 20.0);
+    println!("worst cosine {worst:.5}; mean query {:.1} ms", t.elapsed().as_secs_f64() * 1000.0 / 20.0);
     Ok(())
 }

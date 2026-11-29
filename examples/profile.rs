@@ -13,11 +13,11 @@ fn main() -> anyhow::Result<()> {
     let t = Instant::now();
     let tok_b = std::fs::read(dir.join("tokenizer.json"))?;
     let mod_b = std::fs::read(dir.join("model.safetensors"))?;
-    println!("leer ficheros              {:>7.0} ms", ms(t));
+    println!("read files                 {:>7.0} ms", ms(t));
 
     let t = Instant::now();
     let v: serde_json::Value = serde_json::from_slice(&tok_b)?;
-    println!("solo parsear el JSON       {:>7.0} ms", ms(t));
+    println!("parse the JSON only        {:>7.0} ms", ms(t));
     drop(v);
 
     let t = Instant::now();
@@ -35,11 +35,11 @@ fn main() -> anyhow::Result<()> {
 
     let t = Instant::now();
     let raw: Vec<i8> = mod_b[..].iter().map(|&b| b as i8).collect();
-    println!("copiar tabla int8          {:>7.0} ms ({} MB)", ms(t), raw.len() >> 20);
+    println!("copy int8 table            {:>7.0} ms ({} MB)", ms(t), raw.len() >> 20);
 
     let t = Instant::now();
     let m = model2vec_rs::model::StaticModel::from_bytes(&tok_b, &mod_b, std::fs::read(dir.join("config.json"))?, None)?;
-    println!("from_bytes completo        {:>7.0} ms", ms(t));
+    println!("full from_bytes            {:>7.0} ms", ms(t));
     drop(m);
     Ok(())
 }

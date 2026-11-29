@@ -1,8 +1,8 @@
 //! Phase 0: measure before deciding.
 //!
-//!   cargo run --release --example phase0 -- cuantizar   downloads the f32 model, writes our own int8 and compares
-//!   cargo run --release --example phase0 -- cargar DIR  loads a model and encodes one sentence (to measure cold)
-//!   cargo run --release --example phase0 -- buscar N    vec0 and FTS5 with N synthetic memories
+//!   cargo run --release --example phase0 -- quantize    downloads the f32 model, writes our own int8 and compares
+//!   cargo run --release --example phase0 -- load DIR    loads a model and encodes one sentence (to measure cold)
+//!   cargo run --release --example phase0 -- search N    vec0 and FTS5 with N synthetic memories
 
 use anyhow::{Context, Result, anyhow};
 use model2vec_rs::model::StaticModel;
@@ -15,10 +15,10 @@ const REPO: &str = "minishlab/potion-multilingual-128M";
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("cuantizar") => quantize(),
-        Some("cargar") => load(Path::new(args.get(1).context("falta DIR")?)),
-        Some("buscar") => search(args.get(1).map_or(Ok(50_000), |n| n.parse())?),
-        _ => Err(anyhow!("uso: fase0 cuantizar | cargar DIR | buscar N")),
+        Some("quantize") => quantize(),
+        Some("load") => load(Path::new(args.get(1).context("missing DIR")?)),
+        Some("search") => search(args.get(1).map_or(Ok(50_000), |n| n.parse())?),
+        _ => Err(anyhow!("usage: phase0 quantize | load DIR | search N")),
     }
 }
 
@@ -34,6 +34,7 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
+// Spanish and English on purpose: the model is multilingual (test input, not user-facing text).
 const SENTENCES: &[&str] = &[
     "fallo de login en la pantalla de acceso",
     "bug en auth: el token caduca antes de tiempo",
@@ -49,18 +50,18 @@ fn quantize() -> Result<()> {
     // Downloads (or reuses from the Hugging Face cache) the official f32 model.
     let t = Instant::now();
     let api = hf_hub_dir()?;
-    println!("descarga/caché       {:>8.0} ms  {}", ms(t), api.display());
+    println!("download/cache       {:>8.0} ms  {}", ms(t), api.display());
 
     let t = Instant::now();
     let f32m = StaticModel::from_pretrained(&api, None, None, None)?;
-    println!("carga f32            {:>8.0} ms", ms(t));
+    println!("load f32             {:>8.0} ms", ms(t));
 
     // Our own int8: one scale per row, folded into `weights` so the file carries it along.
     let bytes = std::fs::read(api.join("model.safetensors"))?;
     let st = SafeTensors::deserialize(&bytes)?;
-    let emb = st.tensor("embeddings").or_else(|_| st.tensor("0")).context("sin embeddings")?;
+    let emb = st.tensor("embeddings").or_else(|_| st.tensor("0")).context("no embeddings")?;
     let [rows, dim]: [usize; 2] = emb.shape().try_into()?;
-    anyhow::ensure!(emb.dtype() == Dtype::F32, "se esperaba f32, es {:?}", emb.dtype());
+    anyhow::ensure!(emb.dtype() == Dtype::F32, "expected f32, it is {:?}", emb.dtype());
     let table: Vec<f32> = emb.data().as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
     let mapping: Option<Vec<usize>> = st.tensor("mapping").ok().map(|t| match t.dtype() {
         Dtype::I64 => t.data().as_chunks::<8>().0.iter().map(|b| i64::from_le_bytes(*b) as usize).collect(),
@@ -71,7 +72,7 @@ fn quantize() -> Result<()> {
         _ => t.data().as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect(),
     });
     println!(
-        "tensores             filas {rows}, mapping {}, weights {}",
+        "tensors              rows {rows}, mapping {}, weights {}",
         mapping.as_ref().map_or("no".into(), |m| m.len().to_string()),
         weights.as_ref().map_or("no".into(), |w| w.len().to_string())
     );
@@ -109,7 +110,7 @@ fn quantize() -> Result<()> {
     }
     let mb = |p: &Path| std::fs::metadata(p).map(|m| m.len() as f64 / 1e6).unwrap_or(0.0);
     println!(
-        "int8 escrito         {:.1} MB modelo + {:.1} MB tokenizer  {}",
+        "int8 written         {:.1} MB model + {:.1} MB tokenizer  {}",
         mb(&out_dir.join("model.safetensors")),
         mb(&out_dir.join("tokenizer.json")),
         out_dir.display()
@@ -117,15 +118,15 @@ fn quantize() -> Result<()> {
 
     let t = Instant::now();
     let i8m = StaticModel::from_pretrained(&out_dir, None, None, None)?;
-    println!("carga int8           {:>8.0} ms", ms(t));
+    println!("load int8            {:>8.0} ms", ms(t));
 
     let sentences: Vec<String> = SENTENCES.iter().map(|s| s.to_string()).collect();
     let a = f32m.encode(&sentences);
     let b = i8m.encode(&sentences);
     let fidelity = a.iter().zip(&b).map(|(x, y)| cosine(x, y)).fold(1.0_f32, f32::min);
-    println!("fidelidad int8 vs f32  coseno mínimo {fidelity:.5}");
+    println!("int8 vs f32 fidelity  minimum cosine {fidelity:.5}");
 
-    println!("\nsimilitud con «{}» (int8):", SENTENCES[0]);
+    println!("\nsimilarity to «{}» (int8):", SENTENCES[0]);
     for (i, f) in SENTENCES.iter().enumerate().skip(1) {
         println!("  {:.3}  {f}", cosine(&b[0], &b[i]));
     }
@@ -135,7 +136,7 @@ fn quantize() -> Result<()> {
     for _ in 0..1000 {
         std::hint::black_box(i8m.encode(&one));
     }
-    println!("\nencode 1 frase       {:>8.3} ms", ms(t) / 1000.0);
+    println!("\nencode 1 sentence    {:>8.3} ms", ms(t) / 1000.0);
     Ok(())
 }
 
@@ -144,7 +145,7 @@ fn hf_hub_dir() -> Result<PathBuf> {
     // from_pretrained with the repo id downloads to the cache; then we look for the snapshot to read the files.
     StaticModel::from_pretrained(REPO, None, None, None)?;
     let base = std::env::home_dir().unwrap().join(".cache/huggingface/hub/models--minishlab--potion-multilingual-128M/snapshots");
-    let snap = std::fs::read_dir(&base)?.next().context("sin snapshot")??.path();
+    let snap = std::fs::read_dir(&base)?.next().context("no snapshot")??.path();
     Ok(snap)
 }
 
@@ -154,7 +155,7 @@ fn load(dir: &Path) -> Result<()> {
     let load_ms = ms(t);
     let t = Instant::now();
     let v = m.encode(&["fallo de login".to_string()]);
-    println!("carga {load_ms:.0} ms · primer encode {:.2} ms · dim {}", ms(t), v[0].len());
+    println!("load {load_ms:.0} ms · first encode {:.2} ms · dim {}", ms(t), v[0].len());
     Ok(())
 }
 
@@ -189,7 +190,7 @@ fn search(n: usize) -> Result<()> {
             ) -> std::os::raw::c_int,
         >(sqlite_vec::sqlite3_vec_init as *const ())));
     }
-    let path = std::env::temp_dir().join("omoikane-fase0.db");
+    let path = std::env::temp_dir().join("omoikane-phase0.db");
     for s in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{}{s}", path.display()));
     }
@@ -222,8 +223,8 @@ fn search(n: usize) -> Result<()> {
         }
     }
     tx.commit()?;
-    println!("insertar {n} memorias   {:>8.0} ms", ms(t));
-    println!("tamaño de la base        {:>8.1} MB", std::fs::metadata(&path)?.len() as f64 / 1e6);
+    println!("insert {n} memories     {:>8.0} ms", ms(t));
+    println!("database size            {:>8.1} MB", std::fs::metadata(&path)?.len() as f64 / 1e6);
 
     let queries: Vec<Vec<u8>> = (0..50).map(|_| vector(&mut r)).collect();
     {
@@ -233,7 +234,7 @@ fn search(n: usize) -> Result<()> {
             let rows: Vec<i64> = q.query_map([c], |f| f.get(0))?.collect::<Result<_, _>>()?;
             std::hint::black_box(rows);
         }
-        println!("KNN vec0 k=40            {:>8.2} ms por consulta", ms(t) / queries.len() as f64);
+        println!("KNN vec0 k=40            {:>8.2} ms per query", ms(t) / queries.len() as f64);
     }
 
     let texts: Vec<String> = (0..50).map(|_| sentence(&mut r, 4)).collect();
@@ -245,12 +246,12 @@ fn search(n: usize) -> Result<()> {
             let rows: Vec<i64> = q.query_map([query], |f| f.get(0))?.collect::<Result<_, _>>()?;
             std::hint::black_box(rows);
         }
-        println!("FTS5 bm25 top 40         {:>8.2} ms por consulta", ms(t) / texts.len() as f64);
+        println!("FTS5 bm25 top 40         {:>8.2} ms per query", ms(t) / texts.len() as f64);
     }
     drop(db);
     let t = Instant::now();
     let db = rusqlite::Connection::open(&path)?;
     let _: i64 = db.query_row("SELECT count(*) FROM f WHERE f MATCH '\"cador\"'", [], |f| f.get(0))?;
-    println!("abrir base + 1 consulta  {:>8.2} ms (lo que paga el hook)", ms(t));
+    println!("open db + 1 query        {:>8.2} ms (what the hook pays)", ms(t));
     Ok(())
 }

@@ -29,7 +29,7 @@ fn main() -> anyhow::Result<()> {
         open_ms.push(t.elapsed().as_secs_f64() * 1000.0);
     }
     let bpe = bpe.unwrap();
-    println!("cargar tokenizer.json: {:.0} ms; compilar: {:.0} ms; abrir el compilado: {:?} ms; {} bytes", hf_load.as_secs_f64() * 1000.0, compile_t.as_secs_f64() * 1000.0, open_ms, std::fs::metadata(&dest)?.len());
+    println!("load tokenizer.json: {:.0} ms; compile: {:.0} ms; open the compiled one: {:?} ms; {} bytes", hf_load.as_secs_f64() * 1000.0, compile_t.as_secs_f64() * 1000.0, open_ms, std::fs::metadata(&dest)?.len());
 
     let (mut total, mut different, mut toks) = (0, 0, 0usize);
     let (mut ms_hf, mut ms_bpe) = (0.0, 0.0);
@@ -51,15 +51,15 @@ fn main() -> anyhow::Result<()> {
                     bad += 1;
                     if bad <= 3 {
                         let p = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
-                        println!("  DISTINTO en {g}: {:?}… hf {:?} bpe {:?} (desde {p}: {:?} / {:?})", s.chars().take(60).collect::<String>(), a.len(), b.len(), &a[p..(p + 5).min(a.len())], &b[p..(p + 5).min(b.len())]);
+                        println!("  DIFFERENT in {g}: {:?}… hf {:?} bpe {:?} (from {p}: {:?} / {:?})", s.chars().take(60).collect::<String>(), a.len(), b.len(), &a[p..(p + 5).min(a.len())], &b[p..(p + 5).min(b.len())]);
                     }
                 }
             }
         }
-        println!("{g}: {n} textos, {bad} distintos");
+        println!("{g}: {n} texts, {bad} different");
         total += n;
         different += bad;
     }
-    println!("TOTAL {total} textos ({toks} tokens), {different} distintos; tokenizar: tokenizers {ms_hf:.0} ms, compilado {ms_bpe:.0} ms");
+    println!("TOTAL {total} texts ({toks} tokens), {different} different; tokenize: tokenizers {ms_hf:.0} ms, compiled {ms_bpe:.0} ms");
     Ok(())
 }

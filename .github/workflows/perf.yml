@@ -32,4 +32,4 @@ jobs:
         run: |
           # The version, through gh (with the job's token; without it the API has a shared per-IP limit).
           v=$(gh release view --repo marcmayol/omoikane --json tagName --jq .tagName)
-          cargo run --release --locked --example performance -- --contra "${v#v}"
+          cargo run --release --locked --example performance -- --against "${v#v}"

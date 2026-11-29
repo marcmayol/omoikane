@@ -1,8 +1,8 @@
 //! Preparing phase 2: measure before deciding.
 //!
-//!   cargo run --release --example phase2 -- duplicados   does cosine separate duplicates from similar topics?
-//!   cargo run --release --example phase2 -- vectores N   vec0 versus BLOB + vec_distance_cosine, filtering by project
-//!   cargo run --release --example phase2 -- busqueda     search accuracy with tests/searches.tsv by threshold
+//!   cargo run --release --example phase2 -- duplicates   does cosine separate duplicates from similar topics?
+//!   cargo run --release --example phase2 -- vectors N    vec0 versus BLOB + vec_distance_cosine, filtering by project
+//!   cargo run --release --example phase2 -- search       search accuracy with tests/searches.tsv by threshold
 //!   cargo run --release --example phase2 -- dupreal DIR  the duplicate warning, with the production code and real notes
 
 use anyhow::{Result, anyhow};
@@ -12,16 +12,16 @@ use std::time::Instant;
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("duplicados") => duplicates(),
-        Some("vectores") => vectors(args.get(1).map_or(Ok(5000), |n| n.parse())?),
-        Some("busqueda") => search(),
-        Some("variantes") => variants(),
-        Some("centrar") => center(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("falta la carpeta"))?)),
-        Some("real") => real(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("falta la carpeta"))?)),
-        Some("dupprod") => dupprod(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("falta la carpeta"))?)),
-        Some("dupcob") => dupcob(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("falta la carpeta"))?)),
-        Some("dupreal") => dupreal(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("falta la carpeta"))?)),
-        _ => Err(anyhow!("uso: fase2 duplicados | vectores N | busqueda")),
+        Some("duplicates") => duplicates(),
+        Some("vectors") => vectors(args.get(1).map_or(Ok(5000), |n| n.parse())?),
+        Some("search") => search(),
+        Some("variants") => variants(),
+        Some("center") => center(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("missing the folder"))?)),
+        Some("real") => real(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("missing the folder"))?)),
+        Some("dupprod") => dupprod(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("missing the folder"))?)),
+        Some("dupcob") => dupcob(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("missing the folder"))?)),
+        Some("dupreal") => dupreal(std::path::Path::new(args.get(1).ok_or_else(|| anyhow!("missing the folder"))?)),
+        _ => Err(anyhow!("usage: phase2 duplicates | vectors N | search | variants | center DIR | real DIR | dupprod DIR | dupcob DIR | dupreal DIR")),
     }
 }
 
@@ -60,6 +60,7 @@ fn jaccard(a: &str, b: &str) -> f32 {
 /// The best threshold to separate `dup` from `rel` and its accuracy (over dup + rel).
 fn best_threshold(v: &[(String, f32)]) -> (f32, f32) {
     let mut best = (0.0, 0.0);
+    // "dup", "rel" and "otro" are the classes in the first column of tests/duplicate_pairs.tsv: kept as they are.
     for i in 0..=200 {
         let u = i as f32 / 200.0;
         let right = v
@@ -81,7 +82,7 @@ fn summary(name: &str, v: &[(String, f32)]) {
         let mut x: Vec<f32> = v.iter().filter(|(c, _)| c == class).map(|(_, s)| *s).collect();
         x.sort_by(f32::total_cmp);
         println!(
-            "  {class:<5} n={:<3} min {:.3}  mediana {:.3}  max {:.3}",
+            "  {class:<5} n={:<3} min {:.3}  median {:.3}  max {:.3}",
             x.len(),
             x[0],
             x[x.len() / 2],
@@ -89,7 +90,7 @@ fn summary(name: &str, v: &[(String, f32)]) {
         );
     }
     let (u, accuracy) = best_threshold(v);
-    println!("  mejor umbral dup/rel: {u:.3} → acierto {:.0} %", accuracy * 100.0);
+    println!("  best dup/rel threshold: {u:.3} → accuracy {:.0} %", accuracy * 100.0);
 }
 
 fn duplicates() -> Result<()> {
@@ -113,16 +114,16 @@ fn duplicates() -> Result<()> {
         jac.push((class.clone(), j));
         mix.push((class.clone(), 0.5 * c + 0.5 * j));
     }
-    summary("coseno (model2vec int8)", &cos);
-    summary("jaccard de palabras", &jac);
-    summary("0,5·coseno + 0,5·jaccard", &mix);
-    println!("\nlos dup con menos coseno:");
+    summary("cosine (model2vec int8)", &cos);
+    summary("word jaccard", &jac);
+    summary("0.5·cosine + 0.5·jaccard", &mix);
+    println!("\nthe dup pairs with the lowest cosine:");
     let mut d: Vec<_> = pairs.iter().zip(&cos).filter(|(p, _)| p.0 == "dup").collect();
     d.sort_by(|a, b| a.1.1.total_cmp(&b.1.1));
     for (p, (_, c)) in d.iter().take(4) {
         println!("  {c:.3}  «{}» / «{}»", p.1, p.2);
     }
-    println!("los rel con más coseno:");
+    println!("the rel pairs with the highest cosine:");
     let mut r: Vec<_> = pairs.iter().zip(&cos).filter(|(p, _)| p.0 == "rel").collect();
     r.sort_by(|a, b| b.1.1.total_cmp(&a.1.1));
     for (p, (_, c)) in r.iter().take(4) {
@@ -159,7 +160,7 @@ fn median(mut v: Vec<f64>) -> f64 {
 /// project 3 and the global ones, two ways, interleaved.
 fn vectors(n: usize) -> Result<()> {
     omoikane::db::register_sqlite_vec();
-    let path = std::env::temp_dir().join(format!("omoi-fase2-{}.db", std::process::id()));
+    let path = std::env::temp_dir().join(format!("omoi-phase2-{}.db", std::process::id()));
     let mut db = rusqlite::Connection::open(&path)?;
     db.execute_batch(
         "PRAGMA journal_mode=WAL;
@@ -179,7 +180,7 @@ fn vectors(n: usize) -> Result<()> {
     }
     tx.commit()?;
     let in_scope: i64 = db.query_row("SELECT count(*) FROM memory WHERE project IN ('/p3', '')", [], |row| row.get(0))?;
-    println!("{n} memorias, {in_scope} en el ámbito (/p3 + globales)");
+    println!("{n} memories, {in_scope} in scope (/p3 + global)");
 
     let queries: Vec<Vec<u8>> = (0..30).map(|_| r.vector()).collect();
     // A: vec0 with no filter (it can't filter by project in the KNN), asking for extra and filtering afterwards.
@@ -205,9 +206,9 @@ fn vectors(n: usize) -> Result<()> {
             same += 1;
         }
     }
-    println!("A vec0 k=400 y filtrar después   mediana {:.2} ms", median(ta));
-    println!("B BLOB + vec_distance_cosine     mediana {:.2} ms", median(tb));
-    println!("mismos 40 resultados en {same} de {} consultas", queries.len());
+    println!("A vec0 k=400 and filter later    median {:.2} ms", median(ta));
+    println!("B BLOB + vec_distance_cosine     median {:.2} ms", median(tb));
+    println!("same 40 results in {same} of {} queries", queries.len());
     drop(a);
     drop(b);
     drop(db);
@@ -227,7 +228,7 @@ fn search() -> Result<()> {
     use omoikane::search::{SearchOptions, search_with};
     use omoikane::memory::{self, Scope, NewMemory, Kind};
     let m = model()?;
-    let dir = std::env::temp_dir().join(format!("omoi-fase2-busqueda-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("omoi-phase2-search-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut db = omoikane::db::open(&dir.join("o.db"))?;
     let mut keys = std::collections::HashMap::new();
@@ -250,9 +251,9 @@ fn search() -> Result<()> {
         }
     }
     let answered = queries.iter().filter(|(k, _)| k != "-").count();
-    println!("{} memorias, {} consultas con respuesta, {} sin respuesta
+    println!("{} memories, {} queries with an answer, {} without an answer
 ", keys.len(), answered, queries.len() - answered);
-    println!("{:<18} {:>7} {:>7} {:>6}   {:>16} {:>14}", "modo", "top-1", "top-3", "MRR", "sin resp. con algo", "ruido medio");
+    println!("{:<18} {:>7} {:>7} {:>6}   {:>16} {:>14}", "mode", "top-1", "top-3", "MRR", "no answer, got some", "mean noise");
     let configs = configs();
     let o = SearchOptions { scope: Scope::All, kind: None, tags: vec![], limit: 5 };
     for (name, with_model, u, fusion) in &configs {
@@ -261,15 +262,15 @@ fn search() -> Result<()> {
             let r = search_with(&mut db, q, &o, with_model.then_some(&m), *u, *fusion)?;
             let ranked: Vec<&String> = r.iter().map(|r| &keys[&r.memory.id]).collect();
             if key == "-" {
-                if std::env::var_os("DETALLE").is_some() && !ranked.is_empty() {
-                    println!("    {name}: sin respuesta «{q}» → {:?}", ranked);
+                if std::env::var_os("DETAIL").is_some() && !ranked.is_empty() {
+                    println!("    {name}: no answer «{q}» → {:?}", ranked);
                 }
                 with_any += usize::from(!ranked.is_empty());
                 noise += ranked.len();
                 continue;
             }
-            if std::env::var_os("DETALLE").is_some() && ranked.first().map(|k| *k != key).unwrap_or(true) {
-                println!("    {name}: «{q}» → {:?} (esperada {key})", ranked.iter().take(3).collect::<Vec<_>>());
+            if std::env::var_os("DETAIL").is_some() && ranked.first().map(|k| *k != key).unwrap_or(true) {
+                println!("    {name}: «{q}» → {:?} (expected {key})", ranked.iter().take(3).collect::<Vec<_>>());
             }
             if let Some(i) = ranked.iter().position(|k| *k == key) {
                 top1 += usize::from(i == 0);
@@ -279,7 +280,7 @@ fn search() -> Result<()> {
         }
         let unanswered = queries.len() - answered;
         println!(
-            "{name:<18} {:>6.0}% {:>6.0}% {:>6.2}   {:>11} de {unanswered} {:>14.1}",
+            "{name:<18} {:>6.0}% {:>6.0}% {:>6.2}   {:>11} of {unanswered} {:>14.1}",
             100.0 * top1 as f64 / answered as f64,
             100.0 * top3 as f64 / answered as f64,
             mrr / answered as f64,
@@ -289,7 +290,7 @@ fn search() -> Result<()> {
     }
     // Similarity of the right memory and of the best that comes up in queries with no answer.
     println!("
-similitud (coseno) consulta → memoria esperada, y lo más alto en las sin respuesta:");
+similarity (cosine) query → expected memory, and the highest in the ones without an answer:");
     let mut expected = Vec::new();
     let mut unrelated = Vec::new();
     for (key, q) in &queries {
@@ -304,9 +305,9 @@ similitud (coseno) consulta → memoria esperada, y lo más alto en las sin resp
     for (s, q) in expected.iter().take(6) {
         println!("  {s:.3}  «{q}»");
     }
-    println!("  … mediana {:.3}, máx {:.3}", expected[expected.len() / 2].0, expected.last().unwrap().0);
+    println!("  … median {:.3}, max {:.3}", expected[expected.len() / 2].0, expected.last().unwrap().0);
     unrelated.sort_by(f32::total_cmp);
-    println!("  sin respuesta, lo más parecido: {:?}", unrelated.iter().map(|x| format!("{x:.3}")).collect::<Vec<_>>());
+    println!("  no answer, the closest: {:?}", unrelated.iter().map(|x| format!("{x:.3}")).collect::<Vec<_>>());
     drop(db);
     let _ = std::fs::remove_dir_all(dir);
     Ok(())
@@ -329,7 +330,7 @@ fn variants() -> Result<()> {
     let vc: Vec<Vec<f32>> = mems.iter().map(|x| m.vector(&x.2)).collect::<Result<_>>()?;
     let va: Vec<Vec<f32>> = mems.iter().map(|x| m.vector(&format!("{}
 {}", x.1, x.2))).collect::<Result<_>>()?;
-    let names = ["título+contenido", "solo título", "solo contenido", "máx(título, t+c)"];
+    let names = ["title+content", "title only", "content only", "max(title, t+c)"];
     let mut top1 = [0usize; 4];
     let mut noise = [0f32; 4];
     for (key, q) in &queries {
@@ -351,7 +352,7 @@ fn variants() -> Result<()> {
     }
     let n = queries.iter().filter(|(k, _)| k != "-").count();
     for k in 0..4 {
-        println!("{:<20} top-1 solo vector {:>3.0}%   máx. similitud en las sin respuesta {:.3}", names[k], 100.0 * top1[k] as f64 / n as f64, noise[k]);
+        println!("{:<20} top-1 vector only {:>3.0}%   max similarity in the ones without an answer {:.3}", names[k], 100.0 * top1[k] as f64 / n as f64, noise[k]);
     }
     Ok(())
 }
@@ -401,7 +402,7 @@ fn real(dir: &std::path::Path) -> Result<()> {
             }
         }
     }
-    println!("{} notas, {} consultas (resúmenes del índice)", notes.len(), queries.len());
+    println!("{} notes, {} queries (summaries from the index)", notes.len(), queries.len());
 
     // Duplicates: every pair of different notes.
     let vs: Vec<Vec<f32>> = notes.iter().map(|n| m.vector(&omoikane::vectors::text(&n.1, &n.2))).collect::<Result<_>>()?;
@@ -415,9 +416,9 @@ fn real(dir: &std::path::Path) -> Result<()> {
     let total = pairs.len();
     for u in [0.60f32, 0.65, 0.70, 0.75, 0.80] {
         let n = pairs.iter().filter(|p| p.0 >= u).count();
-        println!("pares de notas distintas con coseno ≥ {u:.2}: {n} de {total}");
+        println!("pairs of different notes with cosine ≥ {u:.2}: {n} of {total}");
     }
-    println!("los más parecidos (revisar si son duplicados de verdad):");
+    println!("the closest ones (check whether they really are duplicates):");
     for (s, i, j) in pairs.iter().take(8) {
         println!("  {s:.3}  {} / {}", notes[*i].0, notes[*j].0);
     }
@@ -433,7 +434,7 @@ fn real(dir: &std::path::Path) -> Result<()> {
     }
     let o = SearchOptions { scope: Scope::All, kind: None, tags: vec![], limit: 5 };
     println!("
-{:<18} {:>7} {:>7} {:>6}", "modo", "top-1", "top-3", "MRR");
+{:<18} {:>7} {:>7} {:>6}", "mode", "top-1", "top-3", "MRR");
     let configs = configs();
     for (name, with_model, u, fusion) in &configs {
         let (mut t1, mut t3, mut mrr) = (0, 0, 0.0);
@@ -495,10 +496,10 @@ fn center(dir: &std::path::Path) -> Result<()> {
         p
     };
     let (pb, pc) = (pairs(&vs), pairs(&cs));
-    println!("{} notas reales, {} pares (todos distintos)", texts.len(), pb.len());
+    println!("{} real notes, {} pairs (all different)", texts.len(), pb.len());
     for u in [0.5f32, 0.6, 0.65, 0.7, 0.8] {
         println!(
-            "  ≥ {u:.2}: sin centrar {:>5}   centrados {:>5}",
+            "  ≥ {u:.2}: uncentered {:>5}   centered {:>5}",
             pb.iter().filter(|x| **x >= u).count(),
             pc.iter().filter(|x| **x >= u).count()
         );
@@ -514,9 +515,9 @@ fn center(dir: &std::path::Path) -> Result<()> {
         .collect();
     let sentences: Vec<String> = cal_pairs.iter().flat_map(|p| [p.1.clone(), p.2.clone()]).collect();
     let fv: Vec<Vec<f32>> = sentences.iter().map(|t| m.vector(t)).collect::<Result<_>>()?;
-    for (name, v) in [("sin centrar", fv.clone()), ("centrados", centered(&fv))] {
+    for (name, v) in [("uncentered", fv.clone()), ("centered", centered(&fv))] {
         let r: Vec<(String, f32)> = cal_pairs.iter().enumerate().map(|(i, p)| (p.0.clone(), cosine(&v[2 * i], &v[2 * i + 1]))).collect();
-        summary(&format!("pares de calibración, {name}"), &r);
+        summary(&format!("calibration pairs, {name}"), &r);
     }
     // Real notes centered with the notes' mean, calibration pairs centered with the same one.
     let d = vs[0].len();
@@ -533,7 +534,7 @@ fn center(dir: &std::path::Path) -> Result<()> {
     };
     let r: Vec<(String, f32)> =
         cal_pairs.iter().enumerate().map(|(i, p)| (p.0.clone(), cosine(&with_mean(&fv[2 * i]), &with_mean(&fv[2 * i + 1])))).collect();
-    summary("pares de calibración centrados con la media de las notas reales", &r);
+    summary("calibration pairs centered with the mean of the real notes", &r);
 
     // And with a generic mean, fixed per model? The one from the tests' corpus (code, docs and sentences
     // in many languages), which has nothing to do with the notes.
@@ -556,23 +557,23 @@ fn center(dir: &std::path::Path) -> Result<()> {
     let cg: Vec<Vec<f32>> = vs.iter().map(|v| centered_by(v, &mg)).collect();
     let pg = pairs(&cg);
     println!("
-notas reales centradas con la media GENÉRICA del corpus de tests:");
+real notes centered with the GENERIC mean of the tests corpus:");
     for u in [0.5f32, 0.6, 0.65, 0.7, 0.8] {
         println!("  ≥ {u:.2}: {:>5}", pg.iter().filter(|x| **x >= u).count());
     }
     let r: Vec<(String, f32)> =
         cal_pairs.iter().enumerate().map(|(i, p)| (p.0.clone(), cosine(&centered_by(&fv[2 * i], &mg), &centered_by(&fv[2 * i + 1], &mg)))).collect();
-    summary("pares de calibración centrados con la media genérica", &r);
+    summary("calibration pairs centered with the generic mean", &r);
     Ok(())
 }
 
 fn configs() -> Vec<(String, bool, f32, omoikane::search::Fusion)> {
     use omoikane::search::Fusion;
-    let mut v = vec![("solo palabras".to_string(), false, 0.0, Fusion::Fallback)];
+    let mut v = vec![("words only".to_string(), false, 0.0, Fusion::Fallback)];
     for u in [0.15f32, 0.20, 0.25, 0.30, 0.35] {
         v.push((format!("rrf 1.0 >= {u:.2}"), true, u, Fusion::Rrf { vector_weight: 1.0 }));
         v.push((format!("rrf 0.5 >= {u:.2}"), true, u, Fusion::Rrf { vector_weight: 0.5 }));
-        v.push((format!("rescate >= {u:.2}"), true, u, Fusion::Fallback));
+        v.push((format!("fallback >= {u:.2}"), true, u, Fusion::Fallback));
     }
     v
 }
@@ -648,9 +649,9 @@ fn dupreal(dir: &std::path::Path) -> Result<()> {
     let n_d = different.len() as f64;
     let n_r = resaved.len() as f64;
     let count = |class: &str| by_hand.iter().filter(|x| x.0 == class).count() as f64;
-    println!("{} notas distintas, {} reguardadas, {} pares a mano
+    println!("{} different notes, {} re-saved, {} hand-written pairs
 ", different.len(), resaved.len(), by_hand.len());
-    println!("umbral  falsos(distintas)  reguardadas: avisa  y de la suya  | a mano: dup  rel  otro");
+    println!("thresh  false(different)   re-saved:    warns  about its own  | by hand: dup rel  otro");
     for u in [0.60f32, 0.65, 0.70, 0.72, 0.75, 0.78, 0.80, 0.85, 0.90] {
         let fp = different.iter().filter(|x| x.0 >= u).count() as f64;
         let warns = resaved.iter().filter(|x| x.0.max(x.1) >= u).count() as f64;
@@ -668,13 +669,13 @@ fn dupreal(dir: &std::path::Path) -> Result<()> {
     }
     different.sort_by(|a, b| b.0.total_cmp(&a.0));
     println!("
-las distintas más parecidas:");
+the closest different ones:");
     for (s, f, other) in different.iter().take(10) {
         println!("  {s:.3}  {f}  ~  {other}");
     }
     let mut r = resaved.clone();
     r.sort_by(|a, b| a.0.total_cmp(&b.0));
-    println!("reguardadas con menos similitud con la suya: {:?}", r.iter().take(8).map(|x| (x.0 * 1000.0).round() / 1000.0).collect::<Vec<_>>());
+    println!("re-saved with the lowest similarity to their own: {:?}", r.iter().take(8).map(|x| (x.0 * 1000.0).round() / 1000.0).collect::<Vec<_>>());
     drop(db);
     let _ = std::fs::remove_dir_all(tmp);
     Ok(())
@@ -809,8 +810,8 @@ fn dupcob(dir: &std::path::Path) -> Result<()> {
     let nd = different.len() as f64;
     let nr = resaved.len() as f64;
     let class_total = |k: &str| by_hand.iter().filter(|x| x.0 == k).count() as f64;
-    println!("{} distintas, {} reguardadas, {} a mano", different.len(), resaved.len(), by_hand.len());
-    println!("  a     b     k  r  | falsos largas cortas | reguardadas: la suya  otra  | a mano: dup  rel  otro");
+    println!("{} different, {} re-saved, {} by hand", different.len(), resaved.len(), by_hand.len());
+    println!("  a     b     k  r  | false long   short  | re-saved: its own  other     | by hand: dup rel  otro");
     let mut rows = Vec::new();
     for a in [0.70f32, 0.75, 0.78, 0.80, 0.85, 2.0] {
         for b in [0.30f32, 0.40, 0.50, 0.60] {
@@ -835,9 +836,9 @@ fn dupcob(dir: &std::path::Path) -> Result<()> {
             f.0, f.1, f.2, f.3, 100.0 * f.4, 100.0 * f.5, 100.0 * f.6, 100.0 * f.7, 100.0 * f.8, 100.0 * f.9, 100.0 * f.10
         );
     }
-    println!("\nla regla actual (solo coseno ≥ 0,70):");
+    println!("\nthe current rule (cosine ≥ 0.70 only):");
     for f in rows.iter().filter(|f| f.0 == 0.70 && f.1 == 0.60 && f.2 == 0.70 && f.3 == 0) {
-        println!("  falsos {:.1}% / cortas {:.1}%, la suya {:.1}%, a mano dup {:.0}% rel {:.0}%", 100.0 * f.4, 100.0 * f.5, 100.0 * f.6, 100.0 * f.8, 100.0 * f.9);
+        println!("  false {:.1}% / short {:.1}%, its own {:.1}%, by hand dup {:.0}% rel {:.0}%", 100.0 * f.4, 100.0 * f.5, 100.0 * f.6, 100.0 * f.8, 100.0 * f.9);
     }
     drop(db);
     let _ = std::fs::remove_dir_all(tmp);
@@ -917,18 +918,18 @@ fn dupprod(dir: &std::path::Path) -> Result<()> {
         }
     }
     times.sort_by(f64::total_cmp);
-    println!("distintas: {} avisos en falso de {}", false_hits.len(), notes.len());
+    println!("different: {} false warnings out of {}", false_hits.len(), notes.len());
     for x in &false_hits {
         println!("  {x}");
     }
-    println!("reguardadas: {own} de {total} avisan de la suya ({:.1} %), {other} de otra", 100.0 * own as f64 / total as f64);
-    println!("  de las que no avisan, la suya sale entre las relacionadas en {in_rel}: cubiertas {} de {total} ({:.1} %)", own + in_rel, 100.0 * (own + in_rel) as f64 / total as f64);
-    println!("distintas con relacionadas (no bloquea): {different_with_rel} de {}", notes.len());
-    println!("cortas: {} avisos en falso de {short}; con relacionadas (no bloquea): {short_with_rel}", false_short.len());
+    println!("re-saved: {own} of {total} warn about their own ({:.1} %), {other} about another", 100.0 * own as f64 / total as f64);
+    println!("  of the ones that don't warn, their own shows up among the related ones in {in_rel}: covered {} of {total} ({:.1} %)", own + in_rel, 100.0 * (own + in_rel) as f64 / total as f64);
+    println!("different with related ones (doesn't block): {different_with_rel} of {}", notes.len());
+    println!("short: {} false warnings out of {short}; with related ones (doesn't block): {short_with_rel}", false_short.len());
     for x in &false_short {
         println!("  {x}");
     }
-    println!("tiempo de la comprobación: mediana {:.1} ms, p95 {:.1} ms", times[times.len() / 2], times[times.len() * 95 / 100]);
+    println!("time of the check: median {:.1} ms, p95 {:.1} ms", times[times.len() / 2], times[times.len() * 95 / 100]);
     drop(db);
     let _ = std::fs::remove_dir_all(tmp);
     Ok(())

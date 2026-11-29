@@ -1,9 +1,10 @@
 //! Phase 4: when to inject memories into each message? With real data that is not uploaded to the repo.
 //!
-//!   cargo run --release --example phase4 -- recall NOTAS TRANSCRIPCIONES
+//!   cargo run --release --example phase4 -- recall NOTES TRANSCRIPTS
+//!   cargo run --release --example phase4 -- production NOTES TRANSCRIPTS
 //!
-//! NOTAS: Claude Code memory folder (one .md per note + MEMORY.md with «- [Title](f.md) — summary»).
-//! TRANSCRIPCIONES: folder with Claude Code session .jsonl files; their user messages are the
+//! NOTES: Claude Code memory folder (one .md per note + MEMORY.md with «- [Title](f.md) — summary»).
+//! TRANSCRIPTS: folder with Claude Code session .jsonl files; their user messages are the
 //! real messages used to measure how much gets injected (and whether it makes sense, by looking at a sample).
 
 use anyhow::{Result, anyhow};
@@ -17,8 +18,8 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match (args.first().map(String::as_str), args.get(1), args.get(2)) {
         (Some("recall"), Some(n), Some(t)) => recall(Path::new(n), Path::new(t)),
-        (Some("produccion"), Some(n), Some(t)) => production(Path::new(n), Path::new(t)),
-        _ => Err(anyhow!("uso: fase4 recall NOTAS TRANSCRIPCIONES")),
+        (Some("production"), Some(n), Some(t)) => production(Path::new(n), Path::new(t)),
+        _ => Err(anyhow!("usage: phase4 recall|production NOTES TRANSCRIPTS")),
     }
 }
 
@@ -96,7 +97,7 @@ fn choose(r: &[SearchResult], min_words: usize, sim: f32, max: usize) -> Vec<&Se
 fn recall(notes_dir: &Path, transcripts_dir: &Path) -> Result<()> {
     let m = Model::open(&std::env::home_dir().unwrap().join(".omoikane/models/potion-multilingual-128M-omoi"))?;
     let notes = notes(notes_dir)?;
-    let tmp = std::env::temp_dir().join(format!("omoi-fase4-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("omoi-phase4-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let mut db = omoikane::db::open(&tmp.join("o.db"))?;
     let mut file_of = HashMap::new();
@@ -120,7 +121,7 @@ fn recall(notes_dir: &Path, transcripts_dir: &Path) -> Result<()> {
         let step = real.len() as f64 / 300.0;
         real = (0..300).map(|i| real[(i as f64 * step) as usize].clone()).collect();
     }
-    println!("{} notas · {} positivos (resúmenes de MEMORY.md) · {} mensajes reales\n", notes.len(), positives.len(), real.len());
+    println!("{} notes · {} positives (summaries from MEMORY.md) · {} real messages\n", notes.len(), positives.len(), real.len());
 
     let o = SearchOptions { scope: Scope::All, kind: None, tags: vec![], limit: 10 };
     let res_pos: Vec<(String, Vec<SearchResult>)> =
@@ -134,7 +135,7 @@ fn recall(notes_dir: &Path, transcripts_dir: &Path) -> Result<()> {
     };
     let docs: Vec<std::collections::BTreeSet<String>> = notes.iter().map(|(_, t, c)| toks(&format!("{t} {c}"))).collect();
     let n_docs = docs.len() as f64;
-    let pref: usize = std::env::var("PREFIJO").ok().and_then(|x| x.parse().ok()).unwrap_or(3);
+    let pref: usize = std::env::var("PREFIX").ok().and_then(|x| x.parse().ok()).unwrap_or(3);
     let has = |t: &str, d: &std::collections::BTreeSet<String>| {
         if t.chars().count() >= pref { d.iter().any(|p| p.starts_with(t)) } else { d.contains(t) }
     };
@@ -155,7 +156,7 @@ fn recall(notes_dir: &Path, transcripts_dir: &Path) -> Result<()> {
         }
         if b == 0.0 { 0.0 } else { a / b }
     };
-    println!("{:<34} {:>12} {:>10}   {:>16} {:>11}", "criterio (cobertura IDF)", "positivos ok", "inyectadas", "reales con algo", "inyectadas");
+    println!("{:<34} {:>12} {:>10}   {:>16} {:>11}", "criterion (IDF coverage)", "positives ok", "injected", "real with some", "injected");
     for threshold in [0.15f64, 0.25, 0.35, 0.45] {
         for relative in [0.0f64, 0.7] {
             for max in [1usize, 3] {
@@ -178,7 +179,7 @@ fn recall(notes_dir: &Path, transcripts_dir: &Path) -> Result<()> {
                     injected_r += e.len();
                 }
                 println!(
-                    "≥{threshold:.2}, ≥{relative:.1}×mejor, máx {max}            {:>11.0}% {:>10.1}   {:>15.0}% {:>11.1}",
+                    "≥{threshold:.2}, ≥{relative:.1}×best, max {max}             {:>11.0}% {:>10.1}   {:>15.0}% {:>11.1}",
                     100.0 * ok as f64 / res_pos.len() as f64,
                     injected as f64 / res_pos.len() as f64,
                     100.0 * with_any as f64 / res_real.len() as f64,
@@ -189,9 +190,10 @@ fn recall(notes_dir: &Path, transcripts_dir: &Path) -> Result<()> {
     }
     // Full criterion: useful terms (≥ 3 letters and not only digits), at least `min_terms` in the
     // query, at least `min_rare` in common that are in ≤ 20 % of the notes, and IDF coverage ≥ u.
-    let rare_max: f64 = std::env::var("RARO").ok().and_then(|x| x.parse().ok()).unwrap_or(0.2);
+    let rare_max: f64 = std::env::var("RARE").ok().and_then(|x| x.parse().ok()).unwrap_or(0.2);
 
-    let chatter = std::env::var("CHARLA").is_ok();
+    let chatter = std::env::var("CHATTER").is_ok();
+    // Filler words of real (Spanish and English) user messages: data, kept as they are.
     const CHATTER: &[&str] = &[
         "pues", "dale", "vale", "okey", "ahora", "bueno", "hay", "pon", "mira", "eso", "esto", "esta", "este", "todo",
         "toda", "todos", "algo", "hacer", "hace", "haz", "tengo", "tiene", "puedo", "puede", "quiero", "mejor", "bien",
@@ -236,7 +238,7 @@ fn recall(notes_dir: &Path, transcripts_dir: &Path) -> Result<()> {
         v.into_iter().filter(|(w, _)| *w >= 0.7 * best).take(3).collect()
     };
     println!("
-{:<40} {:>12} {:>10}   {:>16} {:>11}", "criterio completo", "positivos ok", "inyectadas", "reales con algo", "inyectadas");
+{:<40} {:>12} {:>10}   {:>16} {:>11}", "full criterion", "positives ok", "injected", "real with some", "injected");
     for (u, mt, mr) in [(0.35, 1, 1), (0.35, 3, 1), (0.35, 3, 2), (0.30, 3, 2), (0.25, 3, 2), (0.40, 3, 2), (0.35, 4, 2), (0.35, 3, 3)] {
         let (mut ok, mut injected) = (0, 0);
         for ((f, r), (_, q)) in res_pos.iter().zip(&positives) {
@@ -251,7 +253,7 @@ fn recall(notes_dir: &Path, transcripts_dir: &Path) -> Result<()> {
             injected_r += e.len();
         }
         println!(
-            "IDF≥{u:.2}, ≥{mt} términos, ≥{mr} raros{:>16} {:>11.0}% {:>10.1}   {:>15.0}% {:>11.1}",
+            "IDF≥{u:.2}, ≥{mt} terms, ≥{mr} rare{:>18} {:>11.0}% {:>10.1}   {:>15.0}% {:>11.1}",
             "",
             100.0 * ok as f64 / res_pos.len() as f64,
             injected as f64 / res_pos.len() as f64,
@@ -259,10 +261,10 @@ fn recall(notes_dir: &Path, transcripts_dir: &Path) -> Result<()> {
             injected_r as f64 / res_real.len() as f64
         );
     }
-    if let Ok(c) = std::env::var("COMPLETO") {
+    if let Ok(c) = std::env::var("FULL") {
         let x: Vec<f64> = c.split(',').map(|v| v.parse().unwrap()).collect();
         println!("
-muestra con el criterio completo {c}:");
+sample with the full criterion {c}:");
         let mut n = 0;
         for (q, r) in &res_real {
             let e = full(q, r, x[0], x[1] as usize, x[2] as usize);
@@ -281,10 +283,10 @@ muestra con el criterio completo {c}:");
         }
         return Ok(());
     }
-    if let Ok(u) = std::env::var("UMBRAL") {
+    if let Ok(u) = std::env::var("THRESHOLD") {
         let u: f64 = u.parse()?;
         println!("
-muestra con cobertura IDF ≥ {u}, ≥0.7×mejor, máx 3:");
+sample with IDF coverage ≥ {u}, ≥0.7×best, max 3:");
         let mut n = 0;
         for (q, r) in &res_real {
             let mut v: Vec<(f64, &SearchResult)> = r.iter().map(|x| (wc(q, x), x)).filter(|(w, _)| *w >= u).collect();
@@ -308,10 +310,10 @@ muestra con cobertura IDF ≥ {u}, ≥0.7×mejor, máx 3:");
     }
 
     println!("
-{:<26} {:>12} {:>10}   {:>18} {:>12}", "criterio", "positivos ok", "inyectadas", "reales con algo", "inyectadas");
+{:<26} {:>12} {:>10}   {:>18} {:>12}", "criterion", "positives ok", "injected", "real with some", "injected");
     for min_words in [1usize, 2, 3, 4] {
         for sim in [0.30f32, 0.40, 2.0] {
-            let name = format!("≥{min_words} palabras, vector≥{}", if sim > 1.0 { "no".into() } else { format!("{sim:.2}") });
+            let name = format!("≥{min_words} words, vector≥{}", if sim > 1.0 { "no".into() } else { format!("{sim:.2}") });
             let (mut ok, mut injected) = (0, 0);
             for (f, r) in &res_pos {
                 let e = choose(r, min_words, sim, 3);
@@ -334,15 +336,15 @@ muestra con cobertura IDF ≥ {u}, ≥0.7×mejor, máx 3:");
         }
     }
     let (min_words, sim) = (
-        std::env::var("MINIMO").ok().and_then(|x| x.parse().ok()).unwrap_or(3),
+        std::env::var("MIN_WORDS").ok().and_then(|x| x.parse().ok()).unwrap_or(3),
         std::env::var("SIM").ok().and_then(|x| x.parse().ok()).unwrap_or(2.0f32),
     );
-    println!("\nmuestra con ≥{min_words} palabras (vector ≥ {sim}): mensaje → lo que se inyectaría");
+    println!("\nsample with ≥{min_words} words (vector ≥ {sim}): message → what would be injected");
     for (q, r) in res_real.iter().filter(|(_, r)| !choose(r, min_words, sim, 3).is_empty()).take(25) {
         let short: String = q.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(90).collect();
         println!("· «{short}»");
         for x in choose(r, min_words, sim, 3) {
-            println!("      {} ({} pal.)", file_of[&x.memory.id], x.matched_words);
+            println!("      {} ({} words)", file_of[&x.memory.id], x.matched_words);
         }
     }
     drop(db);
@@ -366,7 +368,7 @@ fn strip_accents(s: &str) -> String {
 /// The real criterion (`recall::relevant`, with its constants) on the same data, fast.
 fn production(notes_dir: &Path, transcripts_dir: &Path) -> Result<()> {
     let notes = notes(notes_dir)?;
-    let tmp = std::env::temp_dir().join(format!("omoi-fase4p-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("omoi-phase4p-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let mut db = omoikane::db::open(&tmp.join("o.db"))?;
     let mut file_of = HashMap::new();
@@ -420,7 +422,7 @@ fn production(notes_dir: &Path, transcripts_dir: &Path) -> Result<()> {
     }
     let n = (positives.len() + real.len()) as f64;
     println!(
-        "positivos: {:.0}% con su nota ({:.1} inyectadas de media) · reales: {:.0}% con algo ({:.2} de media) · {:.1} ms por mensaje",
+        "positives: {:.0}% with their note ({:.1} injected on average) · real: {:.0}% with some ({:.2} on average) · {:.1} ms per message",
         100.0 * ok as f64 / positives.len() as f64,
         injected as f64 / positives.len() as f64,
         100.0 * with_any as f64 / real.len() as f64,

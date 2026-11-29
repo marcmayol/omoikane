@@ -3,10 +3,10 @@
 //! batches or one memory per core.
 //!
 //! ```text
-//! cargo run --release --example engine_equal -- igual  <modelo> <textos.json> [paso]
-//! cargo run --release --example engine_equal -- tiempo <modelo> <largos.json> <rondas>
-//! cargo run --release --example engine_equal -- indexar <modelo> <textos.json> <grupo> <variante> [n]
-//! cargo run --release --example engine_equal -- carga  <modelo> <rapido|candle>
+//! cargo run --release --example engine_equal -- equal <model> <textos.json> [step]
+//! cargo run --release --example engine_equal -- time  <model> <largos.json> <rounds>
+//! cargo run --release --example engine_equal -- index <model> <textos.json> <group> <variant> [n]
+//! cargo run --release --example engine_equal -- load  <model> <fast|candle>
 //! ```
 
 use omoikane::gemma::{Gemma, TextKind};
@@ -31,7 +31,7 @@ fn main() -> anyhow::Result<()> {
     let dir = std::path::Path::new(&a[1]);
     let threads = Gemma::default_threads();
     match a[0].as_str() {
-        "carga" => {
+        "load" => {
             let t = Instant::now();
             let g = if a[2] == "candle" { Gemma::load_candle(dir)? } else { Gemma::load_fast(dir, threads, omoikane::engine::simd_available())? };
             let load = t.elapsed().as_secs_f64() * 1000.0;
@@ -41,18 +41,19 @@ fn main() -> anyhow::Result<()> {
             let t = Instant::now();
             g.vector("How do I undo a cargo yank?", TextKind::Query)?;
             println!(
-                "{{\"carga_ms\": {load:.1}, \"primer_vector_ms\": {first:.1}, \"segundo_ms\": {:.1}, \"bpe\": {}}}",
+                "{{\"load_ms\": {load:.1}, \"first_vector_ms\": {first:.1}, \"second_ms\": {:.1}, \"bpe\": {}}}",
                 t.elapsed().as_secs_f64() * 1000.0,
                 g.compiled_tokenizer()
             );
         }
-        "igual" => {
+        "equal" => {
             let step: usize = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
             let c = Gemma::load_candle(dir)?;
             let r = Gemma::load_fast(dir, threads, true)?;
             let generic = Gemma::load_fast(dir, threads, false)?;
-            println!("tokenizer compilado: candle {} rápido {}", c.compiled_tokenizer(), r.compiled_tokenizer());
+            println!("compiled tokenizer: candle {} fast {}", c.compiled_tokenizer(), r.compiled_tokenizer());
             for (g, v) in texts(&a[2])? {
+                // "preguntas"/"mensajes" are group keys inside textos.json (written by the review's script): kept as they are.
                 let kind = if g == "preguntas" || g == "mensajes" { TextKind::Query } else { TextKind::Document };
                 let ts: Vec<&str> = v.as_array().unwrap().iter().step_by(step).map(|t| t.as_str().unwrap()).collect();
                 let (mut min_cr, mut min_cg, mut min_rg, mut max_batch, mut errors) = (1f32, 1f32, 1f32, 0f32, 0);
@@ -79,19 +80,19 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 println!(
-                    "{g}: {} textos ({errors} con error); coseno mín candle-rápido {min_cr:.6}, candle-genérico {min_cg:.6}, rápido-genérico {min_rg:.6}; lote frente a uno a uno, diferencia máx {max_batch:e}",
+                    "{g}: {} texts ({errors} with an error); min cosine candle-fast {min_cr:.6}, candle-generic {min_cg:.6}, fast-generic {min_rg:.6}; batch versus one at a time, max difference {max_batch:e}",
                     good.len()
                 );
             }
         }
-        "tiempo" => {
+        "time" => {
             let long_texts: Vec<String> = serde_json::from_slice(&std::fs::read(&a[2])?)?;
             let rounds: usize = a[3].parse()?;
             let c = Gemma::load_candle(dir)?;
             let r = Gemma::load_fast(dir, threads, true)?;
             let generic = Gemma::load_fast(dir, threads, false)?;
             let gs = [&c, &r, &generic];
-            println!("tokens\tcandle\trapido\tgenerico (ms, mediana de {rounds}, intercalados)");
+            println!("tokens\tcandle\tfast\tgeneric (ms, median of {rounds}, interleaved)");
             for t in &long_texts {
                 let n = r.ids(t, TextKind::Document)?.len();
                 let mut ms = [Vec::new(), Vec::new(), Vec::new()];
@@ -110,7 +111,7 @@ fn main() -> anyhow::Result<()> {
                 println!("{n}\t{:.1}\t{:.1}\t{:.1}", median(a), median(b), median(c));
             }
         }
-        "indexar" => {
+        "index" => {
             // One variant at a time (each in its own process, to measure its RAM separately).
             let group = &a[3];
             let variant = a[4].as_str();
@@ -126,7 +127,7 @@ fn main() -> anyhow::Result<()> {
                     }
                     t0.elapsed()
                 }
-                "uno" => {
+                "one" => {
                     let g = Gemma::load_fast(dir, threads, true)?;
                     let t0 = Instant::now();
                     for t in &ts {
@@ -134,9 +135,9 @@ fn main() -> anyhow::Result<()> {
                     }
                     t0.elapsed()
                 }
-                v if v.starts_with("lote") => {
-                    // lote<N>: batches of up to N tokens (a longer text goes alone).
-                    let cap: usize = v[4..].parse()?;
+                v if v.starts_with("batch") => {
+                    // batch<N>: batches of up to N tokens (a longer text goes alone).
+                    let cap: usize = v[5..].parse()?;
                     let g = Gemma::load_fast(dir, threads, true)?;
                     let t0 = Instant::now();
                     let ids: Vec<Vec<u32>> = ts.iter().map(|t| g.ids(t, TextKind::Document)).collect::<anyhow::Result<_>>()?;
@@ -152,7 +153,7 @@ fn main() -> anyhow::Result<()> {
                     }
                     t0.elapsed()
                 }
-                "nucleos" => {
+                "cores" => {
                     // One memory per core, each with its own single-thread engine (the mapped weights are shared).
                     let gs: Vec<Gemma> = (0..threads).map(|_| Gemma::load_fast(dir, 1, true)).collect::<anyhow::Result<_>>()?;
                     let t0 = Instant::now();
@@ -173,15 +174,15 @@ fn main() -> anyhow::Result<()> {
                     });
                     t0.elapsed()
                 }
-                v => anyhow::bail!("variante {v}"),
+                v => anyhow::bail!("unknown variant {v}"),
             };
             println!(
-                "{{\"grupo\": \"{group}\", \"variante\": \"{variant}\", \"textos\": {}, \"ms_por_texto\": {:.2}}}",
+                "{{\"group\": \"{group}\", \"variant\": \"{variant}\", \"texts\": {}, \"ms_per_text\": {:.2}}}",
                 ts.len(),
                 elapsed.as_secs_f64() * 1000.0 / ts.len() as f64
             );
         }
-        o => anyhow::bail!("orden {o}"),
+        o => anyhow::bail!("unknown command {o}"),
     }
     Ok(())
 }
