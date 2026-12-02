@@ -38,6 +38,7 @@ Decided against, with the reason:
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.17.0 | 2026-12-02 | Saving before the context is compacted: near the autocompact threshold Claude Code's agent saves what the session learned; after compacting, what PreCompact set aside goes back to the same session in every agent |
 | 1.16.1 | 2026-11-29 | The rest of the code in English: example arguments and output, the web view's code, English help placeholders, the OpenCode plugin, test messages and workflows |
 | 1.16.0 | 2026-11-29 | Graph page in the web view: memories, projects, trades, tags, files and sites on one map, with filters and a slider back in time; each memory lists the others that share a file or a site with it |
 | 1.15.1 | 2026-11-25 | Leftovers of the rename: workflows, stale names in comments, `assets/fonts` |

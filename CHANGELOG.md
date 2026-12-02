@@ -4,7 +4,7 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
-## 1.17.0 (unreleased)
+## 1.17.0 (2026-12-02)
 
 ### Saving before the context is compacted
 Until now, when a conversation compacted, Omoikane set aside up to five candidates from it, but only the *next* session got them: the session that had just been compacted went on with a summary that might have dropped them.
