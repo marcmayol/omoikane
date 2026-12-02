@@ -14,6 +14,12 @@ const REPO = 'marcmayol/omoikane'
 // What `/omoikane` asks the agent to do.
 const SAVE = "Save to Omoikane now, with its `remember` and `update` tools. If the user wrote something after the command, that is what to save: one memory, in their words. Otherwise go over this session and save what is worth knowing next time and is not saved yet: decisions and their reasons (kind decision), non-obvious traps with the files they affect (gotcha), how the user wants things done (preference), steps they repeat (procedure), and how something works (fact); a decision that is the user's to make and still unanswered goes as kind decision with the tag `open` (the question, the options, what you assumed meanwhile), plus the tag `blocking` if the work can't go on without the answer; a trap of the stack itself that would help any project of the same trade (android, web, wordpress…), with nothing of this project or its client in it, goes with `trade` instead of in the project. `search` first, and `update` a memory instead of saving a near copy. Then update the project's memory tagged `status` (or save one) with where the work was left: what is done and what is next. Write each memory in the language the user writes to you in. Finish with one short line per memory saved or updated, or say that nothing new was worth saving."
 
+// What the agent is asked when the context gets close to the automatic compaction: the same review as
+// `/omoikane`, while the whole conversation is still in front of it, and then back to the work.
+const BEFORE_COMPACT = "The context is close to being compacted automatically, and the summary will lose details. Before that, save to Omoikane, with its `remember` and `update` tools, what this session learned and is not saved yet: decisions and their reasons (kind decision), non-obvious traps with the files they affect (gotcha), how the user wants things done (preference), steps they repeat (procedure), and how something works (fact); a decision that is the user's to make and still unanswered goes as kind decision with the tag `open`. `search` first, and `update` a memory instead of saving a near copy. Then update the project's memory tagged `status` (or save one) with where the work is: what is done and what is next. Write each memory in the language the user writes to you in. Say it in one short line, and go on with what you were doing."
+
+// From what share of the autocompact threshold the agent is asked to save (`session.measure`).
+const NEAR_COMPACTION = 0.85
 
 // What `prepare` leaves ready: the binary and the instructions the model reads at session start.
 type Ready = { omoi: string; instructionsBlock: string }
@@ -24,6 +30,11 @@ let readyPromise: Promise<Ready | undefined> | undefined
 const OPENERS = ['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit']
 const openedFiles = new Set<string>()
 let seenSession: string | undefined
+
+// Whether the agent was already asked to save before the next compaction, and the token count at which
+// it compacts (read once per stretch; Infinity when automatic compaction is off).
+let askedBeforeCompaction = false
+let compactionThreshold: number | undefined
 
 export const register: Register = on => {
   // Subagents named "Project: task" (it was the agent-names plugin): see names.ts.
@@ -83,10 +94,48 @@ export const register: Register = on => {
     if (prep !== undefined) await setAside($, prep.omoi, JSON.stringify(e))
     return r
   })
+  // Compacting has no 1.5 s bound like SessionEnd: the conversation is read whole.
   on('classic.PreCompact', async ($, e, next) => {
     const r = await next(e)
     const prep = await ready($)
-    if (prep !== undefined) await setAside($, prep.omoi, JSON.stringify(e))
+    if (prep !== undefined) await setAside($, prep.omoi, JSON.stringify(e), 10000)
+    return r
+  })
+
+  // Before the automatic compaction: after each turn Claude Code says how full the context is; close to
+  // the threshold, the agent is asked once to save what the session learned, while it still has all of it.
+  // The compaction itself then sets aside what it may have missed (above), and the session start after
+  // it hands that back to the same agent (`omoi recall --session-start` with source compact).
+  on('session.measure', async ($, e, next) => {
+    const r = await next(e)
+    const tokens = e.context.tokens
+    // Under 40 % of the window no compaction is near: the threshold isn't even read.
+    if (askedBeforeCompaction || tokens === undefined || (e.context.percent ?? 0) < 40) return r
+    if (compactionThreshold === undefined) {
+      try {
+        const b = (await $.session.usage({ breakdown: 'summary' })).context.breakdown
+        if (b === undefined) return r
+        compactionThreshold = b.isAutoCompactEnabled && b.autoCompactThreshold !== undefined ? b.autoCompactThreshold : Infinity
+      } catch {
+        return r
+      }
+    }
+    if (tokens < compactionThreshold * NEAR_COMPACTION) return r
+    const prep = await ready($)
+    if (prep === undefined) return r
+    askedBeforeCompaction = true
+    void $.prompt.submit({ text: BEFORE_COMPACT, wait: false }).catch(() => {
+      askedBeforeCompaction = false
+    })
+    return r
+  })
+  on('session.compact', async ($, e, next) => {
+    const r = await next(e)
+    // A new stretch once the main conversation really compacted (not a subagent's, not one computed ahead).
+    if (e.agentId === undefined && e.trigger !== 'precompute' && r.skip === undefined) {
+      askedBeforeCompaction = false
+      compactionThreshold = undefined
+    }
     return r
   })
 
@@ -362,9 +411,9 @@ async function runTool($: any, name: string, e: any) {
   return r.exitCode === 0 ? { result: text } : { deny: text }
 }
 
-async function setAside($: any, omoi: string, input: string): Promise<void> {
+async function setAside($: any, omoi: string, input: string, timeoutMs = 1200): Promise<void> {
   try {
-    await $.process.run([omoi, 'recall', '--session-end'], { stdin: input, timeoutMs: 1200 })
+    await $.process.run([omoi, 'recall', '--session-end'], { stdin: input, timeoutMs })
   } catch {
     // Nothing set aside this time; the session still ends normally.
   }

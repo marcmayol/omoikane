@@ -842,6 +842,11 @@ pub fn on_session_start(db: &mut Connection, project: &str, e: &HookInput) -> Re
             s.push_str(&format!("- [{}] {} ({})\n", c.kind, c.text.chars().take(900).collect::<String>(), c.created_at.get(..10).unwrap_or("")));
         }
     }
+    // Right after this same session was compacted: what its `PreCompact` set aside, and where the whole
+    // conversation still is, so the agent saves now what the summary may have lost.
+    if e.source == "compact" {
+        s.push_str(&after_compaction(db, project, e, true)?);
+    }
     // The review, if it has piled up (once a day): the agent proposes, the user decides. It is
     // optional: if it fails (the database busy with a long sync), only the warning is lost, not the block.
     if let Some(a) = crate::review::start_notice(db, &scope, total as usize).ok().flatten() {
@@ -864,6 +869,31 @@ pub fn on_session_start(db: &mut Connection, project: &str, e: &HookInput) -> Re
     let ids: Vec<String> = context.iter().map(|m| m.id.clone()).collect();
     record_injected(db, &e.session_id, &ids, scope.project().unwrap_or(0))?;
     Ok(Some(s))
+}
+
+/// The block for a session that has just been compacted: the candidates its own `PreCompact` set aside
+/// (`candidates::for_same_session`), and where the conversation from before the compaction is. With
+/// `always` (the session start after compacting) the note goes even with no candidates; on a prompt,
+/// only when there are some. Empty if there is nothing to say.
+fn after_compaction(db: &Connection, project: &str, e: &HookInput, always: bool) -> Result<String> {
+    let cs = crate::candidates::for_same_session(db, project, &e.session_id)?;
+    if cs.is_empty() && !always {
+        return Ok(String::new());
+    }
+    let mut s = String::from(
+        "Earlier parts of this conversation were compacted (or the session was closed and resumed), and the summary may have lost details. If something from before is worth knowing next time and is not saved yet (decisions and their reasons, traps, how the user wants things, where the work was left), save it now with `remember` or `update`, in the user's language.",
+    );
+    if !e.transcript_path.is_empty() {
+        s.push_str(&format!(" The whole conversation is still in {}: search it there for a detail you need, don't read it all.", e.transcript_path));
+    }
+    s.push('\n');
+    if !cs.is_empty() {
+        s.push_str("Omoikane set these aside from earlier in this session (picked without understanding them: save the ones worth it, merging into existing memories where they fit; ignore the rest, they won't come back):\n");
+        for c in &cs {
+            s.push_str(&format!("- [{}] {}\n", c.kind, c.text.chars().take(900).collect::<String>()));
+        }
+    }
+    Ok(s)
 }
 
 /// The current contradictions in which both memories are visible from `scope`: (the contradicting one,
@@ -1200,7 +1230,13 @@ pub fn on_prompt_opening<'m>(
         None
     });
     let docs = crate::documents::on_prompt(db, project, &e.session_id, &e.prompt);
-    if chosen.is_empty() && !remind && procedure.is_none() && history.is_none() && docs.is_none() {
+    // What this session's own compaction set aside, if no session start after it took it (agents with no
+    // `SessionStart` on compacting: Gemini, Cursor, OpenCode). Optional, like the history.
+    let compacted = after_compaction(db, project, e, false).unwrap_or_else(|x| {
+        eprintln!("omoikane: candidates: {x:#}");
+        String::new()
+    });
+    if chosen.is_empty() && !remind && procedure.is_none() && history.is_none() && docs.is_none() && compacted.is_empty() {
         return Ok(None);
     }
     let mut s = String::from("<omoikane>\n");
@@ -1231,6 +1267,7 @@ pub fn on_prompt_opening<'m>(
     if let Some(d) = &docs {
         s.push_str(d);
     }
+    s.push_str(&compacted);
     if remind {
         s.push_str(REMINDER);
         s.push('\n');

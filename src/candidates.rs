@@ -642,6 +642,25 @@ pub fn for_session_start(db: &Connection, project: &str, session: &str) -> Resul
     Ok(v)
 }
 
+/// After this same session was compacted (its own `PreCompact` set them aside): the ones not shown yet,
+/// marked as shown. The summary may have dropped them, and the agent that lived them is still there to
+/// judge them, so they go back to it right away instead of waiting for the next session.
+pub fn for_same_session(db: &Connection, project: &str, session: &str) -> Result<Vec<StoredCandidate>> {
+    if session.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut q = db.prepare(&format!(
+        "SELECT id, project, session, kind, text, created_at, shown_at FROM candidate
+         WHERE project = ?1 AND session = ?2 AND shown_at IS NULL AND julianday({NOW}) - julianday(created_at) <= {EXPIRY_DAYS}
+         ORDER BY CASE kind WHEN 'preference' THEN 0 WHEN 'decision' THEN 1 ELSE 2 END, id DESC LIMIT ?3"
+    ))?;
+    let v: Vec<StoredCandidate> = q.query_map(params![project, session, (MAX_PER_SESSION + 2) as i64], from_row)?.collect::<rusqlite::Result<_>>()?;
+    for c in &v {
+        db.execute(&format!("UPDATE candidate SET shown_at = {NOW} WHERE id = ?1"), [c.id])?;
+    }
+    Ok(v)
+}
+
 /// All the waiting ones (for the view and the CLI).
 pub fn all(db: &Connection) -> Result<Vec<StoredCandidate>> {
     let mut q = db.prepare(&format!(

@@ -4,6 +4,17 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.17.0 (unreleased)
+
+### Saving before the context is compacted
+Until now, when a conversation compacted, Omoikane set aside up to five candidates from it, but only the *next* session got them: the session that had just been compacted went on with a summary that might have dropped them.
+- **Claude Code: the agent saves before the automatic compaction.** After each turn Claude Code tells the plugin how full the context is. At 85 % of the autocompact threshold the agent is asked, once per stretch between compactions, to save what the session learned and is not saved yet, and to update the project's `status` memory, while it still has the whole conversation; then it goes on with its work. It is asked again after the next compaction.
+- **Every agent: what the compaction set aside goes back to the same session.** The session start after compacting (`SessionStart` with source `compact`: Claude Code, Codex, Qwen, Grok) hands the agent what its own `PreCompact` set aside, says where the whole conversation still is (`transcript_path`), and asks it to save what the summary may have lost. Agents with no session start after compacting (Gemini, Cursor, OpenCode) get the same with the next message. Each candidate is handed once, so the next session no longer gets it again.
+- In Claude Code, `PreCompact` gives the set-aside 10 s instead of 1.2 s, so long conversations are read whole.
+
+### Compatibility
+- Database schema (10), HTTP API, MCP tools, sync and exports are the same as in 1.16.1.
+
 ## 1.16.1 (2026-11-29)
 
 ### The rest of the code in English
