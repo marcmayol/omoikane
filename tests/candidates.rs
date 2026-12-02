@@ -232,3 +232,37 @@ fn sets_aside_each_subagents_report() {
     candidates::set_aside(&db2, "/web", "s1", &session).unwrap();
     assert!(!candidates::all(&db2).unwrap().iter().any(|c| c.kind == "subagent"));
 }
+
+#[test]
+fn after_compacting_they_go_back_to_the_same_session() {
+    let d = dir("compacta");
+    let mut db = db::open(&d.join("o.db")).unwrap();
+    candidates::set_aside(&db, "/web", "s1", &conversation(&d)).unwrap();
+    // The session start that follows its own compaction: the candidates, and where the conversation is.
+    let e = HookInput { session_id: "s1".into(), source: "compact".into(), transcript_path: "/tmp/s1.jsonl".into(), ..Default::default() };
+    let t = recall::on_session_start(&mut db, "/web", &e).unwrap().unwrap();
+    assert!(t.contains("were compacted") && t.contains("sin el fondo verde") && t.contains("/tmp/s1.jsonl"), "{t}");
+    // Only once: neither the next message nor another session gets them again.
+    let p = HookInput { session_id: "s1".into(), prompt: "seguimos con la portada".into(), ..Default::default() };
+    let t = recall::on_prompt(&mut db, "/web", &p, None).unwrap().unwrap_or_default();
+    assert!(!t.contains("sin el fondo verde"), "{t}");
+    let t = recall::on_session_start(&mut db, "/web", &HookInput { session_id: "s2".into(), ..Default::default() }).unwrap().unwrap();
+    assert!(!t.contains("sin el fondo verde"), "{t}");
+    // With nothing set aside, the session start after compacting still says where the conversation is.
+    let t = recall::on_session_start(&mut db, "/web", &e).unwrap().unwrap();
+    assert!(t.contains("were compacted") && !t.contains("set these aside"), "{t}");
+}
+
+#[test]
+fn with_no_session_start_after_compacting_the_next_message_brings_them() {
+    let d = dir("compacta-prompt");
+    let mut db = db::open(&d.join("o.db")).unwrap();
+    candidates::set_aside(&db, "/web", "s1", &conversation(&d)).unwrap();
+    // Gemini, Cursor, OpenCode: no session start after compacting, the next message brings them.
+    let p = HookInput { session_id: "s1".into(), prompt: "seguimos con la portada".into(), ..Default::default() };
+    let t = recall::on_prompt(&mut db, "/web", &p, None).unwrap().unwrap();
+    assert!(t.contains("were compacted") && t.contains("sin el fondo verde"), "{t}");
+    // Once.
+    let t = recall::on_prompt(&mut db, "/web", &p, None).unwrap().unwrap_or_default();
+    assert!(!t.contains("were compacted"), "{t}");
+}
