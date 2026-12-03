@@ -38,6 +38,7 @@ Decidido que no, con el motivo:
 
 | Versión | Fecha | Qué trajo |
 |---|---|---|
+| 1.18.0 | 2026-12-03 | Tu segundo cerebro: `omoi brain` abre el grafo con una memoria al lado, editar título y texto desde el panel (con vista previa, borradores que no se pierden e historial), `[[enlaces]]` que mueven el grafo, grafo local de 1 a 3 saltos, posiciones guardadas y controles de fuerzas |
 | 1.17.0 | 2026-12-02 | Guardar antes de compactar: cerca del umbral de autocompact el agente de Claude Code guarda lo que aprendió la sesión; tras compactar, lo que apartó PreCompact vuelve a la misma sesión en todos los agentes |
 | 1.16.1 | 2026-11-29 | El resto del código en inglés: argumentos y salida de los ejemplos, el código de la vista web, la ayuda en inglés, el plugin de OpenCode, los mensajes de los tests y los workflows |
 | 1.16.0 | 2026-11-29 | Página Grafo en la vista web: memorias, proyectos, oficios, etiquetas, ficheros y webs en un mapa, con filtros y un deslizador hacia atrás en el tiempo; cada memoria dice qué otras comparten con ella un fichero o una web |

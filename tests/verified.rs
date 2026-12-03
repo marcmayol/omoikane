@@ -528,3 +528,18 @@ fn the_link_to_a_memory() {
     assert!(output.contains(&link), "{output}");
     assert!(page.contains("startsWith('memoria/')") && page.contains("function renderMemory"), "the page opens #/memoria/<id>");
 }
+
+/// `omoi brain` (1.18.0): an id that doesn't exist is an error before starting the server or opening
+/// the browser, and the page knows the brain's address (`#/cerebro/<id>`, also after the token) and
+/// edits a memory with `update` and a reason, so the edit stays in its history.
+#[test]
+fn the_brain() {
+    let e = Env::new("cerebro");
+    e.save("fact", "Una memoria", "Para que la base no esté vacía.");
+    let o = e.omoi_with(&["brain", "ZZZZZZZZ", "--port", &common::free_port().to_string()], None, &[]);
+    assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("ZZZZZZZZ"), "{}", String::from_utf8_lossy(&o.stderr));
+    let page = include_str!("../src/web.html");
+    assert!(page.contains("h === 'cerebro' || h.startsWith('cerebro/')") && page.contains("function openBrain"), "the page opens #/cerebro");
+    assert!(page.contains(r"cerebro(\/[0-9A-Za-z]+)?"), "the token's `to` lets the brain through");
+    assert!(page.contains("reason: 'edited from the web view'"), "an edit from the view says so in the history");
+}
