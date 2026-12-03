@@ -11,7 +11,13 @@ Where Omoikane is going, what it won't do and why. There are no dates: a version
 - Recall runs on every prompt, so it has a budget (around 30 ms). Anything that would cost more there goes elsewhere: the review, a background job, or an explicit command.
 - Want something? Open an issue saying what you tried and what was missing. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to test a change.
 
+## Now: your second brain
+
+Done in **1.18.0**: `omoi brain` opens your brain in the browser, with no Obsidian or other tool to install. You move around the graph, read a memory beside it, follow its `[[links]]` and edit its title and text from the panel (with preview, drafts that aren't lost and the change in its history). The graph has a local view of 1 to 3 hops, keeps where each node was left and has force sliders. Details in the [CHANGELOG](CHANGELOG.md#1180-2026-12-03).
+
 ## Next
+
+- **Validity in time** ("what held on day X"): a memory that was true from one date until another, so an agent can ask what applied back then. It gets measured on real memories before the schema changes.
 
 Known gaps, in no fixed order:
 
@@ -31,6 +37,7 @@ Decided against, with the reason:
 - **Agents verifying memories.** Only a person can mark a memory as verified, from their own terminal or the web view. There is no MCP tool for it, on purpose.
 - **A glossary per project** (synonyms to widen the query). On 280 real prompts it fixed 0 and broke 0.
 - **Learning across projects** (recalling other projects' memories). On 168 real prompts it helped once and added noise the rest.
+- **A full Obsidian clone** (community plugins, canvas, its own file format). The brain covers reading, linking and editing your memories; anyone who wants Obsidian too has `omoi export --obsidian` and `omoi import --obsidian`.
 - **Saving the user's prompts.** Over 30 days of real conversations, 0 questions needed an earlier prompt that the memories didn't already answer.
 - **A summary per session.** In 151 real status updates, the items dropped from summaries were never needed again.
 
