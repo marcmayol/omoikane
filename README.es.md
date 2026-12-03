@@ -39,6 +39,8 @@ La actualización automática viene apagada. `omoi setup claude` y los instalado
 
 En la primera sesión el plugin descarga de las Releases de este repo el binario `omoi` de tu sistema (comprobando su SHA-256) en `~/.omoikane/bin` y después, en segundo plano y una sola vez, el modelo de embeddings ligero (~150 MB); mientras llega, la búsqueda va por palabras. El de significado (EmbeddingGemma, ~450 MB) solo llega cuando la memoria pasa de 1.000 memorias: entonces Omoikane lo descarga solo y lo dice. `omoi model semantic --on` lo trae antes, `--off` nunca. Cuando el plugin se actualiza, baja el binario de su misma versión. Binarios compilados: Windows x64, Linux x64/ARM64 (glibc 2.35 o más nueva), macOS Apple Silicon e Intel; en cualquier otro, `cargo install omoikane` y el plugin usa el `omoi` del PATH (o pon `OMOIKANE_BIN`). Si prefieres no ejecutar un binario que no has compilado tú, haz lo mismo: `cargo install omoikane` lo compila desde el código publicado en crates.io.
 
+Con [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), `cargo binstall omoikane` deja en `~/.cargo/bin` el binario de la Release en unos segundos, sin compilar.
+
 **Sin Claude Code**, o para usar `omoi` desde la terminal u otro cliente MCP, instala el binario con una línea:
 
 **Windows** (PowerShell)

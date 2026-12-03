@@ -4,6 +4,11 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## Unreleased
+
+### Install with cargo-binstall
+- **`cargo binstall omoikane`** downloads the `omoi` of the GitHub Release for your system (Windows x64, Linux x64/ARM64, macOS Apple Silicon and Intel) instead of compiling it. Cargo.toml now says where binstall finds each package (`[package.metadata.binstall]`); on any other system binstall falls back to compiling, as `cargo install` does. binstall checks neither `SHA256SUMS` nor its signature (Ed25519 with openssl, not the minisign binstall understands): the plugin and the one-line installers check the SHA-256, and `omoi upgrade` also the signature.
+
 ## 1.18.0 (2026-12-03)
 
 ### Your second brain, without other tools

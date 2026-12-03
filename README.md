@@ -39,6 +39,8 @@ Automatic updates come off. `omoi setup claude` and the one-line installers ask 
 
 On the first session the plugin downloads the `omoi` binary for your system from this repo's Releases (checking its SHA-256) into `~/.omoikane/bin`, then, in the background and once, the light embedding model (~150 MB); until it arrives, search works by words. The meaning model (EmbeddingGemma, ~450 MB) only comes when the memory passes 1,000 memories: Omoikane downloads it by itself then and says so. `omoi model semantic --on` brings it earlier, `--off` never. When the plugin updates, it fetches the matching binary. Prebuilt binaries: Windows x64, Linux x64/ARM64 (glibc 2.35 or newer), macOS Apple Silicon and Intel; anywhere else, `cargo install omoikane` and the plugin uses the `omoi` on your PATH (or set `OMOIKANE_BIN`). If you'd rather not run a binary you didn't build, do the same: `cargo install omoikane` builds it from the source published on crates.io.
 
+With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), `cargo binstall omoikane` puts the Release binary in `~/.cargo/bin` in a few seconds, without compiling.
+
 **Without Claude Code**, or to use `omoi` from the terminal or another MCP client, install the binary with one line:
 
 **Windows** (PowerShell)
