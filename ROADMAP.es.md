@@ -11,7 +11,21 @@ Hacia dónde va Omoikane, qué no va a hacer y por qué. No hay fechas: una vers
 - El recall corre en cada mensaje, así que tiene un presupuesto (unos 30 ms). Lo que costaría más ahí va a otro sitio: la revisión, un proceso de fondo o una orden explícita.
 - ¿Quieres algo? Abre una issue con lo que probaste y lo que te faltó. [CONTRIBUTING.es.md](CONTRIBUTING.es.md) explica cómo probar un cambio.
 
+## Ahora: tu segundo cerebro
+
+Hecho en la **1.18.0**: `omoi brain` abre tu cerebro en el navegador, sin Obsidian ni otra herramienta que instalar. Te mueves por el grafo, lees una memoria a su lado, sigues sus `[[enlaces]]` y editas su título y su texto desde el panel (con vista previa, borradores que no se pierden y el cambio en su historial). El grafo tiene una vista local de 1 a 3 saltos, recuerda dónde quedó cada nodo y tiene controles de fuerzas. El detalle, en el [CHANGELOG](CHANGELOG.md#1180-2026-12-03).
+
 ## Lo siguiente
+
+- **Vigencia en el tiempo** («qué valía el día X»): una memoria que fue cierta desde una fecha hasta otra, para que un agente pueda preguntar qué se aplicaba entonces. Se mide con memorias reales antes de tocar el esquema.
+
+Ideas que vimos en otras herramientas de memoria, sin orden fijo:
+
+- **Cuentas a la vista en cada búsqueda**: cuántos tokens devuelve, cuántas memorias candidatas miró y cuántas dejó fuera, en `search` y en el recall. Así el agente sabe si se quedó algo por el camino.
+- **`--explain`**: la puntuación de cada vía (palabras y significado) en cada resultado, para ver por qué sale una memoria o por qué no.
+- **Benchmarks públicos de memoria** (LongMemEval y LoCoMo): pasar Omoikane por ellos con el mismo método que las demás herramientas y publicar la tabla comparativa en el README.
+- **Diferencias entre dos fechas** (`omoi diff`): qué memorias entraron, cambiaron o salieron entre dos días. Va de la mano de la vigencia en el tiempo.
+- **`cargo binstall omoikane`**: instalar en segundos el binario de la Release, sin compilar.
 
 Huecos conocidos, sin orden fijo:
 
@@ -31,6 +45,7 @@ Decidido que no, con el motivo:
 - **Que los agentes verifiquen memorias.** Solo una persona puede marcar una memoria como verificada, desde su terminal o desde la vista web. No hay herramienta MCP para eso, a propósito.
 - **Un glosario por proyecto** (sinónimos para ampliar la consulta). En 280 mensajes reales arregló 0 y rompió 0.
 - **Aprender entre proyectos** (traer memorias de otros proyectos). En 168 mensajes reales ayudó una vez y en el resto metió ruido.
+- **Un clon entero de Obsidian** (plugins de la comunidad, lienzo, su propio formato de ficheros). El cerebro cubre leer, enlazar y editar tus memorias; quien quiera además Obsidian tiene `omoi export --obsidian` y `omoi import --obsidian`.
 - **Guardar los mensajes del usuario.** En 30 días de conversaciones reales, 0 preguntas necesitaban un mensaje anterior que las memorias no respondieran ya.
 - **Un resumen por sesión.** En 151 actualizaciones de estado reales, lo que se quedaba fuera de los resúmenes no volvió a hacer falta nunca.
 
