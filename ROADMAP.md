@@ -19,6 +19,14 @@ Done in **1.18.0**: `omoi brain` opens your brain in the browser, with no Obsidi
 
 - **Validity in time** ("what held on day X"): a memory that was true from one date until another, so an agent can ask what applied back then. It gets measured on real memories before the schema changes.
 
+Ideas seen in other memory tools, in no fixed order:
+
+- **The numbers behind each search**: how many tokens it returns, how many candidate memories it looked at and how many it left out, in `search` and in recall. The agent then knows whether something was left behind.
+- **`--explain`**: the score of each lane (words and meaning) on every result, to see why a memory comes up or doesn't.
+- **Public memory benchmarks** (LongMemEval and LoCoMo): run Omoikane through them with the same method as the other tools and publish the comparison table in the README.
+- **Differences between two dates** (`omoi diff`): which memories came in, changed or left between two days. It goes together with validity in time.
+- **`cargo binstall omoikane`**: install the Release binary in seconds, without compiling.
+
 Known gaps, in no fixed order:
 
 - A folder without a git remote that was already synced through the general repository before going into a client's space keeps its old key, so two folders with the same name at two clients still pause each other in that case (`omoi projects keep` settles it). Folders that go into a space before leaving the computer carry the space in their key since 1.9.0.
