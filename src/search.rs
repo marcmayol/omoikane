@@ -36,6 +36,90 @@ pub struct SearchResult {
     pub similarity: Option<f32>,
     /// How many distinct query words the memory has (0 if it only came up by meaning).
     pub matched_words: usize,
+    /// Why it scored what it did; only with `search_explained` (`--explain`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explain: Option<Explain>,
+}
+
+/// The score of a result taken apart: what each lane gave it and what was applied afterwards.
+/// `base` times every factor in `adjustments` is the final `score` (except in a reserved slot).
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Explain {
+    /// How the lanes were combined: "gemma" (EmbeddingGemma's cosine plus the words' weight),
+    /// "reserve" or "fallback" (words first, meaning behind), "rrf" or "blend" (calibration only).
+    pub fusion: &'static str,
+    /// The words lane (FTS5 with BM25), if the memory has any query word.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words: Option<WordsLane>,
+    /// The meaning lane, if a model gave it a similarity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meaning: Option<MeaningLane>,
+    /// The score of both lanes together, before the adjustments.
+    pub base: f64,
+    /// The factors applied after fusing; none when it got in through a reserved slot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adjustments: Option<Adjustments>,
+    /// It got in through the slot kept for what only the meaning lane sees as very similar
+    /// (`Fusion::Reserve`): placed by its similarity, not by its score.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reserved_slot: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct WordsLane {
+    /// Position among the candidates by words (1 is the best).
+    pub rank: usize,
+    /// BM25 (title ×3, content, tags ×2, paths ×1.5), higher is better.
+    pub bm25: f64,
+    /// Share of the query words it has, each weighing its IDF (0 to 1).
+    pub coverage: f64,
+    /// How many distinct query words it has.
+    pub matched_words: usize,
+    /// What this lane added to `base`.
+    pub contribution: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct MeaningLane {
+    /// "embeddinggemma" or "static" (the small model of `vectors`).
+    pub model: &'static str,
+    /// Cosine with the query.
+    pub similarity: f32,
+    /// The minimum it needs to get in when no query word is in it.
+    pub floor: f32,
+    /// What this lane added to `base`.
+    pub contribution: f64,
+}
+
+/// The factors `base` is multiplied by; 1 means it didn't apply.
+#[derive(Clone, Debug, Serialize)]
+pub struct Adjustments {
+    pub pinned: f64,
+    /// Based only on `inferred` evidence and not verified by a person.
+    pub inferred: f64,
+    /// Contradicted and waiting for the person to decide (`verdicts`).
+    pub on_hold: f64,
+    /// 1 + 0.3 × 1 / (1 + age / 90 days).
+    pub recency: f64,
+    /// Days since it last changed.
+    pub age_days: f64,
+}
+
+impl Explain {
+    fn new(fusion: Fusion) -> Self {
+        let fusion = match fusion {
+            Fusion::Rrf { .. } => "rrf",
+            Fusion::Fallback => "fallback",
+            Fusion::Reserve { .. } => "reserve",
+            Fusion::Blend { .. } => "blend",
+        };
+        Explain { fusion, ..Default::default() }
+    }
+
+    fn words(rank: usize, relevance: f64, matched_words: usize, contribution: f64) -> Option<WordsLane> {
+        // `bm25` holds the whole relevance until `split_words` takes the coverage out of it.
+        Some(WordsLane { rank, bm25: relevance, coverage: 0.0, matched_words, contribution })
+    }
 }
 
 /// Words almost every text contains that don't help find anything (Spanish, English, Catalan).
@@ -184,7 +268,13 @@ fn coverage(terms: &[String], m: &Memory) -> f64 {
 /// Search: the order by words (BM25) rules; the vector adds behind what is very similar and
 /// the words didn't find. Then pinned and recency weigh in. Without a model, only words.
 pub fn search(db: &mut Connection, text: &str, o: &SearchOptions, model: Option<&Model>) -> Result<Vec<SearchResult>> {
-    search_base(db, text, o, model, vectors::SEARCH_SIMILARITY, FUSION, true, true)
+    search_base(db, text, o, model, vectors::SEARCH_SIMILARITY, FUSION, true, true, false)
+}
+
+/// `search`, with each result's score taken apart (`SearchResult::explain`): the same results in
+/// the same order, recorded as recalled the same way.
+pub fn search_explained(db: &mut Connection, text: &str, o: &SearchOptions, model: Option<&Model>) -> Result<Vec<SearchResult>> {
+    search_base(db, text, o, model, vectors::SEARCH_SIMILARITY, FUSION, true, true, true)
 }
 
 /// How the list by words and the list by meaning are combined.
@@ -217,13 +307,13 @@ const STEM_MIN_LEN: usize = 6;
 /// Only by words and without counting the results as recalled: for whoever filters afterwards (the
 /// recall), which records only what it really uses.
 pub fn search_without_recording(db: &mut Connection, text: &str, o: &SearchOptions) -> Result<Vec<SearchResult>> {
-    search_base(db, text, o, None, vectors::SEARCH_SIMILARITY, FUSION, false, false)
+    search_base(db, text, o, None, vectors::SEARCH_SIMILARITY, FUSION, false, false, false)
 }
 
 /// `search` with another minimum similarity and another fusion (to calibrate them).
 /// Like `search`, without counting the results as recalled: for looking (the viewer).
 pub fn search_without_recording_with(db: &mut Connection, text: &str, o: &SearchOptions, model: Option<&Model>) -> Result<Vec<SearchResult>> {
-    search_base(db, text, o, model, vectors::SEARCH_SIMILARITY, FUSION, false, true)
+    search_base(db, text, o, model, vectors::SEARCH_SIMILARITY, FUSION, false, true, false)
 }
 
 pub fn search_with(
@@ -234,11 +324,34 @@ pub fn search_with(
     min_similarity: f32,
     chosen_fusion: Fusion,
 ) -> Result<Vec<SearchResult>> {
-    search_base(db, text, o, model, min_similarity, chosen_fusion, true, false)
+    search_base(db, text, o, model, min_similarity, chosen_fusion, true, false, false)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn search_base(
+    db: &mut Connection,
+    text: &str,
+    o: &SearchOptions,
+    model: Option<&Model>,
+    min_similarity: f32,
+    chosen_fusion: Fusion,
+    record: bool,
+    with_meaning: bool,
+    explain: bool,
+) -> Result<Vec<SearchResult>> {
+    let mut v = search_fused(db, text, o, model, min_similarity, chosen_fusion, record, with_meaning)?;
+    if explain {
+        split_words(db, text, o, &mut v)?;
+    } else {
+        for r in &mut v {
+            r.explain = None;
+        }
+    }
+    Ok(v)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search_fused(
     db: &mut Connection,
     text: &str,
     o: &SearchOptions,
@@ -276,39 +389,71 @@ fn search_base(
 
     // RRF: each list contributes 1 / (k + rank). What shows up in both adds both.
     let mut fused: Vec<SearchResult> = Vec::new();
-    let mut add = |m: &Memory, pos: usize, sim: Option<f32>, weight: f64, n: usize| {
+    // `relevance`: Some for the words lane (its BM25 plus coverage), None for the meaning lane.
+    let mut add = |m: &Memory, pos: usize, sim: Option<f32>, weight: f64, n: usize, relevance: Option<f64>| {
         let contribution = weight / (RRF_K + pos as f64 + 1.0);
-        match fused.iter_mut().find(|r| r.memory.id == m.id) {
-            Some(r) => {
-                r.score += contribution;
-                r.similarity = r.similarity.or(sim);
+        let i = match fused.iter().position(|r| r.memory.id == m.id) {
+            Some(i) => i,
+            None => {
+                fused.push(SearchResult {
+                    memory: m.clone(),
+                    score: 0.0,
+                    similarity: None,
+                    matched_words: n,
+                    explain: Some(Explain::new(chosen_fusion)),
+                });
+                fused.len() - 1
             }
-            None => fused.push(SearchResult { memory: m.clone(), score: contribution, similarity: sim, matched_words: n }),
+        };
+        let r = &mut fused[i];
+        r.score += contribution;
+        r.similarity = r.similarity.or(sim);
+        if let Some(e) = &mut r.explain {
+            match (relevance, sim) {
+                (Some(rel), _) => e.words = Explain::words(pos + 1, rel, n, contribution),
+                (None, Some(s)) => e.meaning = Some(MeaningLane { model: "static", similarity: s, floor: min_similarity, contribution }),
+                (None, None) => {}
+            }
         }
     };
     if let Fusion::Blend { weight, min_similarity: min_sim } = chosen_fusion {
         let best = word_hits.iter().map(|x| x.2).fold(f64::MIN, f64::max).max(1e-9);
         let mut v: Vec<SearchResult> = word_hits
             .iter()
-            .map(|(m, n, r)| SearchResult { memory: m.clone(), score: r / best, similarity: None, matched_words: *n })
+            .enumerate()
+            .map(|(i, (m, n, r))| SearchResult {
+                memory: m.clone(),
+                score: r / best,
+                similarity: None,
+                matched_words: *n,
+                explain: Some(Explain { words: Explain::words(i + 1, *r, *n, r / best), ..Explain::new(chosen_fusion) }),
+            })
             .collect();
         for (m, s) in &meaning_hits {
             let extra = weight * f64::from((*s - min_sim).max(0.0));
+            let lane = Some(MeaningLane { model: "static", similarity: *s, floor: min_similarity, contribution: extra });
             match v.iter_mut().find(|r| r.memory.id == m.id) {
                 Some(r) => {
                     r.score += extra;
                     r.similarity = Some(*s);
+                    if let Some(e) = &mut r.explain {
+                        e.meaning = lane;
+                    }
                 }
-                None if *s >= min_similarity => {
-                    v.push(SearchResult { memory: m.clone(), score: extra, similarity: Some(*s), matched_words: 0 })
-                }
+                None if *s >= min_similarity => v.push(SearchResult {
+                    memory: m.clone(),
+                    score: extra,
+                    similarity: Some(*s),
+                    matched_words: 0,
+                    explain: Some(Explain { meaning: lane, ..Explain::new(chosen_fusion) }),
+                }),
                 None => {}
             }
         }
         return rank(db, v, o, record);
     }
-    for (i, (m, n, _)) in word_hits.iter().enumerate() {
-        add(m, i, None, 1.0, *n);
+    for (i, (m, n, r)) in word_hits.iter().enumerate() {
+        add(m, i, None, 1.0, *n, Some(*r));
     }
     // What comes up by words and by meaning adds both positions. What only the vector brings
     // gets in only if it is really similar: with a static model, any text is somewhat similar
@@ -319,15 +464,15 @@ fn search_base(
         match chosen_fusion {
             Fusion::Rrf { vector_weight } => {
                 if *s >= min_similarity || also_by_words {
-                    add(m, i, Some(*s), vector_weight, 0);
+                    add(m, i, Some(*s), vector_weight, 0, None);
                 }
             }
             Fusion::Blend { .. } => unreachable!(),
             Fusion::Fallback | Fusion::Reserve { .. } => {
                 if also_by_words {
-                    add(m, 0, Some(*s), 0.0, 0); // only records the similarity, without moving the order
+                    add(m, 0, Some(*s), 0.0, 0, None); // only records the similarity, without moving the order
                 } else if *s >= min_similarity {
-                    add(m, n_words + i, Some(*s), 1.0, 0);
+                    add(m, n_words + i, Some(*s), 1.0, 0, None);
                 }
             }
         }
@@ -341,7 +486,14 @@ fn search_base(
             let mut top: Vec<SearchResult> = v.drain(..cut.min(v.len())).collect();
             let mut extra: Vec<SearchResult> = vector_close.into_iter().filter(|r| !top.iter().any(|a| a.memory.id == r.memory.id)).collect();
             extra.sort_by(|a, b| b.similarity.unwrap_or(0.0).total_cmp(&a.similarity.unwrap_or(0.0)));
-            top.extend(extra.into_iter().take(o.limit - top.len()));
+            // These keep the score from before the adjustments: they are placed by similarity.
+            top.extend(extra.into_iter().take(o.limit - top.len()).map(|mut r| {
+                if let Some(e) = &mut r.explain {
+                    e.base = r.score;
+                    e.reserved_slot = true;
+                }
+                r
+            }));
             for r in v {
                 if top.len() >= o.limit {
                     break;
@@ -416,23 +568,28 @@ fn with_gemma(
     let weight = if query_words <= SHORT_QUERY_WORDS { SHORT_WORDS_WEIGHT } else { WORDS_WEIGHT };
     let cosine: std::collections::HashMap<&str, f32> = cosines.iter().map(|(id, c)| (id.as_str(), *c)).collect();
     let best = word_hits.iter().map(|x| x.2).fold(f64::MIN, f64::max).max(1e-9);
+    let floor = std::env::var("OMOIKANE_CALIBRAR_SUELO").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(GEMMA_FLOOR);
+    let lane = |c: f32| Some(MeaningLane { model: "embeddinggemma", similarity: c, floor, contribution: f64::from(c) });
     let mut v: Vec<SearchResult> = word_hits
         .into_iter()
-        .map(|(m, n, r)| {
+        .enumerate()
+        .map(|(i, (m, n, r))| {
             let c = cosine.get(m.id.as_str()).copied();
-            let score = f64::from(c.unwrap_or(0.0)) + weight * (r / best).max(0.0).powi(4);
-            SearchResult { memory: m, score, similarity: c, matched_words: n }
+            let by_words = weight * (r / best).max(0.0).powi(4);
+            let score = f64::from(c.unwrap_or(0.0)) + by_words;
+            let explain = Explain { fusion: "gemma", words: Explain::words(i + 1, r, n, by_words), meaning: c.and_then(lane), ..Default::default() };
+            SearchResult { memory: m, score, similarity: c, matched_words: n, explain: Some(explain) }
         })
         .collect();
     let mut q = db.prepare(&format!("SELECT {COLUMNS} FROM memory m WHERE m.id = ?1"))?;
-    let floor = std::env::var("OMOIKANE_CALIBRAR_SUELO").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(GEMMA_FLOOR);
     for (id, c) in cosines.iter().take(CANDIDATES) {
         if *c < floor || v.iter().any(|r| r.memory.id == *id) {
             continue;
         }
         let m = q.query_row([id], from_row)?;
         if has_tags(&m) {
-            v.push(SearchResult { memory: m, score: f64::from(*c), similarity: Some(*c), matched_words: 0 });
+            let explain = Explain { fusion: "gemma", meaning: lane(*c), ..Default::default() };
+            v.push(SearchResult { memory: m, score: f64::from(*c), similarity: Some(*c), matched_words: 0, explain: Some(explain) });
         }
     }
     Ok(v)
@@ -451,6 +608,10 @@ fn rank(db: &mut Connection, mut results: Vec<SearchResult>, o: &SearchOptions, 
         // (`evidence`); one verified by a person not, even if it was inferred.
         let inferred = if r.memory.verified.is_none() && crate::evidence::only_inferred(&r.memory.evidence) { crate::evidence::INFERRED_FACTOR } else { 1.0 };
         let on_hold = if waiting.contains(&r.memory.id) { crate::verdicts::ON_HOLD_FACTOR } else { 1.0 };
+        if let Some(e) = &mut r.explain {
+            e.base = r.score;
+            e.adjustments = Some(Adjustments { pinned, inferred, on_hold, recency: 1.0 + RECENCY_BOOST * recency, age_days: d.max(0.0) });
+        }
         r.score *= pinned * inferred * on_hold * (1.0 + RECENCY_BOOST * recency);
     }
     drop(days);
@@ -460,6 +621,26 @@ fn rank(db: &mut Connection, mut results: Vec<SearchResult>, o: &SearchOptions, 
         record_recalled(db, results.iter().map(|r| r.memory.id.as_str()), o.scope.project())?;
     }
     Ok(results)
+}
+
+/// Takes the words lane's coverage out of its relevance, the same way `by_words` added it. Only
+/// for `--explain`: it costs one count per query word, which the search itself doesn't need again.
+fn split_words(db: &Connection, text: &str, o: &SearchOptions, results: &mut [SearchResult]) -> Result<()> {
+    if !results.iter().any(|r| r.explain.as_ref().is_some_and(|e| e.words.is_some())) {
+        return Ok(());
+    }
+    let terms = terms(text);
+    let idf = if std::env::var("OMOIKANE_CALIBRAR_COB_IDF").is_ok_and(|x| x == "0") { None } else { Some(term_idf(db, &terms, o)?) };
+    for r in results {
+        let Some(w) = r.explain.as_mut().and_then(|e| e.words.as_mut()) else { continue };
+        let c = match &idf {
+            Some(idf) => idf_coverage(&terms, &r.memory, idf),
+            None => coverage(&terms, &r.memory),
+        };
+        w.coverage = c;
+        w.bm25 -= c;
+    }
+    Ok(())
 }
 
 /// Candidates by words, from best to worst (BM25 plus coverage, which breaks ties when BM25 can't

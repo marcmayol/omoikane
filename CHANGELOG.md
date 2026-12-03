@@ -4,6 +4,16 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## Unreleased
+
+### Why a memory comes up: `search --explain`
+- **`omoi search … --explain`** prints, under each result, what each lane gave it and what was applied afterwards: the words lane (its place among the candidates by words, BM25, the share of the query words it has and how many), the meaning lane when a model is on (the similarity, the model, the floor it needs without query words), the score both make together, and the factors after that: pinned ×1.5, only inferred ×0.85, on hold ×0.6, and recency with the memory's age in days. One that got in through the slot kept for what only meaning sees as very similar says so. With `--json` the same goes in an `explain` field per result.
+- **MCP `search`** takes an optional `explain` and adds the same `explain` object to each result.
+- Without `--explain` nothing changes: the same results in the same order, the same output, and no extra work (taking the words' coverage apart costs one count per query word, only when explaining).
+
+### Compatibility
+- Database schema (10), HTTP API, sync and exports are the same as in 1.18.0. MCP `search` only gains an optional parameter.
+
 ## 1.18.0 (2026-12-03)
 
 ### Your second brain, without other tools

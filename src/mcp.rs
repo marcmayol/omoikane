@@ -114,6 +114,8 @@ pub struct Search {
     project: Option<String>,
     /// Search this space instead (every project in it, plus its own and the global memories).
     space: Option<String>,
+    /// Add to each result why it scored what it did: its words and meaning lanes and the adjustments after them.
+    explain: Option<bool>,
 }
 
 /// `space` in `remember`: `true` (the project's space) or a space's name.
@@ -313,6 +315,9 @@ struct Compact {
     /// What it is based on (`evidence`): its kinds, «tested, user-said»; «inferred» if only an agent worked it out.
     #[serde(skip_serializing_if = "Option::is_none")]
     based_on: Option<String>,
+    /// Only from `search` with `explain`: its score taken apart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    explain: Option<search::Explain>,
 }
 
 const SNIPPET_LEN: usize = 200;
@@ -342,6 +347,7 @@ fn compact(m: Memory, with_project: bool, similarity: Option<f32>) -> Compact {
         note: None,
         verified: m.verified.as_ref().map(|v| format!("by {}, {}", v.by, v.at.get(..10).unwrap_or(&v.at))),
         based_on: crate::evidence::kinds(&m.evidence),
+        explain: None,
     }
 }
 
@@ -987,13 +993,13 @@ impl Server {
                     tags: p.tags.unwrap_or_default(),
                     limit: limit_of(p.limit),
                 };
-                let res = search::search(db, &p.query, &o, model)?;
+                let res = if p.explain.unwrap_or(false) { search::search_explained(db, &p.query, &o, model)? } else { search::search(db, &p.query, &o, model)? };
                 let mut notes = crate::review::search_notes(db, &scope, &res.iter().map(|r| &r.memory).collect::<Vec<_>>())?;
                 Ok(res
                     .into_iter()
                     .map(|r| {
                         let note = notes.remove(&r.memory.id);
-                        Compact { note, ..compact(r.memory, wide, r.similarity) }
+                        Compact { note, explain: r.explain, ..compact(r.memory, wide, r.similarity) }
                     })
                     .collect::<Vec<_>>())
             })
