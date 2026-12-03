@@ -575,6 +575,17 @@ enum Commands {
         #[arg(long, value_name = "ID")]
         memory: Option<String>,
     },
+    /// Open your memory as a second brain in the browser: the graph of everything, with a memory beside it
+    /// to read and edit. Starts the web view if it isn't running (and keeps serving it), or uses the one
+    /// that is.
+    Brain {
+        /// Open on this memory (its id or the beginning of it). Without it, the last one that changed.
+        #[arg(value_name = "ID")]
+        memory: Option<String>,
+        /// The port.
+        #[arg(long, default_value_t = omoikane::http::PORT)]
+        port: u16,
+    },
     /// Share memories between your computers (or with a team) through a private git repository of
     /// yours. Without an action, sync now.
     Sync {
@@ -1393,11 +1404,22 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             let memory = match memory {
                 Some(id) => {
                     let db = open_db(c)?;
-                    Some(omoikane::http::linked_memory_id(&db, &project_of(c)?, &id)?)
+                    Some(omoikane::http::memory_page(&omoikane::http::linked_memory_id(&db, &project_of(c)?, &id)?))
                 }
                 None => None,
             };
             omoikane::http::serve(c.db.clone().unwrap_or_else(db::default_path), c.dir.clone(), port, open, memory)
+        }
+        Commands::Brain { memory, port } => {
+            let memory = match memory {
+                Some(id) => {
+                    let db = open_db(c)?;
+                    Some(omoikane::http::linked_memory_id(&db, &project_of(c)?, &id)?)
+                }
+                None => None,
+            };
+            let page = omoikane::http::brain_page(memory.as_deref());
+            omoikane::http::serve(c.db.clone().unwrap_or_else(db::default_path), c.dir.clone(), port, true, Some(page))
         }
         Commands::Tool { name } => {
             let mut args = String::new();
@@ -4440,6 +4462,10 @@ fn in_spanish(c: Command) -> Command {
             ("port", "El puerto."),
             ("open", "Abrir la vista web en el navegador (si ya hay un servidor en marcha, solo la abre)."),
             ("memory", "Abrir (con --open) o escribir el enlace a esta memoria: su panel, con el botón Verificar (`http://127.0.0.1:7438/#/memoria/<id>`). Su id o el principio."),
+        ]),
+        ("brain", "Abre tu memoria como un segundo cerebro en el navegador: el grafo de todo, con una memoria al lado para leerla y editarla. Arranca la vista web si no está en marcha (y la sigue sirviendo), o usa la que hay.", &[
+            ("memory", "Abrir en esta memoria (su id o el principio). Sin ella, la última que cambió."),
+            ("port", "El puerto."),
         ]),
         ("setup", "Prepara un agente para usar Omoikane: claude, codex, gemini, cursor, opencode, qwen, kiro, copilot, windsurf, antigravity, kimi, pi, amp, kilo o grok.", &[
             ("agent", "El agente: claude, codex, gemini, cursor, opencode, qwen, kiro, copilot, windsurf, antigravity, kimi, pi, amp, kilo o grok."),

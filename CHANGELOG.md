@@ -4,6 +4,21 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.18.0 (2026-12-03)
+
+### Your second brain, without other tools
+Users and investors asked for the same thing: to open their own brain with one command, and to move around it, read it and edit it, with no Obsidian or anything else to install. The graph was already there (1.16.0); now it is a place to work in.
+- **`omoi brain`** opens the browser on the graph with a memory open beside it: the one you name (`omoi brain <id>`, its beginning is enough) or, without one, the last that changed. It starts the web view if it isn't running and keeps serving it, or uses the one that is. An id that doesn't exist is an error before anything starts.
+- **Edit a memory from its panel.** The new **Edit** button, on every panel of the view (Memories, a project, the graph), turns the title and the text into boxes, with a **Preview** of the Markdown. **Save** goes through the same `update` as the agents, with the reason "edited from the web view", so the change is in the memory's history like any other. Ctrl+Enter saves. If the memory changed while you were editing (an agent, a sync, another tab), it says so and asks before overwriting.
+- **Nothing written is lost by mistake.** What you type is kept in this browser until you save or discard it: closing the panel, changing page or reloading keeps it, and the button then reads **Edit •**. Cancelling with changes asks first.
+- **`[[links]]` you can follow.** A `[[name]]` in a memory is now a link: it leads where the server's links do (the memory with that tag, or an id). In the graph, a `[[link]]`, **Links to** or **Linked from** moves the graph to that memory instead of leaving the page.
+- **Local graph.** Only the selected node and what is 1, 2 or 3 hops from it (a hop through a tag, file or project counts). Selecting another node redraws its surroundings, so you can walk the brain one memory at a time.
+- **The same shape when you come back.** Where each node was left, the camera, the forces and the local graph are kept in this browser: reloading or coming back draws the brain as you left it. **Re-layout** forgets the positions and lays it out again.
+- **Forces.** Two sliders, repulsion and link distance, to spread the graph out or pull it together.
+
+### Compatibility
+- Database schema (10), HTTP API, MCP tools, sync and exports are the same as in 1.17.0. `omoi serve` and its links (`#/memoria/<id>`) work as before; the brain's address is `#/cerebro` or `#/cerebro/<id>`.
+
 ## 1.17.0 (2026-12-02)
 
 ### Saving before the context is compacted

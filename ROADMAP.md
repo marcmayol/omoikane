@@ -38,6 +38,7 @@ Decided against, with the reason:
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.18.0 | 2026-12-03 | Your second brain: `omoi brain` opens the graph with a memory beside it, editing title and text from the panel (with preview, drafts kept and the history), `[[links]]` that move the graph, local graph of 1 to 3 hops, saved positions and force sliders |
 | 1.17.0 | 2026-12-02 | Saving before the context is compacted: near the autocompact threshold Claude Code's agent saves what the session learned; after compacting, what PreCompact set aside goes back to the same session in every agent |
 | 1.16.1 | 2026-11-29 | The rest of the code in English: example arguments and output, the web view's code, English help placeholders, the OpenCode plugin, test messages and workflows |
 | 1.16.0 | 2026-11-29 | Graph page in the web view: memories, projects, trades, tags, files and sites on one map, with filters and a slider back in time; each memory lists the others that share a file or a site with it |

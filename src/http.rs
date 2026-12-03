@@ -307,15 +307,28 @@ fn spawn_periodic_pull(path: PathBuf) {
 }
 
 /// The view's address: with the `OMOIKANE_HTTP_TOKEN` token (`#token=…`, which the page stores and
-/// removes) and, with `memory`, the link to that memory (`#/memoria/<id>`, or `&to=/memoria/<id>` after the
-/// token).
-pub fn view_url(port: u16, token: Option<&str>, memory: Option<&str>) -> String {
+/// removes) and, with `to`, the page to land on (`#/memoria/<id>`, or `&to=/memoria/<id>` after the
+/// token): see [`memory_page`] and [`brain_page`].
+pub fn view_url(port: u16, token: Option<&str>, to: Option<&str>) -> String {
     let base = format!("http://127.0.0.1:{port}/");
-    match (token, memory) {
-        (Some(t), Some(id)) => format!("{base}#token={t}&to=/memoria/{id}"),
+    match (token, to) {
+        (Some(t), Some(to)) => format!("{base}#token={t}&to={to}"),
         (Some(t), None) => format!("{base}#token={t}"),
-        (None, Some(id)) => format!("{base}#/memoria/{id}"),
+        (None, Some(to)) => format!("{base}#{to}"),
         (None, None) => base,
+    }
+}
+
+/// The page of one memory (its project, with it in the panel and the Verify button).
+pub fn memory_page(id: &str) -> String {
+    format!("/memoria/{id}")
+}
+
+/// `omoi brain`: the graph with a memory open beside it (that one, or the last that changed).
+pub fn brain_page(id: Option<&str>) -> String {
+    match id {
+        Some(id) => format!("/cerebro/{id}"),
+        None => "/cerebro".to_string(),
     }
 }
 
@@ -333,15 +346,15 @@ pub fn linked_memory_id(db: &rusqlite::Connection, project: &str, id: &str) -> R
     Ok(id)
 }
 
-/// Serves requests until the process exits. With `open`, opens the view in the browser (on
-/// memory `memory`, if given: its full id, see [`linked_memory_id`]); if there is already a server on that
-/// port, it only opens it.
-pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, memory: Option<String>) -> Result<()> {
+/// Serves requests until the process exits. With `open`, opens the view in the browser (on the page
+/// `to`, if given: [`memory_page`] with a full id, see [`linked_memory_id`], or [`brain_page`]); if there
+/// is already a server on that port, it only opens it.
+pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Option<String>) -> Result<()> {
     let token = std::env::var("OMOIKANE_HTTP_TOKEN").ok().filter(|t| !t.is_empty());
-    let url = view_url(port, token.as_deref(), memory.as_deref());
-    if let Some(id) = &memory {
+    let url = view_url(port, token.as_deref(), to.as_deref());
+    if let Some(id) = to.as_deref().and_then(|to| to.strip_prefix("/memoria/")) {
         // The link without the token: the one that can be sent in a notice (the page asks for the token separately).
-        eprintln!("{}", tr!("omoikane: memory {id}: {}", "omoikane: memoria {id}: {}", view_url(port, None, Some(id))));
+        eprintln!("{}", tr!("omoikane: memory {id}: {}", "omoikane: memoria {id}: {}", view_url(port, None, to.as_deref())));
     }
     let server = match Server::http(("127.0.0.1", port)) {
         Ok(s) => s,
@@ -849,16 +862,18 @@ mod tests {
         assert!(o(r#"omoi projects merge "a b"#).is_err());
     }
 
-    use super::view_url;
+    use super::{brain_page, memory_page, view_url};
 
     /// The link to a memory, with and without the `OMOIKANE_HTTP_TOKEN` token (which the page removes from the
     /// address and replaces with `#/memoria/<id>`).
     #[test]
     fn view_url_with_and_without_token() {
         assert_eq!(view_url(7438, None, None), "http://127.0.0.1:7438/");
-        assert_eq!(view_url(7438, None, Some("01ABC")), "http://127.0.0.1:7438/#/memoria/01ABC");
+        assert_eq!(view_url(7438, None, Some(&memory_page("01ABC"))), "http://127.0.0.1:7438/#/memoria/01ABC");
         assert_eq!(view_url(1, Some("t"), None), "http://127.0.0.1:1/#token=t");
-        assert_eq!(view_url(1, Some("t"), Some("01ABC")), "http://127.0.0.1:1/#token=t&to=/memoria/01ABC");
+        assert_eq!(view_url(1, Some("t"), Some(&memory_page("01ABC"))), "http://127.0.0.1:1/#token=t&to=/memoria/01ABC");
+        assert_eq!(view_url(7438, None, Some(&brain_page(None))), "http://127.0.0.1:7438/#/cerebro");
+        assert_eq!(view_url(1, Some("t"), Some(&brain_page(Some("01ABC")))), "http://127.0.0.1:1/#token=t&to=/cerebro/01ABC");
     }
 
     /// 1.8.6: an unescaped apostrophe in a single-quoted string («It's fine as it is») gave a

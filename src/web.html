@@ -162,6 +162,20 @@ button.chip:hover { border-color: var(--accent); }
 .md blockquote { border-left: 2px solid var(--accent); padding-left: 12px; color: var(--muted); }
 .md hr { border: 0; border-top: 1px solid var(--line); }
 .md .wl { color: var(--glow); }
+.md .wl[data-wl] { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.md .wl[data-wl]:hover { text-decoration-style: solid; }
+
+/* Editing a memory in its panel */
+.edit { display: flex; flex-direction: column; gap: 8px; grid-column: 1 / -1; }
+.edit input[type=text], .edit textarea { width: 100%; box-sizing: border-box; background: var(--bg); color: var(--ink); border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; font: inherit; }
+.edit input[type=text] { font-weight: 600; font-size: 15px; }
+.edit textarea { font: 13px/1.55 var(--mono); min-height: 260px; resize: vertical; }
+.edit input:focus, .edit textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.edit .preview { border: 1px dashed var(--line2); border-radius: 8px; padding: 4px 12px; min-height: 120px; }
+.edit .ebar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.edit .ro { width: auto; }
+.edit .ebar .hint { color: var(--faint); font-size: 12px; }
+.edit .ewarn { color: var(--gotcha); font-size: 13px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
 /* Diff */
 .vhead { display: flex; gap: 10px; align-items: baseline; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; flex-wrap: wrap; }
@@ -325,7 +339,9 @@ a.fl:hover, button.fl:hover { background: var(--panel2); }
 
 /* Graph (#/grafo) */
 .gr { display: grid; grid-template-columns: 230px minmax(0,1fr); height: 100%; }
-.gr.with-panel { grid-template-columns: 230px minmax(0,1fr) minmax(340px, 30%); }
+.gr.with-panel { grid-template-columns: 230px minmax(0,1fr) minmax(360px, 38%); }
+.gforce { display: block; color: var(--muted); font-size: 12px; padding: 6px 8px 0; }
+.gforce input { width: 100%; accent-color: var(--accent); }
 .gcv { position: relative; min-width: 0; min-height: 0; background: radial-gradient(ellipse at center, var(--bg2), var(--bg) 70%); }
 .gcv canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
 .gbar { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: color-mix(in srgb, var(--panel) 88%, transparent); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; backdrop-filter: blur(6px); }
@@ -401,6 +417,10 @@ const T = ES ? {
   verified: 'Verificada', byWhom: (b, f) => `por ${b} · ${f}`, notVerified: 'No: la escribió un agente', writtenIn: 'Escrita en', basedOn: 'Se basa en', evidenceKinds: { 'user-said': 'Lo dijo el usuario', 'code-read': 'Leído en el código', tested: 'Probado', doc: 'Documentación', inferred: 'Lo dedujo un agente' }, inferred: 'Solo la dedujo un agente: nadie lo dijo ni lo probó', makeSkill: 'Hacer skill', makeSkillT: 'La escribe como skill en .agents/skills y .claude/skills del repositorio de su proyecto; luego súbela con un commit', skillMade: r => `Skill: ${r}`, verify: 'Verificar', unverify: 'Quitar verificación',
   linkMissing: id => `No hay ninguna memoria ${id} a la vista: puede que se olvidara (mira la Papelera, arriba), que sea de otro espacio que el de la carpeta en la que arrancó omoi serve, o que el id esté mal copiado.`, linkAmbiguous: id => `Hay varias memorias que empiezan por ${id}: el enlace necesita más caracteres del id.`,
   verifyT: 'Respondes de que este texto es correcto. Si alguien lo cambia, deja de estar verificada.',
+  edit: 'Editar', editT: 'Cambiar el título y el texto', titleL: 'Título', write: 'Escribir', preview: 'Vista previa', save: 'Guardar', saving: 'Guardando…',
+  discardSure: '¿Descartar los cambios?', discard: 'Descartar', keepEditing: 'Seguir editando', changedMeanwhile: 'Esta memoria ha cambiado mientras la editabas.', saveAnyway: 'Guardar igualmente',
+  emptyTitle: 'El título no puede quedar vacío.', editHint: 'Ctrl+Intro guarda. Lo escrito se queda en este navegador hasta que lo guardes o lo descartes.', draftKept: 'Borrador sin guardar',
+  noLink: n => `Ninguna memoria se llama [[${n}]]`,
   pin: 'Fijar', unpin: 'Desfijar', history: 'Historial completo', hideHistory: 'Ocultar historial', moveTo: 'Mover a…', move: 'Mover', otherFolder: 'Otra carpeta…', folderPrompt: 'Ruta de la carpeta del proyecto:',
   forget: 'Olvidar', forgetSure: '¿Olvidarla para siempre?', yesForget: 'Sí, olvidar', cancel: 'Cancelar', lastChange: 'Último cambio', noHistory: 'Sin cambios anteriores.', loading: 'Cargando…',
   contra: { nav: 'Contradicciones', title: 'Contradicciones', sub: 'Dos memorias dicen cosas distintas y el agente no supo cuál vale. Mientras no elijas, la que está en espera no le llega sola al agente y sale más abajo al buscar. Lo que elijas queda guardado y viaja a tus otros equipos.', nothing: 'Ninguna contradicción: no hay nada que decidir.', contradicting: 'La que la contradice', onHold: 'En espera', onHoldT: 'Otra memoria la contradice y aún no has dicho cuál vale: el agente no la recibe solo. Decide en Contradicciones.', holds: 'Vale esta', bothHold: 'Valen las dos', why: 'Por qué (opcional)', oneDone: 'Hecho: la otra queda sustituida por esta. Si ya no sirve de nada, olvídala desde Revisar.', bothDone: 'Hecho: valen las dos y ya no se avisa.' },
@@ -435,7 +455,9 @@ const T = ES ? {
     count: (m, n, e) => `${m} memoria${m === 1 ? '' : 's'} · ${n} nodos · ${e} líneas`, searchNote: q => `Solo lo que encuentra «${q}».`, empty: 'Nada que dibujar con estos filtros.',
     openInProject: 'Abrir en su proyecto', seeInMemories: 'Ver en Memorias', goToProject: 'Ir al proyecto', ofN: n => `${n} memoria${n === 1 ? '' : 's'}`,
     help: 'Arrastra para moverte y usa la rueda para acercarte. Un clic en un nodo enciende sus conexiones; doble clic en una memoria la abre.',
-    nodeKinds: { project: 'proyecto', trade: 'oficio', tag: 'etiqueta', file: 'fichero', repo: 'repositorio', site: 'web' }, openInGraph: 'Abrir en el grafo'
+    nodeKinds: { project: 'proyecto', trade: 'oficio', tag: 'etiqueta', file: 'fichero', repo: 'repositorio', site: 'web' }, openInGraph: 'Abrir en el grafo',
+    local: 'Grafo local', localOff: 'Todo', localN: n => `${n} salto${n === 1 ? '' : 's'}`, localT: 'Solo lo seleccionado y lo que tiene a 1, 2 o 3 saltos', localNote: 'Selecciona un nodo para ver su entorno.',
+    forces: 'Fuerzas', repel: 'Repulsión', distance: 'Distancia de los enlaces', relayout: 'Recolocar', relayoutT: 'Olvida las posiciones guardadas y vuelve a colocarlo todo'
   },
   shareFiles: 'Comparten ficheros o webs',
   saveAs: 'Guardar como memoria', drop: 'Descartar', linksTo: 'Enlaza con', linkedFrom: 'La enlazan', connections: 'Conexiones', candidateKinds: { decision: 'decisión', preference: 'preferencia', milestone: 'hito', subagent: 'subagente', recipe: 'receta' },
@@ -459,6 +481,10 @@ const T = ES ? {
   verified: 'Verified', byWhom: (b, f) => `by ${b} · ${f}`, notVerified: 'No: written by an agent', writtenIn: 'Written in', basedOn: 'Based on', evidenceKinds: { 'user-said': 'The user said it', 'code-read': 'Read in the code', tested: 'Tested', doc: 'Documentation', inferred: 'An agent worked it out' }, inferred: 'Only an agent worked it out: nobody said or tested it', makeSkill: 'Make skill', makeSkillT: "Writes it as a skill in .agents/skills and .claude/skills of its project's repository; then commit it", skillMade: r => `Skill: ${r}`, verify: 'Verify', unverify: 'Remove verification',
   linkMissing: id => `There is no memory ${id} in view: it may have been forgotten (see Trash, at the top), belong to another space than the folder omoi serve started in, or the id may be mistyped.`, linkAmbiguous: id => `Several memories start with ${id}: the link needs more characters of the id.`,
   verifyT: 'You vouch that this text is right. If anyone changes it, it is no longer verified.',
+  edit: 'Edit', editT: 'Change the title and the text', titleL: 'Title', write: 'Write', preview: 'Preview', save: 'Save', saving: 'Saving…',
+  discardSure: 'Discard the changes?', discard: 'Discard', keepEditing: 'Keep editing', changedMeanwhile: 'This memory changed while you were editing it.', saveAnyway: 'Save anyway',
+  emptyTitle: 'The title cannot be empty.', editHint: 'Ctrl+Enter saves. What you write stays in this browser until you save or discard it.', draftKept: 'Unsaved draft',
+  noLink: n => `No memory is called [[${n}]]`,
   pin: 'Pin', unpin: 'Unpin', history: 'Full history', hideHistory: 'Hide history', moveTo: 'Move to…', move: 'Move', otherFolder: 'Another folder…', folderPrompt: 'Path of the project folder:',
   forget: 'Forget', forgetSure: 'Forget it for good?', yesForget: 'Yes, forget', cancel: 'Cancel', lastChange: 'Last change', noHistory: 'No earlier versions.', loading: 'Loading…',
   contra: { nav: 'Contradictions', title: 'Contradictions', sub: 'Two memories say different things and the agent could not tell which holds. Until you choose, the one on hold does not reach the agent by itself and ranks lower in search. What you choose is kept and travels to your other computers.', nothing: 'No contradictions: nothing to decide.', contradicting: 'The one that contradicts it', onHold: 'On hold', onHoldT: 'Another memory contradicts it and you have not said which holds: the agent does not get it by itself. Decide in Contradictions.', holds: 'This one holds', bothHold: 'Both hold', why: 'Why (optional)', oneDone: 'Done: the other one is now superseded by this one. If nothing in it is useful, forget it from Review.', bothDone: 'Done: both hold and there is no warning any more.' },
@@ -493,7 +519,9 @@ const T = ES ? {
     count: (m, n, e) => `${m} memor${m === 1 ? 'y' : 'ies'} · ${n} nodes · ${e} lines`, searchNote: q => `Only what “${q}” finds.`, empty: 'Nothing to draw with these filters.',
     openInProject: 'Open in its project', seeInMemories: 'See in Memories', goToProject: 'Go to the project', ofN: n => `${n} memor${n === 1 ? 'y' : 'ies'}`,
     help: 'Drag to move around and use the wheel to zoom. Click a node to light up its connections; double-click a memory to open it.',
-    nodeKinds: { project: 'project', trade: 'trade', tag: 'tag', file: 'file', repo: 'repository', site: 'website' }, openInGraph: 'Open in the graph'
+    nodeKinds: { project: 'project', trade: 'trade', tag: 'tag', file: 'file', repo: 'repository', site: 'website' }, openInGraph: 'Open in the graph',
+    local: 'Local graph', localOff: 'All', localN: n => `${n} hop${n === 1 ? '' : 's'}`, localT: 'Only the selection and what is 1, 2 or 3 hops away', localNote: 'Select a node to see its surroundings.',
+    forces: 'Forces', repel: 'Repulsion', distance: 'Link distance', relayout: 'Re-layout', relayoutT: 'Forget the saved positions and lay everything out again'
   },
   shareFiles: 'Share files or sites',
   saveAs: 'Save as a memory', drop: 'Drop', linksTo: 'Links to', linkedFrom: 'Linked from', connections: 'Connections', candidateKinds: { decision: 'decision', preference: 'preference', milestone: 'milestone', subagent: 'subagent', recipe: 'recipe' },
@@ -508,12 +536,12 @@ const STATUS_TAG = 'status';
 const PER_PAGE = 150, PER_COLUMN = 12;
 
 // The token arrives once in the hash (#token=…) and is kept for this tab.
-// With `omoi serve --open --memory <id>` it also says where to go (`&to=/memoria/<id>`).
+// With `omoi serve --open --memory <id>` it also says where to go (`&to=/memoria/<id>`), and `omoi brain` (`&to=/cerebro`).
 const hashParams = new URLSearchParams(location.hash.slice(1)), token = hashParams.get('token');
 if (token) {
   try { sessionStorage.setItem('omoi-token', token); } catch (e) {}
   const a = hashParams.get('to') || '';
-  history.replaceState(null, '', location.pathname + '#' + (/^\/memoria\/[0-9A-Za-z]+$/.test(a) ? a : '/'));
+  history.replaceState(null, '', location.pathname + '#' + (/^\/(memoria\/[0-9A-Za-z]+|cerebro(\/[0-9A-Za-z]+)?)$/.test(a) ? a : '/'));
 }
 const authToken = token || (() => { try { return sessionStorage.getItem('omoi-token'); } catch (e) { return null; } })();
 const authHeaders = authToken ? { Authorization: 'Bearer ' + authToken } : {};
@@ -607,7 +635,7 @@ function inlineMd(s) {
   s = s.replace(/`([^`]+)`/g, (_, c) => { codeSpans.push(c); return `\u0000${codeSpans.length - 1}\u0000`; });
   s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
        .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>')
-       .replace(/\[\[([^\]]+)\]\]/g, '<span class="wl">$1</span>')
+       .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, n, t) => `<span class="wl" data-wl="${n.trim()}" role="link" tabindex="0">${t || n}</span>`)
        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
        .replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\w)/g, '$1<em>$2</em>');
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codeSpans[i]}</code>`);
@@ -790,6 +818,7 @@ function route() {
   if (h === 'papelera') return { view: 'trash' };
   if (h === 'panorama') return { view: 'overview' };
   if (h === 'grafo') return { view: 'graph' };
+  if (h === 'cerebro' || h.startsWith('cerebro/')) return { view: 'brain', id: h.slice('cerebro/'.length) };
   if (h.startsWith('grafo/')) return { view: 'graph', p: h.slice('grafo/'.length) === '@global' ? '' : h.slice('grafo/'.length) };
   if (h.startsWith('proyecto/')) return { view: 'project', p: h.slice('proyecto/'.length) === '@global' ? '' : h.slice('proyecto/'.length) };
   return { view: 'memories' };
@@ -798,6 +827,7 @@ const projectLink = p => '#/proyecto/' + encodeURIComponent(p || '@global');
 
 function render() {
   const r = route();
+  if (r.view === 'brain') { openBrain(r.id); return; }
   $('nav-memories').setAttribute('aria-current', r.view === 'memories' ? 'page' : 'false');
   $('nav-projects').setAttribute('aria-current', r.view === 'projects' || r.view === 'project' ? 'page' : 'false');
   $('nav-review').setAttribute('aria-current', r.view === 'review' ? 'page' : 'false');
@@ -960,6 +990,84 @@ function goTo(id) {
 }
 // Based only on what an agent inferred (`evidence`): nobody said or tested it.
 const isInferred = m => !m.verified && (m.evidence || []).length > 0 && m.evidence.every(e => e.kind === 'inferred');
+// A [[name]] leads where the server's links do (src/links.rs): to the memories with that tag
+// (compared without case, accents, `-` or spaces), or to an id or its beginning.
+const linkName = s => String(s).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[- ]/g, '_');
+function resolveLink(name, from) {
+  const k = linkName(name);
+  const byTag = memories.filter(x => x.id !== from.id && (x.tags || []).some(t => linkName(t) === k));
+  if (byTag.length) return byTag.find(x => (from.links || []).includes(x.id)) || byTag[0];
+  const q = String(name).trim().toUpperCase();
+  return /^[0-9A-Z]{4,}$/.test(q) ? memories.find(x => x.id.startsWith(q) && x.id !== from.id) || null : null;
+}
+
+/* ---------- Editing a memory (1.18): title and text, from any panel ---------- */
+// What is written is kept in this browser (localStorage) until it is saved or discarded on purpose:
+// closing the panel, changing page or reloading doesn't lose it.
+const editing = new Set(), editPreview = new Set();
+const draftKey = id => 'omoi-draft:' + id;
+function draftOf(id) { try { return JSON.parse(localStorage.getItem(draftKey(id)) || 'null'); } catch (e) { return null; } }
+function saveDraft(id, d) { try { localStorage.setItem(draftKey(id), JSON.stringify(d)); } catch (e) {} }
+function dropDraft(id) { try { localStorage.removeItem(draftKey(id)); } catch (e) {} }
+const draftChanged = (m, d) => !!d && (d.title !== m.title || d.content !== m.content);
+function editHTML(m) {
+  const d = draftOf(m.id) || { title: m.title, content: m.content }, pv = editPreview.has(m.id);
+  return `<div class="edit">
+    <input type="text" data-a="etitle" aria-label="${esc(T.titleL)}" value="${esc(d.title)}" maxlength="300">
+    <div class="ebar"><button class="ro" data-a="ewrite" aria-pressed="${!pv}">${esc(T.write)}</button><button class="ro" data-a="epreview" aria-pressed="${pv}">${esc(T.preview)}</button></div>
+    <textarea data-a="etext" aria-label="${esc(T.edit)}"${pv ? ' hidden' : ''}>${esc(d.content)}</textarea>
+    <div class="preview md"${pv ? '' : ' hidden'}>${pv ? md(d.content) : ''}</div>
+    <div class="ewarn" data-a="ewarn" hidden></div>
+    <div class="ebar"><button class="btn pri" data-a="esave">${esc(T.save)}</button><span data-a="ecancel-box"><button class="btn" data-a="ecancel">${esc(T.cancel)}</button></span><span class="hint">${esc(T.editHint)}</span></div>
+  </div>`;
+}
+function wireEdit(el, m, redraw) {
+  const q = a => el.querySelector(`[data-a="${a}"]`);
+  const title = q('etitle'), text = q('etext'), preview = el.querySelector('.edit .preview');
+  if (!title) return;
+  const base = (draftOf(m.id) || {}).base || m.updated_at;
+  const current = () => ({ title: title.value, content: text.value, base });
+  const keep = () => saveDraft(m.id, current());
+  title.oninput = keep; text.oninput = keep;
+  const show = pv => {
+    if (pv) editPreview.add(m.id); else editPreview.delete(m.id);
+    text.hidden = pv; preview.hidden = !pv;
+    if (pv) preview.innerHTML = md(text.value);
+    q('ewrite').setAttribute('aria-pressed', !pv); q('epreview').setAttribute('aria-pressed', pv);
+  };
+  q('ewrite').onclick = () => { show(false); text.focus(); };
+  q('epreview').onclick = () => show(true);
+  const close = () => { editing.delete(m.id); editPreview.delete(m.id); dropDraft(m.id); redraw(); };
+  const save = async force => {
+    const d = current(), warn = q('ewarn');
+    if (!d.title.trim()) { warn.textContent = T.emptyTitle; warn.hidden = false; title.focus(); return; }
+    const now = memories.find(x => x.id === m.id) || m;
+    if (!draftChanged(now, d)) { close(); return; }
+    // Someone (an agent, another tab, a sync) changed it after the edit began: say so before overwriting.
+    if (!force && now.updated_at !== d.base) {
+      warn.innerHTML = `${esc(T.changedMeanwhile)} <button class="btn" data-a="eforce">${esc(T.saveAnyway)}</button>`;
+      warn.hidden = false; q('eforce').onclick = () => save(true); return;
+    }
+    const args = { id: m.id, reason: 'edited from the web view' };
+    if (d.title.trim() !== now.title) args.title = d.title.trim();
+    if (d.content !== now.content) args.content = d.content;
+    q('esave').disabled = true; q('esave').textContent = T.saving;
+    try {
+      await tool('update', args);
+      editing.delete(m.id); editPreview.delete(m.id); dropDraft(m.id);
+      toast(T.done); await load();
+    } catch (e) { toast(T.error + ': ' + e.message, 6000); q('esave').disabled = false; q('esave').textContent = T.save; }
+  };
+  q('esave').onclick = () => save(false);
+  for (const f of [title, text]) f.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(false); } };
+  q('ecancel').onclick = () => {
+    if (!draftChanged(m, current())) { close(); return; }
+    q('ecancel-box').innerHTML = `${esc(T.discardSure)} <button class="btn danger" data-a="ediscard">${esc(T.discard)}</button> <button class="btn" data-a="ekeep">${esc(T.keepEditing)}</button>`;
+    q('ediscard').onclick = close;
+    q('ekeep').onclick = () => { q('ecancel-box').innerHTML = `<button class="btn" data-a="ecancel">${esc(T.cancel)}</button>`; wireEdit(el, m, redraw); text.focus(); };
+  };
+}
+
 function detailHTML(m, vertical) {
   const projs = [...new Set(memories.map(x => x.project).filter(Boolean))].sort((a, b) => displayName(a).localeCompare(displayName(b)));
   const a = scopeOf(m), e = spaceOf(a);
@@ -969,7 +1077,7 @@ function detailHTML(m, vertical) {
     : isSpace(a) ? `${esc(T.spaceNamed(displayName(a)))} <span class="pspace">· ${esc(T.spacePath(displayName(a)))}</span>`
     : a ? `${esc(a)}${e ? ` <span class="pspace">· ${esc(T.spaceNamed(spaceName(e)))}</span>` : ''}` : `${esc(T.global)} <span class="pspace">· ${esc(T.globalPath)}</span>`;
   return `<div class="det${vertical ? ' vertical' : ''}">
-    <div class="md">${md(m.content)}</div>
+    ${editing.has(m.id) ? editHTML(m) : `<div class="md">${md(m.content)}</div>`}
     <div class="side">
       <div class="facts">
         <span>${T.scope}</span><b>${where}</b>
@@ -991,6 +1099,7 @@ function detailHTML(m, vertical) {
     </div>
     <div class="last-change">${m.versions ? `<p class="empty" style="padding:0">${T.loading}</p>` : ''}</div>
     <div class="acts">
+      ${editing.has(m.id) ? '' : `<button class="btn" data-a="edit" title="${esc(draftChanged(m, draftOf(m.id)) ? T.draftKept : T.editT)}">${T.edit}${draftChanged(m, draftOf(m.id)) ? ' •' : ''}</button>`}
       <button class="btn" data-a="pin">${m.pinned ? T.unpin : T.pin}</button>
       <button class="btn" data-a="verify" title="${esc(T.verifyT)}">${m.verified ? T.unverify : T.verify}</button>
       ${m.project && !(m.tags || []).some(t => t.startsWith('trade:')) ? `<button class="btn" data-a="skill" title="${esc(T.makeSkillT)}">${T.makeSkill}</button>` : ''}
@@ -1005,10 +1114,25 @@ function detailHTML(m, vertical) {
     <div class="versions"></div>
   </div>`;
 }
-async function wireDetail(el, m) {
+// `open` is where a link to another memory leads (its project; the graph centres on it instead) and
+// `redraw` repaints just this panel.
+async function wireDetail(el, m, open = goTo, redraw = render) {
   if (!m) return;
   const q = a => el.querySelector(`[data-a="${a}"]`);
-  for (const b of el.querySelectorAll('[data-go]')) b.onclick = () => goTo(b.dataset.go);
+  for (const b of el.querySelectorAll('[data-go]')) b.onclick = () => open(b.dataset.go);
+  for (const w of el.querySelectorAll('.md .wl[data-wl]')) {
+    w.onclick = () => { const x = resolveLink(w.dataset.wl, m); if (x) open(x.id); else toast(T.noLink(w.dataset.wl)); };
+    w.onkeydown = e => { if (e.key === 'Enter') w.onclick(); };
+  }
+  if (q('edit')) q('edit').onclick = () => {
+    if (!draftOf(m.id)) saveDraft(m.id, { title: m.title, content: m.content, base: m.updated_at });
+    editing.add(m.id); redraw();
+  };
+  if (editing.has(m.id)) {
+    wireEdit(el, m, redraw);
+    const t = el.querySelector('[data-a="etext"]');
+    if (t && !t.hidden && !el.contains(document.activeElement)) t.focus({ preventScroll: true });
+  }
   for (const b of el.querySelectorAll('[data-tag]')) b.onclick = () => { filters.tag = b.dataset.tag; filters.project = '*'; page = 1; location.hash = '#/'; render(); };
   q('pin').onclick = () => action(() => tool('update', { id: m.id, pinned: !m.pinned }));
   // Verifying isn't an agent tool: it goes through its own route (see `verified`).
@@ -1735,9 +1859,28 @@ function relatedHTML(m) {
 // from what the view already loaded: no new route, nothing new in the database. A canvas and a force
 // layout of its own (no libraries): close neighbours repel exactly, far ones through the centre of their
 // cell, so a few thousand nodes still move.
-const graphOpts = { kinds: new Set(KINDS), hubs: { project: true, trade: true, tag: true, file: true, web: true }, minShared: 2, isolated: false, project: '*', until: null };
+const graphOpts = { kinds: new Set(KINDS), hubs: { project: true, trade: true, tag: true, file: true, web: true }, minShared: 2, isolated: false, project: '*', until: null, local: 0 };
 const graphPos = new Map(); // node id → position: kept across repaints, so filters and time don't reshuffle the map
-let graphCam = null, graph = null, graphSel = null, graphPlay = null;
+let graphCam = null, graph = null, graphSel = null, graphPlay = null, graphCenterNext = false;
+const graphForces = { repel: 75, dist: 1 };
+// The shape of the brain is kept in this browser: where each node was left, the camera and the forces.
+// Coming back (or reloading) draws it the same instead of laying it out again.
+const GRAPH_KEY = 'omoi-graph';
+try {
+  const v = JSON.parse(localStorage.getItem(GRAPH_KEY) || 'null');
+  if (v) {
+    for (const [k, x, y] of v.pos || []) if (isFinite(x) && isFinite(y)) graphPos.set(k, { x, y });
+    if (v.cam && isFinite(v.cam.x) && isFinite(v.cam.y) && v.cam.s > 0) graphCam = v.cam;
+    if (v.forces) for (const k of Object.keys(graphForces)) if (isFinite(v.forces[k])) graphForces[k] = v.forces[k];
+    if ([0, 1, 2, 3].includes(v.local)) graphOpts.local = v.local;
+  }
+} catch (e) {}
+function graphSave() {
+  clearTimeout(graphSave.t);
+  graphSave.t = setTimeout(() => {
+    try { localStorage.setItem(GRAPH_KEY, JSON.stringify({ pos: [...graphPos].map(([k, p]) => [k, Math.round(p.x), Math.round(p.y)]), cam: graphCam, forces: graphForces, local: graphOpts.local })); } catch (e) {}
+  }, 800);
+}
 // Tags that only organise the work (status, open decisions, tasks, review dates): they would join everything.
 const graphTag = t => ![STATUS_TAG, OPEN_TAG, BLOCKING_TAG, 'resolved'].includes(t) && !/^(review|trade|tarea|trabajo|topic|task|work)[:-]/.test(t);
 const dayMs = 86400000, tsOf = s => Date.parse(String(s || '').replace(' ', 'T'));
@@ -1780,9 +1923,24 @@ function graphBuild() {
   }
   for (const e of edges) { byId.get(e.a).deg++; byId.get(e.b).deg++; }
   // A memory with no [[link]] and no shared hub floats alone; «hide the isolated ones» leaves the connected part.
-  const shown = graphOpts.isolated ? nodes.filter(n => n.deg > 0) : nodes;
-  const keep = new Set(shown.map(n => n.id));
-  const es = edges.filter(e => keep.has(e.a) && keep.has(e.b));
+  let shown = graphOpts.isolated ? nodes.filter(n => n.deg > 0) : nodes;
+  let keep = new Set(shown.map(n => n.id));
+  let es = edges.filter(e => keep.has(e.a) && keep.has(e.b));
+  // Local graph: only the selection and what is 1 to 3 hops from it (a hop through a tag or a file counts).
+  if (graphOpts.local && graphSel && keep.has(graphSel)) {
+    const near = new Set([graphSel]);
+    let edge = [graphSel];
+    for (let d = 0; d < graphOpts.local && edge.length; d++) {
+      const next = [];
+      for (const e of es) {
+        if (edge.includes(e.a) && !near.has(e.b)) { near.add(e.b); next.push(e.b); }
+        else if (edge.includes(e.b) && !near.has(e.a)) { near.add(e.a); next.push(e.a); }
+      }
+      edge = next;
+    }
+    shown = shown.filter(n => near.has(n.id)); keep = near;
+    es = es.filter(e => near.has(e.a) && near.has(e.b));
+  }
   const spread = 40 + Math.sqrt(shown.length) * 22;
   for (const n of shown) {
     const p = graphPos.get(n.id);
@@ -1814,7 +1972,7 @@ function graphStep(g) {
   for (const n of N) { n.cx = Math.floor(n.x / C); n.cy = Math.floor(n.y / C); const k = n.cx * 100003 + n.cy; let c = grid.get(k); if (!c) grid.set(k, c = { list: [], x: 0, y: 0, cx: n.cx, cy: n.cy }); c.list.push(n); c.x += n.x; c.y += n.y; }
   const cells = [...grid.values()];
   for (const c of cells) { c.x /= c.list.length; c.y /= c.list.length; }
-  const S = 75;
+  const S = graphForces.repel;
   for (const n of N) {
     let fx = 0, fy = 0;
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
@@ -1837,7 +1995,7 @@ function graphStep(g) {
     n.vx -= n.x * 0.015 * a; n.vy -= n.y * 0.015 * a;
   }
   for (const e of g.edges) {
-    const s = e.s, t = e.t, dist = e.type === 'link' ? 50 : e.type === 'project' ? 70 : 45;
+    const s = e.s, t = e.t, dist = (e.type === 'link' ? 50 : e.type === 'project' ? 70 : 45) * graphForces.dist;
     let dx = t.x + t.vx - s.x - s.vx, dy = t.y + t.vy - s.y - s.vy, l = Math.sqrt(dx * dx + dy * dy) || 0.01;
     const strength = (e.type === 'link' ? 1 : 0.7) / Math.min(s.deg, t.deg), f = (l - dist) / l * a * strength, bias = s.deg / (s.deg + t.deg);
     t.vx -= dx * f * bias; t.vy -= dy * f * bias; s.vx += dx * f * (1 - bias); s.vy += dy * f * (1 - bias);
@@ -1933,7 +2091,7 @@ function graphLoop(g) {
     if (!g.touched && g.alpha > 0.05) graphFit(g);
     g.dirty = true;
   }
-  if (g.dirty) { graphDraw(g); g.dirty = false; }
+  if (g.dirty) { graphDraw(g); g.dirty = false; graphSave(); }
   g.raf = requestAnimationFrame(() => graphLoop(g));
 }
 
@@ -1971,6 +2129,8 @@ function graphRefresh() {
   g.dirty = true;
   const el = $('gcount');
   if (el) el.textContent = T.graph.count(d.memories, d.nodes.length, d.edges.length);
+  const ln = $('glocalnote');
+  if (ln) ln.hidden = !graphOpts.local || !!graphSel;
   $('gempty').hidden = d.nodes.length > 0;
 }
 
@@ -1982,7 +2142,7 @@ function graphPanelHTML() {
   if (m) return `<aside class="panel" id="panel">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="kt ${m.kind}">${m.kind}</span>${scopePill(scopeOf(m))}<button class="close" id="close">Esc ✕</button></div>
       <h2>${m.pinned ? '◆ ' : ''}${esc(m.title)}</h2>
-      <p><button class="btn" data-go="${m.id}">${esc(G.openInProject)}</button></p>
+      <p><button class="btn" data-goproj="${m.id}">${esc(G.openInProject)}</button></p>
       ${detailHTML(m, true)}
     </aside>`;
   if (!n) return '';
@@ -2013,7 +2173,8 @@ function graphShowPanel() {
     $('close').onclick = () => graphSelect(null);
     for (const b of el.querySelectorAll('[data-gsel]')) b.onclick = () => graphSelect(b.dataset.gsel, true);
     for (const b of el.querySelectorAll('[data-gtag]')) b.onclick = () => { filters.tag = b.dataset.gtag; filters.project = '*'; page = 1; location.hash = '#/'; };
-    if (graphSel.startsWith('m:')) wireDetail(el, memories.find(x => x.id === graphSel.slice(2)));
+    for (const b of el.querySelectorAll('[data-goproj]')) b.onclick = () => goTo(b.dataset.goproj);
+    if (graphSel.startsWith('m:')) wireDetail(el, memories.find(x => x.id === graphSel.slice(2)), id => graphSelect('m:' + id, true), graphShowPanel);
   }
   if (graph) graph.dirty = true;
 }
@@ -2021,7 +2182,8 @@ function graphShowPanel() {
 // Select a node: its neighbourhood stays lit and the side panel says what it is. With `center`, the camera goes to it.
 function graphSelect(id, center) {
   graphSel = id;
-  if (center && graph && id && graph.byId.has(id)) { const n = graph.byId.get(id); graphCam.x = n.x; graphCam.y = n.y; graph.touched = true; }
+  if (graphOpts.local) graphRefresh();
+  if (center && graph && id && graph.byId.has(id)) { const n = graph.byId.get(id); graphCam.x = n.x; graphCam.y = n.y; graph.touched = true; graph.dirty = true; }
   graphShowPanel();
 }
 
@@ -2029,6 +2191,18 @@ function graphStopPlay() {
   if (graphPlay) { clearInterval(graphPlay); graphPlay = null; }
   const b = $('gplay');
   if (b) { b.textContent = '▶'; b.title = T.graph.play; }
+}
+
+// `omoi brain` (#/cerebro or #/cerebro/<id>): the whole graph with a memory open beside it, to read and
+// edit it; without an id, the last one that changed. The address then becomes the graph's.
+function openBrain(id) {
+  const q = String(id || '').trim().toUpperCase();
+  const pool = memories.filter(inSpace);
+  const m = (q && pool.find(x => x.id.startsWith(q))) || pool.slice().sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''))[0];
+  graphOpts.project = '*';
+  if (m) { graphSel = 'm:' + m.id; graphCenterNext = true; }
+  history.replaceState(null, '', location.pathname + '#/grafo');
+  render();
 }
 
 function renderGraph(p) {
@@ -2056,6 +2230,12 @@ function renderGraph(p) {
       <label class="gmin">${esc(G.minimum)} <select id="gmin">${[1, 2, 3, 5, 10].map(n => `<option value="${n}"${n === graphOpts.minShared ? ' selected' : ''}>${esc(G.minN(n))}</option>`).join('')}</select></label>
       <div class="sh">${esc(T.show)}</div>
       ${toggle('giso', 1, graphOpts.isolated, esc(G.hideIsolated))}
+      <label class="gmin" title="${esc(G.localT)}">${esc(G.local)} <select id="glocal">${[0, 1, 2, 3].map(n => `<option value="${n}"${n === graphOpts.local ? ' selected' : ''}>${esc(n ? G.localN(n) : G.localOff)}</option>`).join('')}</select></label>
+      <p class="gnote" id="glocalnote" hidden>${esc(G.localNote)}</p>
+      <div class="sh">${esc(G.forces)}</div>
+      <label class="gforce">${esc(G.repel)}<input type="range" id="grepel" min="20" max="250" step="5" value="${graphForces.repel}"></label>
+      <label class="gforce">${esc(G.distance)}<input type="range" id="gdist" min="0.4" max="3" step="0.1" value="${graphForces.dist}"></label>
+      <button class="ro" id="grelayout" title="${esc(G.relayoutT)}">↻ ${esc(G.relayout)}</button>
       ${found ? `<p class="gnote">${esc(G.searchNote(query))}</p>` : ''}
       <p class="gnote" id="gcount"></p>
       <p class="gnote">${esc(G.help)}</p>
@@ -2076,8 +2256,9 @@ function renderGraph(p) {
   graphRefresh();
   graph.alpha = graph.nodes.every(n => graphPos.has(n.id)) && graphCam ? 0.12 : 1;
   if (!graphCam) graphFit(graph);
-  if (graphSel && !graph.byId.has(graphSel)) graphSel = null;
+  if (graphSel && !graph.byId.has(graphSel) && !(graphSel.startsWith('m:') && memories.some(m => m.id === graphSel.slice(2)))) graphSel = null;
   graphShowPanel();
+  if (graphCenterNext) { graphCenterNext = false; if (graphSel && graph.byId.has(graphSel)) { const n = graph.byId.get(graphSel); graphCam.x = n.x; graphCam.y = n.y; graphCam.s = Math.max(graphCam.s, 0.9); graph.touched = true; } }
 
   const v = $('view');
   for (const b of v.querySelectorAll('[data-gkind]')) b.onclick = () => {
@@ -2091,6 +2272,10 @@ function renderGraph(p) {
   };
   v.querySelector('[data-giso]').onclick = e => { graphOpts.isolated = !graphOpts.isolated; e.currentTarget.setAttribute('aria-pressed', graphOpts.isolated); graphRefresh(); };
   $('gmin').onchange = e => { graphOpts.minShared = +e.target.value; graphRefresh(); };
+  $('glocal').onchange = e => { graphOpts.local = +e.target.value; graphRefresh(); if (graphSel && graph.byId.has(graphSel)) graphSelect(graphSel, true); graphSave(); };
+  const force = (id, k) => $(id).oninput = e => { graphForces[k] = +e.target.value; graph.alpha = Math.max(graph.alpha, 0.5); graph.dirty = true; graphSave(); };
+  force('grepel', 'repel'); force('gdist', 'dist');
+  $('grelayout').onclick = () => { graphPos.clear(); graphCam = null; graphSave(); renderGraph(); };
   $('gproj').onchange = e => {
     graphOpts.project = e.target.value === '*' ? '*' : e.target.value === '@global' ? '' : e.target.value;
     history.replaceState(null, '', location.pathname + (graphOpts.project === '*' ? '#/grafo' : '#/grafo/' + encodeURIComponent(graphOpts.project || '@global')));
