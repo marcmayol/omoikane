@@ -4,6 +4,10 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## Unreleased
+
+- Draft of Omoikane on the public memory benchmarks, LongMemEval and LoCoMo, scored as mnem and MemPalace publish them, in [BENCHMARK.md](BENCHMARK.md) (harness and raw results in omoikane-bench); not in the README yet.
+
 ## 1.18.0 (2026-12-03)
 
 ### Your second brain, without other tools
