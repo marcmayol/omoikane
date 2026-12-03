@@ -1194,3 +1194,48 @@ fn evidence_from_cli() {
     assert!(g.contains("based on   tested: cargo test, 255 s") && g.contains("user-said: «van lentos»"), "{g}");
     assert!(!e.omoi(&["remember", "-t", "x", "--evidence", "guess:algo", "texto"]).status.success());
 }
+
+/// `omoi diff` and `recent` with `changes: true`: what came in, changed and left, from the
+/// history; without a database, nothing (and it isn't created).
+#[test]
+fn diff_lists_what_came_in_changed_and_left() {
+    let e = TestEnv::new("diff");
+    let empty = e.json(&["diff", "--since", "2026-11-01"]);
+    assert_eq!(empty["counts"], serde_json::json!({"added": 0, "changed": 0, "removed": 0}));
+    assert!(!e.dir.join("o.db").exists());
+    assert!(!e.omoi(&["diff", "--since", "martes"]).status.success());
+    assert!(!e.omoi(&["diff", "--since", "2026-11-10", "--until", "2026-11-01"]).status.success());
+
+    e.ok(&["remember", "--kind", "fact", "--title", "Puerto 8010", "Escucha en el 8010"]);
+    e.ok(&["remember", "--kind", "gotcha", "--title", "Servidor viejo", "Ya no existe"]);
+    let ids: Vec<String> = e.json(&["recent"]).as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap().to_string()).collect();
+    let (old, port) = (&ids[0], &ids[1]);
+    // Both existed before the range; the port then changes and the old server is forgotten.
+    let db = rusqlite::Connection::open(e.dir.join("o.db")).unwrap();
+    db.execute("UPDATE memory SET created_at = '2026-10-01T00:00:00.000Z'", []).unwrap();
+    drop(db);
+    e.ok(&["update", port, "--title", "Puerto 8020", "--content", "Escucha en el 8020"]);
+    e.ok(&["forget", old, "--yes"]);
+    e.ok(&["remember", "--kind", "decision", "--title", "Caché en D:", "La caché vive en D:"]);
+
+    let r = e.json(&["diff", "--since", "2026-11-01"]);
+    assert_eq!(r["counts"], serde_json::json!({"added": 1, "changed": 1, "removed": 1}), "{r}");
+    assert_eq!(r["added"][0]["title"], "Caché en D:");
+    assert_eq!(r["changed"][0]["title_before"], "Puerto 8010");
+    assert_eq!(r["changed"][0]["title_after"], "Puerto 8020");
+    assert_eq!(r["changed"][0]["content_diff"], serde_json::json!(["- Escucha en el 8010", "+ Escucha en el 8020"]));
+    assert_eq!(r["removed"][0]["how"], "forgotten");
+    assert_eq!(r["removed"][0]["in_trash"], true);
+    let t = e.ok(&["diff", "--since", "2026-11-01"]);
+    assert!(t.contains("+ ") && t.contains("→ Puerto 8020") && t.contains("Servidor viejo") && t.contains("in the trash"), "{t}");
+    // Before any of it happened: nothing.
+    assert_eq!(e.json(&["diff", "--since", "2026-10-01", "--until", "2026-10-31"])["counts"]["changed"], 0);
+
+    // For the agent: `recent` with `changes`, no new tool.
+    let o = e.omoi_with(&["--dir", e.dir.join("repo").to_str().unwrap(), "tool", "recent"], Some(r#"{"changes":true,"since":"2026-11-01","limit":1}"#), &[]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let r: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(r["changed"][0]["title_after"], "Puerto 8020", "{r}");
+    let list: serde_json::Value = serde_json::from_str(&e.ok(&["tool"])).unwrap();
+    assert_eq!(list["tools"].as_array().map(Vec::len), Some(10));
+}

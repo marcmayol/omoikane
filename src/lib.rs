@@ -7,6 +7,7 @@ pub mod candidates;
 pub mod clock;
 pub mod db;
 pub mod diary;
+pub mod diff;
 pub mod documents;
 pub mod drift;
 pub mod embed;

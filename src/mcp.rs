@@ -233,12 +233,14 @@ pub struct Recent {
     tags: Option<Vec<String>>,
     /// Instead of memories, the session diary: one line per past session (when, files touched, memories recalled and saved), newest first. Answers "what did we do on Tuesday?" or "when did we last touch sync.rs?".
     sessions: Option<bool>,
-    /// With sessions: only those that ended on or after this date (2026-11-03, or 7d for the last 7 days).
+    /// With sessions: only those that ended on or after this date (2026-11-03, or 7d for the last 7 days). With changes: the start (default 7d).
     since: Option<String>,
-    /// With sessions: only those that started on or before this date.
+    /// With sessions: only those that started on or before this date. With changes: the end, that whole day included.
     until: Option<String>,
     /// With sessions: only those that touched a file whose path contains this.
     file: Option<String>,
+    /// Instead of memories, what changed between `since` (default 7d) and `until` (the whole day included; default now): the memories that came in, the ones that changed (title before and after, a short diff of the text, the reasons) and the ones that left (forgotten, or absorbed into another). Answers "what changed in this project's memory since the 1st?". `limit` is per list (default 50).
+    changes: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1123,12 +1125,16 @@ impl Server {
         Ok(r.map(|v| json(&v)).unwrap_or_else(failure))
     }
 
-    #[tool(description = "The latest saved or changed memories in this project (its space's and the global ones), or in `project`, `space` or every project of the space (all_projects). With sessions=true, the session diary instead (this computer's past sessions: when, files touched, memories recalled and saved).")]
+    #[tool(description = "The latest saved or changed memories in this project (its space's and the global ones), or in `project`, `space` or every project of the space (all_projects). With sessions=true, the session diary instead (this computer's past sessions: when, files touched, memories recalled and saved). With changes=true, what came in, changed or left between two dates (`since`, `until`).")]
     async fn recent(&self, Parameters(p): Parameters<Recent>) -> Result<CallToolResult, ErrorData> {
         let r = self
             .with_db(move |db, _, session_project| {
                 let scope = requested_scope(db, session_project, p.project.as_deref(), p.space.as_deref(), p.all_projects.unwrap_or(false))?;
                 let wide = !matches!(scope, Scope::Project { .. });
+                if p.changes.unwrap_or(false) {
+                    let w = crate::diff::Window::parse(db, p.since.as_deref().unwrap_or("7d"), p.until.as_deref())?;
+                    return Ok(serde_json::to_value(crate::diff::between(db, &scope, &w, p.limit.unwrap_or(50).clamp(1, 200))?)?);
+                }
                 if p.sessions.unwrap_or(false) {
                     let filter = crate::diary::Filter {
                         since: p.since.as_deref().map(|d| crate::diary::parse_date(db, d)).transpose()?,
