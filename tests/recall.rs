@@ -371,3 +371,32 @@ fn recall_file_open_through_the_cli() {
     assert_eq!(v["hookSpecificOutput"]["hookEventName"], "PreToolUse");
     assert!(v["hookSpecificOutput"]["additionalContext"].as_str().unwrap().contains("Cuidado con el lector"), "{v}");
 }
+
+/// The recall's numbers: one line at the end of the block, only when memories go in, saying how many
+/// candidates there were and why the rest stayed out.
+#[test]
+fn recall_says_what_it_left_out() {
+    let (_dir, mut db) = base("cuentas");
+    with_memories(&mut db);
+    for (t, c) in [
+        ("Kafka: rebalanceo lento", "El consumidor de Kafka tarda en el rebalanceo de particiones."),
+        ("Kafka: rebalanceo y particiones", "Con muchas particiones el consumidor de Kafka repite el rebalanceo."),
+        ("Kafka: el rebalanceo bloquea", "Mientras dura el rebalanceo, el consumidor de Kafka no lee particiones."),
+    ] {
+        memory::save(&mut db, NewMemory { project: "/p".into(), kind: Some(Kind::Gotcha), title: t.into(), content: c.into(), ..Default::default() }, None).unwrap();
+    }
+    let prompt = "el consumidor de kafka hace rebalanceo de particiones sin parar";
+    let t = recall::on_prompt(&mut db, "/p", &entry("s1", prompt), None).unwrap().expect("should inject");
+    let line = t.lines().rev().nth(1).unwrap();
+    assert!(line.starts_with(&format!("Recall: {} of ", recall::MAX_PER_PROMPT)), "{t}");
+    assert!(line.contains("1 over the per-prompt limit"), "{t}");
+    let tokens: usize = line.split("(~").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+    assert!(tokens > 20 && tokens < t.chars().count() / 3, "{line}");
+    // The same message again: the two shown already went in and the per-prompt cut comes before
+    // that filter, so nothing goes in, and no line either (silence stays silence).
+    assert!(recall::on_prompt(&mut db, "/p", &entry("s1", prompt), None).unwrap().is_none());
+    // In another session, the same numbers.
+    let t = recall::on_prompt(&mut db, "/p", &entry("s2", prompt), None).unwrap().expect("should inject");
+    assert!(t.lines().rev().nth(1).unwrap().contains("1 over the per-prompt limit"), "{t}");
+    assert!(recall::on_prompt(&mut db, "/p", &entry("s1", "vale, sigue"), None).unwrap().is_none());
+}

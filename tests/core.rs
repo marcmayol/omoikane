@@ -342,3 +342,34 @@ fn open_viewer_db() -> (common::TempDir, Connection) {
     let db = omoikane::db::open(&dir.join("o.db")).unwrap();
     (dir, db)
 }
+
+/// The numbers behind a search: how many matched, how many came back and how many the limit left out.
+/// What kind or tags filter out was never a candidate.
+#[test]
+fn search_counts_say_what_was_left_out() {
+    let (_dir, mut db) = open_db("cuentas");
+    for i in 0..5 {
+        let mut n = new_memory("/p", Kind::Fact, &format!("Zafiro {i}"), &format!("El zafiro número {i} va en la caja."));
+        if i == 0 {
+            n.tags = vec!["joya".into()];
+        }
+        memory::save(&mut db, n, None).unwrap();
+    }
+    memory::save(&mut db, new_memory("/p", Kind::Fact, "Otra cosa", "Nada que ver."), None).unwrap();
+    let o = |limit, tags: &[&str]| SearchOptions { scope: Scope::All, kind: None, tags: tags.iter().map(|t| t.to_string()).collect(), limit };
+    let (r, c) = search::search_counted(&mut db, "zafiro", &o(2, &[]), None).unwrap();
+    assert_eq!(r.len(), 2);
+    assert_eq!(c, search::SearchCounts { tokens: 0, candidates_seen: 5, returned: 2, dropped_by_limit: 3, dropped_by_threshold: 0 });
+    assert_eq!(c.dropped(), 3);
+    let (_, c) = search::search_counted(&mut db, "zafiro", &o(10, &[]), None).unwrap();
+    assert_eq!((c.candidates_seen, c.returned, c.dropped()), (5, 5, 0));
+    let (_, c) = search::search_counted(&mut db, "zafiro", &o(10, &["joya"]), None).unwrap();
+    assert_eq!((c.candidates_seen, c.returned, c.dropped()), (1, 1, 0), "the tag filter comes first");
+    let (r, c) = search::search_counted(&mut db, "inexistente", &o(10, &[]), None).unwrap();
+    assert!(r.is_empty());
+    assert_eq!(c, search::SearchCounts::default());
+    // `search` is the same search, without the numbers.
+    let plain: Vec<String> = search::search(&mut db, "zafiro", &o(2, &[]), None).unwrap().into_iter().map(|r| r.memory.id).collect();
+    let counted: Vec<String> = search::search_counted(&mut db, "zafiro", &o(2, &[]), None).unwrap().0.into_iter().map(|r| r.memory.id).collect();
+    assert_eq!(plain, counted);
+}

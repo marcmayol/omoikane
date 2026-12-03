@@ -4,6 +4,19 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## Unreleased
+
+### The numbers behind each search
+The agent couldn't tell whether a search or the recall had left something behind. Now each one says what it returned, out of how many candidates, and what stayed out and why ([how it counts](docs/recall.md#what-each-search-and-recall-tells-the-agent)).
+- **`search` over MCP** adds a second block with one line, `Search: 10 returned (~1240 tokens) of 23 candidates; left out: 13 over the limit (a higher `limit` shows them).`, and the same numbers in `_meta.counts`. The first block is the same JSON list as before.
+- **The recall on each prompt** ends its block with one line, `Recall: 2 of 14 candidates shown (~310 tokens); left out: 11 below the relevance bar, 1 over the per-prompt limit.`, only when it injects a memory. Prompts that get nothing still get nothing.
+- **`omoi search`** prints the numbers under its list (on stderr with `--json`). **`omoi tool search`** writes them to stderr, or after the JSON with `OMOIKANE_TOOL_NOTES=1`, which the Claude Code plugin sets so the agent sees them.
+- **HTTP**: `GET /search` and `POST /tools/search` send them as `X-Omoikane-Tokens`, `X-Omoikane-Candidates`, `X-Omoikane-Returned`, `X-Omoikane-Dropped-Limit` and `X-Omoikane-Dropped-Threshold` headers.
+- Tokens are an estimate, one per 4 characters of what is handed back: no tokenizer is loaded, and counting adds nothing measurable to the recall's 30 ms.
+
+### Compatibility
+- Database schema, sync and exports are the same as in 1.18.0. MCP only adds: the first block of `search` is unchanged, a client that reads every text block gets one more line. The HTTP body and the stdout of `omoi tool` and `omoi search --json` are the same JSON as before.
+
 ## 1.18.0 (2026-12-03)
 
 ### Your second brain, without other tools

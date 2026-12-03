@@ -97,6 +97,21 @@ async fn the_tools_end_to_end() {
     let (_, r) = call(&c, "search", json!({"query": "auth.rs"})).await;
     assert_eq!(r[0]["id"], id.as_str());
 
+    // Its numbers only add: the first block is still the JSON list, the second says them in one line
+    // and `_meta.counts` has them for programs, with the tokens of the first block.
+    let raw = c
+        .call_tool(CallToolRequestParams::new("search").with_arguments(json!({"query": "token caduca"}).as_object().unwrap().clone()))
+        .await
+        .unwrap();
+    assert_eq!(raw.content.len(), 2);
+    let list = raw.content[0].as_text().unwrap().text.clone();
+    assert!(serde_json::from_str::<Value>(&list).unwrap().is_array());
+    let line = &raw.content[1].as_text().unwrap().text;
+    assert!(line.starts_with("Search: 1 returned (~") && line.ends_with("nothing left out."), "{line}");
+    let counts = &raw.meta.as_ref().unwrap().0["counts"];
+    assert_eq!((counts["returned"].as_u64(), counts["candidates_seen"].as_u64(), counts["dropped_by_limit"].as_u64()), (Some(1), Some(1), Some(0)), "{counts}");
+    assert_eq!(counts["tokens"].as_u64(), Some(list.chars().count().div_ceil(4) as u64));
+
     // get accepts the start of the id.
     let (_, r) = call(&c, "get", json!({"id": &id[..12]})).await;
     assert!(r["content"].as_str().unwrap().contains("UTC"));
