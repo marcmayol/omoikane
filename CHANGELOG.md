@@ -4,6 +4,18 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.20.1 (2026-12-04)
+
+### The second brain's graph in 3D
+The **Graph** page and `omoi brain` draw the map as a cloud in 3D: the same forces with a third axis, perspective, and fog by depth, so what is far is smaller and dimmer and near nodes get their names first ([how to move it](docs/reference.md)).
+- **Drag the background** to turn the cloud (sideways and up and down, never upside down); **Shift or the right button** pans; the **wheel** zooms. Dragging a node moves it at the depth where you caught it, and a click still lights up its connections.
+- It never turns on its own: the camera only moves when you move it, and it stays as you left it.
+- **2D / 3D** in the bottom bar switches between the cloud and the flat map of 1.16. The flat map keeps each node's depth, and nodes that only ever lived on the plane (a layout saved by 1.18) get one smoothed along their links and as deep as the map is wide, so the cloud comes back round and not as a sheet.
+- **Fit** fits the sphere around the cloud, so turning it never cuts it. Positions are saved in the browser as `[id, x, y, z]` with the dimension; a layout saved by an earlier version keeps where each node was on the plane and gets its depth.
+
+### Compatibility
+- Only the web view changes. Database schema (10), sync, exports, MCP and HTTP are the same as in 1.20.0, so 1.20.1 and every earlier 1.x sync with each other.
+
 ## 1.20.0 (2026-12-04)
 
 ### A newer release than the memory knows
