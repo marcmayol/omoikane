@@ -17,6 +17,8 @@ How it works is in [docs/](docs/).
 ### Compatibility
 - Database schema (10), HTTP API, sync and exports are the same as in 1.18.0. The MCP tools are the same nine; `recent` gains the optional `changes` parameter.
 
+- Draft of Omoikane on the public memory benchmarks, LongMemEval and LoCoMo, scored as mnem and MemPalace publish them, in [BENCHMARK.md](BENCHMARK.md) (harness and raw results in omoikane-bench); not in the README yet.
+
 ## 1.18.0 (2026-12-03)
 
 ### Your second brain, without other tools
