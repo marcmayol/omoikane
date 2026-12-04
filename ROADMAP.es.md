@@ -19,10 +19,6 @@ Hecho en la **1.18.0**: `omoi brain` abre tu cerebro en el navegador, sin Obsidi
 
 - **Vigencia en el tiempo** («qué valía el día X»): una memoria que fue cierta desde una fecha hasta otra, para que un agente pueda preguntar qué se aplicaba entonces. Se mide con memorias reales antes de tocar el esquema. Su primera mitad está hecha para la próxima versión: `omoi diff` dice qué memorias entraron, cambiaron o salieron entre dos días, con el historial que Omoikane ya guarda.
 
-Ideas que vimos en otras herramientas de memoria:
-
-- **Los benchmarks públicos en el README**: los números de LongMemEval y LoCoMo están en [BENCHMARK.es.md](BENCHMARK.es.md) desde la 1.19.0; pasan al README cuando se comprueben con el mismo modelo de embeddings que las otras herramientas.
-
 Huecos conocidos, sin orden fijo:
 
 - Una carpeta sin remoto de git que ya se sincronizó por el repositorio general antes de entrar en el espacio de un cliente conserva su clave de siempre, así que dos carpetas con el mismo nombre en dos clientes siguen pausándose la una a la otra en ese caso (se resuelve con `omoi projects keep`). Las que entran en un espacio antes de salir del equipo ya llevan el espacio en la clave desde la 1.9.0.
