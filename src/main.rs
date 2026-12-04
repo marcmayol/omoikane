@@ -334,6 +334,9 @@ enum Commands {
         /// In this space instead.
         #[arg(long, value_name = "SPACE", conflicts_with_all = ["all", "project"])]
         space: Option<String>,
+        /// Show why each result scored what it did: the words and meaning lanes and the adjustments after them.
+        #[arg(long)]
+        explain: bool,
     },
     /// Show a whole memory (the start of the id is enough).
     Get {
@@ -1626,12 +1629,16 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             }
             Ok(())
         }
-        Commands::Search { query, kind, tags, limit, all, project, space } => {
+        Commands::Search { query, kind, tags, limit, all, project, space, explain } => {
             let (mut db, model) = open_with_model(c)?;
             let scope = requested_scope(c, &db, all, project.as_deref(), space.as_deref())?;
             let all = !matches!(scope, Scope::Project { .. });
             let o = SearchOptions { scope, kind, tags, limit };
-            let (res, counts) = search::search_counted(&mut db, &query.join(" "), &o, model.as_ref())?;
+            let (res, counts) = if explain {
+                search::search_explained_counted(&mut db, &query.join(" "), &o, model.as_ref())?
+            } else {
+                search::search_counted(&mut db, &query.join(" "), &o, model.as_ref())?
+            };
             if c.json {
                 // stdout stays the same JSON list; the numbers go to stderr.
                 let text = serde_json::to_string_pretty(&res)?;
@@ -1642,8 +1649,15 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             if res.is_empty() {
                 println!("{}", tr!("nothing found", "nada"));
             }
-            let text: String = res.iter().map(|r| listing_text(&r.memory, all)).collect();
-            print!("{text}");
+            let mut text = String::new();
+            for r in &res {
+                let one = listing_text(&r.memory, all);
+                print!("{one}");
+                text.push_str(&one);
+                if let Some(e) = &r.explain {
+                    print_explain(e, r.score);
+                }
+            }
             if counts.candidates_seen > 0 {
                 println!("({})", counts_line(&counts.with_tokens(&text)));
             }
@@ -3712,6 +3726,64 @@ fn counts_line(c: &search::SearchCounts) -> String {
         s.push_str(&tr!("; {} just below the similarity threshold", "; {} justo por debajo del umbral de similitud", c.dropped_by_threshold));
     }
     s
+}
+
+/// The lines `search --explain` adds under each result.
+fn print_explain(e: &search::Explain, score: f64) {
+    const PAD: &str = "              ";
+    match &e.words {
+        Some(w) => println!(
+            "{PAD}{}",
+            tr!(
+                "words    #{} · bm25 {:.3} + coverage {:.2} · {} word(s) → {:.4}",
+                "palabras #{} · bm25 {:.3} + cobertura {:.2} · {} palabra(s) → {:.4}",
+                w.rank,
+                w.bm25,
+                w.coverage,
+                w.matched_words,
+                w.contribution
+            )
+        ),
+        None => println!("{PAD}{}", tr!("words    none of the query words", "palabras ninguna de la búsqueda")),
+    }
+    match &e.meaning {
+        Some(m) => println!(
+            "{PAD}{}",
+            tr!(
+                "meaning  similarity {:.3} ({}, floor {:.2}) → {:.4}",
+                "sentido  similitud {:.3} ({}, mínimo {:.2}) → {:.4}",
+                m.similarity,
+                m.model,
+                m.floor,
+                m.contribution
+            )
+        ),
+        None => println!("{PAD}{}", tr!("meaning  not used", "sentido  sin usar")),
+    }
+    let Some(a) = &e.adjustments else {
+        println!(
+            "{PAD}{}",
+            tr!(
+                "score    {:.4} ({}), in the slot kept for what only meaning finds very similar",
+                "puntos   {:.4} ({}), en el hueco reservado a lo que solo el sentido ve muy parecido",
+                score,
+                e.fusion
+            )
+        );
+        return;
+    };
+    let mut parts = vec![format!("{:.4} ({})", e.base, e.fusion)];
+    if a.pinned != 1.0 {
+        parts.push(tr!("pinned ×{}", "fijada ×{}", a.pinned));
+    }
+    if a.inferred != 1.0 {
+        parts.push(tr!("inferred ×{}", "deducida ×{}", a.inferred));
+    }
+    if a.on_hold != 1.0 {
+        parts.push(tr!("on hold ×{}", "en espera ×{}", a.on_hold));
+    }
+    parts.push(tr!("recency ×{:.3} ({:.0} days)", "recencia ×{:.3} ({:.0} días)", a.recency, a.age_days));
+    println!("{PAD}{}", tr!("score    {} = {:.4}", "puntos   {} = {:.4}", parts.join(" × "), score));
 }
 
 fn print_full(m: &Memory, applied: Option<(i64, Option<String>)>) {

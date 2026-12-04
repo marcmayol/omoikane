@@ -15,6 +15,8 @@ OMOIKANE_LANG=es omoi --help
 
 Las memorias pertenecen al repositorio git desde el que ejecutas `omoi` (`--global` hace que una valga en todos; más en [sync-and-spaces.es.md](sync-and-spaces.es.md#proyectos)). La base está en `~/.omoikane/omoikane.db` (`OMOIKANE_DB` para cambiarla, u `OMOIKANE_HOME` para llevar a otro sitio toda la carpeta `~/.omoikane`; para CI y servidores, ver [unattended.es.md](unattended.es.md)). Todos los comandos aceptan `--json`. Los mensajes salen en inglés; con `OMOIKANE_LANG=es`, en español.
 
+`omoi search --explain` enseña por qué ha salido cada resultado y en ese puesto: debajo de cada uno, la vía de las palabras (su puesto entre las candidatas por palabras, BM25 y qué parte de las palabras buscadas tiene), la del significado cuando hay modelo (la similitud y el mínimo que necesita si no tiene ninguna palabra buscada) y los factores que se aplican después de juntarlas (fijada ×1,5, solo deducida ×0,85, en espera ×0,6 y la recencia con su edad en días). Con `--json` es un objeto `explain` en cada resultado; la herramienta MCP `search` acepta `explain: true` para lo mismo. Una memoria que no sale no tiene ninguna de las palabras buscadas y, por significado, se queda por debajo del mínimo, o la ha cortado el límite (`-n 50` enseña más).
+
 Varios agentes pueden usar la misma base a la vez (subagentes, varias sesiones, trabajos de CI): cada `omoi` espera su turno para escribir, hasta 5 s, y una base nueva que crean varios procesos en el mismo momento sale una sola. Lo comprueba `tests/concurrency.rs` con procesos `omoi` de verdad; `cargo test --release --test concurrency -- --ignored --nocapture` hace la medida entera (20 agentes durante 30 s).
 
 ## La ves y la ordenas tú

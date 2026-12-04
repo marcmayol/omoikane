@@ -15,6 +15,8 @@ omoi --help
 
 Memories belong to the git repository you run `omoi` in (`--global` makes one apply everywhere; more in [sync-and-spaces.md](sync-and-spaces.md#projects)). The database lives in `~/.omoikane/omoikane.db` (`OMOIKANE_DB` to change it, or `OMOIKANE_HOME` to move the whole `~/.omoikane` folder; for CI and servers, see [unattended.md](unattended.md)). Every command takes `--json`. Messages are in English; `OMOIKANE_LANG=es` switches them to Spanish.
 
+`omoi search --explain` shows why each result came up and in that place: under each one, the words lane (its place among the candidates by words, BM25 and the share of the query words it has), the meaning lane when a model is on (the similarity and the floor it needs if no query word is in it), and the factors applied after fusing (pinned ×1.5, only inferred ×0.85, on hold ×0.6, recency with its age in days). With `--json` it is an `explain` object per result; the MCP `search` tool takes `explain: true` for the same. A memory that doesn't come up at all has none of the query words and, by meaning, stays under the floor, or was cut by the limit (`-n 50` shows more).
+
 Many agents can share one database at once (subagents, several sessions, CI jobs): each `omoi` waits its turn to write, up to 5 s, and a brand-new database created by several processes at the same moment comes out as one. `tests/concurrency.rs` checks it with real `omoi` processes; `cargo test --release --test concurrency -- --ignored --nocapture` runs the full measurement (20 agents for 30 s).
 
 ## See it and tidy it up
