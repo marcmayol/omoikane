@@ -392,8 +392,11 @@ fn recall_says_what_it_left_out() {
     assert!(line.contains("1 over the per-prompt limit"), "{t}");
     let tokens: usize = line.split("(~").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
     assert!(tokens > 20 && tokens < t.chars().count() / 3, "{line}");
-    // The same message again: the two shown already went in and the per-prompt cut comes before
-    // that filter, so nothing goes in, and no line either (silence stays silence).
+    // The same message again: the two shown already went in, so the third relevant one takes their place.
+    let t = recall::on_prompt(&mut db, "/p", &entry("s1", prompt), None).unwrap().expect("the third should come");
+    assert!(t.lines().rev().nth(1).unwrap().starts_with("Recall: 1 of "), "{t}");
+    assert!(t.lines().rev().nth(1).unwrap().contains("2 already shown in this session"), "{t}");
+    // A third time there is nothing new: silence.
     assert!(recall::on_prompt(&mut db, "/p", &entry("s1", prompt), None).unwrap().is_none());
     // In another session, the same numbers.
     let t = recall::on_prompt(&mut db, "/p", &entry("s2", prompt), None).unwrap().expect("should inject");

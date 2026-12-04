@@ -406,7 +406,7 @@ pub fn relevant(db: &mut Connection, project: &str, prompt: &str) -> Result<Vec<
         return Ok(Vec::new());
     }
     let freqs = frequencies(db, project, &terms)?;
-    relevant_with(db, project, &terms, &freqs, &mut Tally::default())
+    relevant_with(db, project, &terms, &freqs, &mut Tally::default(), &|_| false)
 }
 
 /// What a recall looked at, for its numbers (`Tally::line`): each memory that was a candidate in some
@@ -448,7 +448,16 @@ impl Tally {
 }
 
 /// `relevant` with the message's terms (at least `MIN_TERMS`) and their frequencies already computed.
-fn relevant_with(db: &mut Connection, project: &str, terms: &[String], (n, df): &(f64, Vec<f64>), tally: &mut Tally) -> Result<Vec<(Memory, f64)>> {
+/// `skip`: memories that can't go in anyway (already shown in this session, on hold). They are left
+/// out before the per-prompt cut, so the next relevant one takes their place.
+fn relevant_with(
+    db: &mut Connection,
+    project: &str,
+    terms: &[String],
+    (n, df): &(f64, Vec<f64>),
+    tally: &mut Tally,
+    skip: &dyn Fn(&str) -> bool,
+) -> Result<Vec<(Memory, f64)>> {
     let n = *n;
     // Lucene IDF, always positive: with the classic BM25 one, in a database of one or two memories everything
     // weighs zero and nothing would be injected right when someone starts.
@@ -510,6 +519,7 @@ fn relevant_with(db: &mut Connection, project: &str, terms: &[String], (n, df): 
     for x in &v {
         tally.saw(&x.0.id, true);
     }
+    v.retain(|x| !skip(&x.0.id));
     v.truncate(max_count());
     Ok(v.into_iter().map(|(m, c, _)| (m, c)).collect())
 }
@@ -1188,14 +1198,14 @@ pub fn on_prompt_opening<'m>(
         }
     }
     let by_words = match &freqs {
-        Some(f) => relevant_with(db, project, &terms, f, &mut tally)?,
+        Some(f) => relevant_with(db, project, &terms, f, &mut tally, &|id| seen.contains(id) || on_hold.contains(id))?,
         None => Vec::new(),
     };
     let path_hits = path_ids(db, project, &e.prompt)?;
     for id in &path_hits {
         tally.saw(id, true);
     }
-    let by_path: Vec<Memory> = path_hits.iter().take(MAX_PER_PROMPT).map(|id| memory::get(db, id)).collect::<Result<_>>()?;
+    let by_path: Vec<Memory> = path_hits.iter().filter(|id| !seen.contains(*id) && !on_hold.contains(*id)).take(MAX_PER_PROMPT).map(|id| memory::get(db, id)).collect::<Result<_>>()?;
     let from_paths: BTreeSet<String> = by_path.iter().map(|m| m.id.clone()).collect();
     for m in by_path.into_iter().chain(by_words.into_iter().map(|x| x.0)) {
         choose(m, &mut chosen);
