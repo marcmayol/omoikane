@@ -49,6 +49,7 @@ Decidido que no, con el motivo:
 
 | Versión | Fecha | Qué trajo |
 |---|---|---|
+| 1.20.0 | 2026-12-04 | Un aviso al empezar la sesión cuando la memoria da una versión del proyecto más vieja que su etiqueta de git más nueva |
 | 1.19.0 | 2026-12-04 | Las cuentas de cada búsqueda y de cada recall (tokens, candidatas, lo que se quedó fuera y por qué), `search --explain`, `omoi diff` entre dos fechas, el recall ya no pierde la tercera memoria relevante, benchmarks públicos (LongMemEval, LoCoMo) en BENCHMARK.es.md, `cargo binstall omoikane` |
 | 1.18.0 | 2026-12-03 | Tu segundo cerebro: `omoi brain` abre el grafo con una memoria al lado, editar título y texto desde el panel (con vista previa, borradores que no se pierden e historial), `[[enlaces]]` que mueven el grafo, grafo local de 1 a 3 saltos, posiciones guardadas y controles de fuerzas |
 | 1.17.0 | 2026-12-02 | Guardar antes de compactar: cerca del umbral de autocompact el agente de Claude Code guarda lo que aprendió la sesión; tras compactar, lo que apartó PreCompact vuelve a la misma sesión en todos los agentes |

@@ -49,6 +49,7 @@ Decided against, with the reason:
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.20.0 | 2026-12-04 | A warning at session start when the memory gives an older version of the project than its newest git tag |
 | 1.19.0 | 2026-12-04 | The numbers behind each search and recall (tokens, candidates, what was left out and why), `search --explain`, `omoi diff` between two dates, the recall no longer loses the third relevant memory, public benchmarks (LongMemEval, LoCoMo) in BENCHMARK.md, `cargo binstall omoikane` |
 | 1.18.0 | 2026-12-03 | Your second brain: `omoi brain` opens the graph with a memory beside it, editing title and text from the panel (with preview, drafts kept and the history), `[[links]]` that move the graph, local graph of 1 to 3 hops, saved positions and force sliders |
 | 1.17.0 | 2026-12-02 | Saving before the context is compacted: near the autocompact threshold Claude Code's agent saves what the session learned; after compacting, what PreCompact set aside goes back to the same session in every agent |
