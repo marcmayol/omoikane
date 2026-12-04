@@ -39,6 +39,8 @@ La actualización automática viene apagada. `omoi setup claude` y los instalado
 
 En la primera sesión el plugin descarga de las Releases de este repo el binario `omoi` de tu sistema (comprobando su SHA-256) en `~/.omoikane/bin` y después, en segundo plano y una sola vez, el modelo de embeddings ligero (~150 MB); mientras llega, la búsqueda va por palabras. El de significado (EmbeddingGemma, ~450 MB) solo llega cuando la memoria pasa de 1.000 memorias: entonces Omoikane lo descarga solo y lo dice. `omoi model semantic --on` lo trae antes, `--off` nunca. Cuando el plugin se actualiza, baja el binario de su misma versión. Binarios compilados: Windows x64, Linux x64/ARM64 (glibc 2.35 o más nueva), macOS Apple Silicon e Intel; en cualquier otro, `cargo install omoikane` y el plugin usa el `omoi` del PATH (o pon `OMOIKANE_BIN`). Si prefieres no ejecutar un binario que no has compilado tú, haz lo mismo: `cargo install omoikane` lo compila desde el código publicado en crates.io.
 
+Con [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), `cargo binstall omoikane` deja en `~/.cargo/bin` el binario de la Release en unos segundos, sin compilar.
+
 **Sin Claude Code**, o para usar `omoi` desde la terminal u otro cliente MCP, instala el binario con una línea:
 
 **Windows** (PowerShell)
@@ -57,7 +59,7 @@ O `cargo install omoikane`. Los instaladores también añaden el plugin si Claud
 
 Durante toda la 1.x, la base, la línea de sincronización y el formato de `omoi export` no cambian de forma que rompa nada: una 1.3 y una 1.0 sincronizan entre sí, y un equipo con la 1.0 guarda y vuelve a enviar lo que no entiende de una versión más nueva. Las herramientas MCP y sus parámetros tampoco se rompen; solo se añaden cosas. Si algún día hace falta romper algo, será la 2.0, con migración y aviso.
 
-Versión 1.18.0, en crates.io y en las Releases, con integración continua en Windows, Linux y macOS. Se usa a diario en Windows, Linux y macOS (Apple Silicon). Cómo funciona está en [docs/](docs/), lo que cambia en cada versión, en el [CHANGELOG](CHANGELOG.md), y hacia dónde va, en la [hoja de ruta](ROADMAP.es.md).
+Versión 1.19.0, en crates.io y en las Releases, con integración continua en Windows, Linux y macOS. Se usa a diario en Windows, Linux y macOS (Apple Silicon). Cómo funciona está en [docs/](docs/), lo que cambia en cada versión, en el [CHANGELOG](CHANGELOG.md), y hacia dónde va, en la [hoja de ruta](ROADMAP.es.md).
 
 ## Medido
 

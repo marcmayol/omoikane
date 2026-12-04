@@ -17,15 +17,11 @@ Done in **1.18.0**: `omoi brain` opens your brain in the browser, with no Obsidi
 
 ## Next
 
-- **Validity in time** ("what held on day X"): a memory that was true from one date until another, so an agent can ask what applied back then. It gets measured on real memories before the schema changes.
+- **Validity in time** ("what held on day X"): a memory that was true from one date until another, so an agent can ask what applied back then. It gets measured on real memories before the schema changes. Its first half is done for the next version: `omoi diff` says which memories came in, changed or left between two days, from the history Omoikane already keeps.
 
-Ideas seen in other memory tools, in no fixed order:
+Ideas seen in other memory tools:
 
-- **The numbers behind each search**: how many tokens it returns, how many candidate memories it looked at and how many it left out, in `search` and in recall. The agent then knows whether something was left behind.
-- **`--explain`**: the score of each lane (words and meaning) on every result, to see why a memory comes up or doesn't.
-- **Public memory benchmarks** (LongMemEval and LoCoMo): run Omoikane through them with the same method as the other tools and publish the comparison table in the README.
-- **Differences between two dates** (`omoi diff`): which memories came in, changed or left between two days. It goes together with validity in time.
-- **`cargo binstall omoikane`**: install the Release binary in seconds, without compiling.
+- **The public benchmarks in the README**: the numbers on LongMemEval and LoCoMo are in [BENCHMARK.md](BENCHMARK.md) since 1.19.0; they go into the README once checked with the same embedder as the other tools.
 
 Known gaps, in no fixed order:
 
@@ -53,6 +49,7 @@ Decided against, with the reason:
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.19.0 | 2026-12-04 | The numbers behind each search and recall (tokens, candidates, what was left out and why), `search --explain`, `omoi diff` between two dates, the recall no longer loses the third relevant memory, public benchmarks (LongMemEval, LoCoMo) in BENCHMARK.md, `cargo binstall omoikane` |
 | 1.18.0 | 2026-12-03 | Your second brain: `omoi brain` opens the graph with a memory beside it, editing title and text from the panel (with preview, drafts kept and the history), `[[links]]` that move the graph, local graph of 1 to 3 hops, saved positions and force sliders |
 | 1.17.0 | 2026-12-02 | Saving before the context is compacted: near the autocompact threshold Claude Code's agent saves what the session learned; after compacting, what PreCompact set aside goes back to the same session in every agent |
 | 1.16.1 | 2026-11-29 | The rest of the code in English: example arguments and output, the web view's code, English help placeholders, the OpenCode plugin, test messages and workflows |

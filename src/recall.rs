@@ -406,11 +406,58 @@ pub fn relevant(db: &mut Connection, project: &str, prompt: &str) -> Result<Vec<
         return Ok(Vec::new());
     }
     let freqs = frequencies(db, project, &terms)?;
-    relevant_with(db, project, &terms, &freqs)
+    relevant_with(db, project, &terms, &freqs, &mut Tally::default(), &|_| false)
+}
+
+/// What a recall looked at, for its numbers (`Tally::line`): each memory that was a candidate in some
+/// channel, and those that passed its bar. Only sets of ids, a few dozen at most: it costs nothing.
+#[derive(Default)]
+struct Tally {
+    seen: BTreeSet<String>,
+    passed: BTreeSet<String>,
+}
+
+impl Tally {
+    fn saw(&mut self, id: &str, passed: bool) {
+        self.seen.insert(id.to_string());
+        if passed {
+            self.passed.insert(id.to_string());
+        }
+    }
+
+    /// One line for the agent, once `shown` are injected: how many candidates, the rough tokens of
+    /// the block (`search::estimate_tokens`) and why the rest stayed out: below the bar of its
+    /// channel, over the per-prompt limit, or already shown in this session (or on hold, `skipped`).
+    fn line(&self, shown: &[String], skipped: &dyn Fn(&str) -> bool, tokens: usize) -> String {
+        let seen = self.seen.iter().chain(shown).collect::<BTreeSet<_>>().len();
+        let out = |id: &&String| !shown.contains(id);
+        let below = self.seen.iter().filter(out).filter(|id| !self.passed.contains(*id)).count();
+        let (already, limit) = self.passed.iter().filter(out).fold((0, 0), |(a, l), id| if skipped(id) { (a + 1, l) } else { (a, l + 1) });
+        let mut s = format!("Recall: {} of {seen} candidates shown (~{tokens} tokens)", shown.len());
+        let left: Vec<String> = [(below, "below the relevance bar"), (limit, "over the per-prompt limit"), (already, "already shown in this session")]
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, why)| format!("{n} {why}"))
+            .collect();
+        if !left.is_empty() {
+            s.push_str(&format!("; left out: {}", left.join(", ")));
+        }
+        s.push('.');
+        s
+    }
 }
 
 /// `relevant` with the message's terms (at least `MIN_TERMS`) and their frequencies already computed.
-fn relevant_with(db: &mut Connection, project: &str, terms: &[String], (n, df): &(f64, Vec<f64>)) -> Result<Vec<(Memory, f64)>> {
+/// `skip`: memories that can't go in anyway (already shown in this session, on hold). They are left
+/// out before the per-prompt cut, so the next relevant one takes their place.
+fn relevant_with(
+    db: &mut Connection,
+    project: &str,
+    terms: &[String],
+    (n, df): &(f64, Vec<f64>),
+    tally: &mut Tally,
+    skip: &dyn Fn(&str) -> bool,
+) -> Result<Vec<(Memory, f64)>> {
     let n = *n;
     // Lucene IDF, always positive: with the classic BM25 one, in a database of one or two memories everything
     // weighs zero and nothing would be injected right when someone starts.
@@ -439,6 +486,9 @@ fn relevant_with(db: &mut Connection, project: &str, terms: &[String], (n, df): 
     // Words only: the vector didn't improve search measurably and here noise
     // costs more. This way the hook doesn't open the model either.
     let candidates = search::search_without_recording(db, &terms.join(" "), &opts)?;
+    for r in &candidates {
+        tally.saw(&r.memory.id, false);
+    }
     let mut trace_c: Vec<serde_json::Value> = Vec::new();
     let mut v: Vec<(Memory, f64, usize)> = candidates
         .into_iter()
@@ -466,6 +516,10 @@ fn relevant_with(db: &mut Connection, project: &str, terms: &[String], (n, df): 
     v.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.cmp(&a.2)));
     let best = v.first().map(|x| x.1).unwrap_or(0.0);
     v.retain(|x| x.1 >= relative_cut() * best);
+    for x in &v {
+        tally.saw(&x.0.id, true);
+    }
+    v.retain(|x| !skip(&x.0.id));
     v.truncate(max_count());
     Ok(v.into_iter().map(|(m, c, _)| (m, c)).collect())
 }
@@ -480,11 +534,11 @@ fn checks_meaning(prompt: &str) -> bool {
 /// Those that resemble the message in meaning and share part of its words (see
 /// `RECALL_SIMILARITY`), from most to least similar.
 pub fn by_meaning(db: &Connection, project: &str, prompt: &str, model: &Model) -> Result<Vec<Memory>> {
-    by_meaning_with(db, project, prompt, model, None)
+    by_meaning_with(db, project, prompt, model, None, &mut Tally::default())
 }
 
 /// `by_meaning`, with the frequencies of `useful_terms(prompt)` if they were already computed.
-fn by_meaning_with(db: &Connection, project: &str, prompt: &str, model: &Model, freqs: Option<&(f64, Vec<f64>)>) -> Result<Vec<Memory>> {
+fn by_meaning_with(db: &Connection, project: &str, prompt: &str, model: &Model, freqs: Option<&(f64, Vec<f64>)>, tally: &mut Tally) -> Result<Vec<Memory>> {
     if !checks_meaning(prompt) {
         return Ok(Vec::new());
     }
@@ -499,12 +553,20 @@ fn by_meaning_with(db: &Connection, project: &str, prompt: &str, model: &Model, 
         Some(f) => coverage_with(&useful_terms(prompt), f, v.iter().map(|x| &x.0)),
         None => coverage(db, project, prompt, v.iter().map(|x| &x.0))?,
     };
+    for ((m, _), c) in v.iter().zip(&c) {
+        tally.saw(&m.id, *c >= min_cov);
+    }
     Ok(v.into_iter().zip(c).filter(|(_, c)| *c >= min_cov).map(|((m, _), _)| m).collect())
 }
 
 /// Memories in scope with some path that appears in the message (the whole path, or the file
 /// name if it has at least 5 characters).
 pub fn by_paths(db: &Connection, project: &str, prompt: &str) -> Result<Vec<Memory>> {
+    path_ids(db, project, prompt)?.iter().take(MAX_PER_PROMPT).map(|id| memory::get(db, id)).collect()
+}
+
+/// The ids of every memory `by_paths` would bring, before its limit.
+fn path_ids(db: &Connection, project: &str, prompt: &str) -> Result<Vec<String>> {
     let text = prompt.to_lowercase().replace('\\', "/");
     let appears = |path: &str| {
         let path = path.to_lowercase();
@@ -530,7 +592,7 @@ pub fn by_paths(db: &Connection, project: &str, prompt: &str) -> Result<Vec<Memo
             ids.push(id);
         }
     }
-    ids.iter().take(MAX_PER_PROMPT).map(|id| memory::get(db, id)).collect()
+    Ok(ids)
 }
 
 fn already_injected(db: &Connection, session: &str) -> Result<BTreeSet<String>> {
@@ -1102,6 +1164,7 @@ pub fn on_prompt_opening<'m>(
     let current = current_project(db, project);
     let own = own_author(db, current);
     let seen = already_injected(db, &e.session_id)?;
+    let mut tally = Tally::default();
     // Contradicted ones wait for the person to say which holds (`verdicts::on_hold`): they don't come
     // on their own; the one contradicting them does, with its note.
     let on_hold = crate::verdicts::on_hold(db)?;
@@ -1135,10 +1198,14 @@ pub fn on_prompt_opening<'m>(
         }
     }
     let by_words = match &freqs {
-        Some(f) => relevant_with(db, project, &terms, f)?,
+        Some(f) => relevant_with(db, project, &terms, f, &mut tally, &|id| seen.contains(id) || on_hold.contains(id))?,
         None => Vec::new(),
     };
-    let by_path = by_paths(db, project, &e.prompt)?;
+    let path_hits = path_ids(db, project, &e.prompt)?;
+    for id in &path_hits {
+        tally.saw(id, true);
+    }
+    let by_path: Vec<Memory> = path_hits.iter().filter(|id| !seen.contains(*id) && !on_hold.contains(*id)).take(MAX_PER_PROMPT).map(|id| memory::get(db, id)).collect::<Result<_>>()?;
     let from_paths: BTreeSet<String> = by_path.iter().map(|m| m.id.clone()).collect();
     for m in by_path.into_iter().chain(by_words.into_iter().map(|x| x.0)) {
         choose(m, &mut chosen);
@@ -1149,7 +1216,7 @@ pub fn on_prompt_opening<'m>(
         && checks_meaning(&e.prompt)
         && let Some(model) = model()
     {
-        for m in by_meaning_with(db, project, &e.prompt, model, freqs.as_ref())? {
+        for m in by_meaning_with(db, project, &e.prompt, model, freqs.as_ref(), &mut tally)? {
             choose(m, &mut chosen);
         }
     }
@@ -1197,7 +1264,14 @@ pub fn on_prompt_opening<'m>(
             )
             .unwrap_or(false)
         };
-        chosen.retain(|m| !vetoable(m, &from_paths) || top.contains(m.id.as_str()) || no_vector(&m.id));
+        chosen.retain(|m| {
+            let keep = !vetoable(m, &from_paths) || top.contains(m.id.as_str()) || no_vector(&m.id);
+            if !keep {
+                // Vetoed by meaning: below the bar, not over the limit.
+                tally.passed.remove(&m.id);
+            }
+            keep
+        });
         if let [(id, c1), (_, c2), ..] = cosines.as_slice()
             && *c1 >= GEMMA_ADD
             && c1 - c2 >= GEMMA_LEAD
@@ -1216,6 +1290,7 @@ pub fn on_prompt_opening<'m>(
                     chosen.remove(i);
                 }
             }
+            tally.saw(id, true);
             choose(memory::get(db, id)?, &mut chosen);
         }
     }
@@ -1272,8 +1347,14 @@ pub fn on_prompt_opening<'m>(
         s.push_str(REMINDER);
         s.push('\n');
     }
-    s.push_str("</omoikane>");
     let ids: Vec<String> = chosen.iter().chain(&procedure).chain(neighbour.iter().map(|(n, _)| n)).map(|m| m.id.clone()).collect();
+    // The numbers, only when a memory goes in: a reminder or a file's history alone don't need them.
+    if !ids.is_empty() {
+        let skipped = |id: &str| seen.contains(id) || on_hold.contains(id);
+        s.push_str(&tally.line(&ids, &skipped, search::estimate_tokens(&s)));
+        s.push('\n');
+    }
+    s.push_str("</omoikane>");
     record_injected(db, &e.session_id, &ids, current.max(0))?;
     Ok(Some(s))
 }

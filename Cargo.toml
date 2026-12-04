@@ -1,6 +1,6 @@
 [package]
 name = "omoikane"
-version = "1.18.0"
+version = "1.19.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -12,6 +12,16 @@ categories = ["command-line-utilities", "development-tools"]
 [[bin]]
 name = "omoi"
 path = "src/main.rs"
+
+# `cargo binstall omoikane` downloads the binary of the GitHub Release instead of compiling it. The
+# names are those of release.yml: omoi-<target>.tar.gz with `omoi` at the root, .zip on Windows.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/omoi-{ target }{ archive-suffix }"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
 
 [dependencies]
 anyhow = "1.0.104"

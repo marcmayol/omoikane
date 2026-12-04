@@ -26,6 +26,24 @@ At session start more does arrive: your preferences, what you pinned, where each
 
 engram, the alternative Omoikane is compared with, doesn't inject memories on each prompt. With stale ones it does something else: every save proposes similar memories and asks the agent to judge how they relate (`mem_judge`). Omoikane asks for nothing. It detects the contradiction itself, flags it in the recall with the reason, and lets the agent judge only when it knows something Omoikane can't see (`supersedes`, `contradicts`, `compatible`). How those verdicts work is in [memory-care.md](memory-care.md#verdicts).
 
+## What each search and recall tells the agent
+
+Every search and every recall that injects something says what it returned, out of how many candidates, and what it left out, so the agent knows whether something stayed behind:
+
+- **`search` over MCP** returns the same JSON list as before, then a second block with one line: `Search: 10 returned (~1240 tokens) of 23 candidates; left out: 13 over the limit (a higher `limit` shows them).` The same numbers go in the result's `_meta.counts` (`tokens`, `candidates_seen`, `returned`, `dropped_by_limit`, `dropped_by_threshold`) for programs. Nothing that was there changed.
+- **`omoi search`** ends its list with the same numbers in one line; with `--json`, stdout is the same list and the line goes to stderr. `omoi tool search` also writes the line to stderr, so stdout stays one JSON value; with `OMOIKANE_TOOL_NOTES=1` (the Claude Code plugin sets it) it comes after the JSON, where the agent reads it.
+- **Over HTTP**, `GET /search` and `POST /tools/search` send them as headers: `X-Omoikane-Tokens`, `X-Omoikane-Candidates`, `X-Omoikane-Returned`, `X-Omoikane-Dropped-Limit`, `X-Omoikane-Dropped-Threshold`.
+- **The recall on each prompt** adds one line at the end of its block, only when it injects a memory: `Recall: 2 of 14 candidates shown (~310 tokens); left out: 11 below the relevance bar, 1 over the per-prompt limit.` When it injects nothing, it still says nothing: the 93 % of prompts that get no memory don't get this line either.
+
+What counts:
+
+- **Candidates** are the memories that matched: by words, the best 40 (or `limit`, if it is higher), and those meaning brought in. Kind and tag filters come first: what they leave out was never a candidate.
+- **Over the limit**: relevant enough, but the list was full. A higher `limit` shows them.
+- **Below the threshold**: in search, what only meaning brought and fell short of the minimum similarity by less than 0.1. Farther ones don't count: the vector index always returns its nearest memories, related or not, and counting them would say "35 left out" on every search. In recall, the bar is that of each channel (rare words and coverage, meaning, the veto of the meaning model), and memories already shown in the session are counted apart.
+- **Tokens** are an estimate: one per 4 characters of what is handed back (the JSON over MCP and HTTP, the printed list in the terminal, the whole block in recall). It is the usual rule of thumb for English and Spanish, good to within about 25 %: enough to tell 200 tokens from 4,000, without loading a tokenizer on every prompt.
+
+Counting costs nothing measurable: the search already has every candidate in hand, and recall only keeps a few dozen ids in two sets.
+
 ## It understands what you ask with other words
 
 Words find a memory when you ask with the words it uses. When you ask the same thing differently ("how do I bring back a release I pulled?" for a memory about `cargo yank --undo`), words don't find it, and the light model rarely does. From 1.2 a second model, [EmbeddingGemma 300M](https://huggingface.co/google/embeddinggemma-300m), compares meaning. It only comes in when the memory needs it:

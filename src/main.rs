@@ -60,6 +60,29 @@ struct DiaryArgs {
     space: Option<String>,
 }
 
+// `omoi diff`, with its options apart, like `omoi diary`.
+#[derive(Args)]
+struct DiffArgs {
+    /// From this date on (2026-11-01, a date with a time, or 7d / 2w back from today). UTC.
+    #[arg(long, value_name = "DATE", default_value = "7d")]
+    since: String,
+    /// Up to this date, the whole day included (default: now).
+    #[arg(long, value_name = "DATE")]
+    until: Option<String>,
+    /// How many per list (added, changed, removed), newest first.
+    #[arg(short = 'n', long, default_value_t = 50)]
+    limit: usize,
+    /// From every project (of this space, if the project is in one).
+    #[arg(long)]
+    all: bool,
+    /// From this project instead: its folder, or its name or part of it.
+    #[arg(long, value_name = "PROJECT", conflicts_with = "all")]
+    project: Option<String>,
+    /// From this space instead.
+    #[arg(long, value_name = "SPACE", conflicts_with_all = ["all", "project"])]
+    space: Option<String>,
+}
+
 // `omoi update`, with its options apart (like `omoi diary`): inside `Commands`, the function that builds
 // clap's help overflowed the stack in the debug build.
 #[derive(Args)]
@@ -311,6 +334,9 @@ enum Commands {
         /// In this space instead.
         #[arg(long, value_name = "SPACE", conflicts_with_all = ["all", "project"])]
         space: Option<String>,
+        /// Show why each result scored what it did: the words and meaning lanes and the adjustments after them.
+        #[arg(long)]
+        explain: bool,
     },
     /// Show a whole memory (the start of the id is enough).
     Get {
@@ -378,6 +404,8 @@ enum Commands {
     },
     /// The session diary: one line per session (when, which project, files touched, memories recalled, applied and saved), newest first. Only on this computer.
     Diary(DiaryArgs),
+    /// Which memories came in, changed or left (forgotten or absorbed) between two dates, with the title before and after and a short diff of the text. From the history Omoikane already keeps.
+    Diff(DiffArgs),
     /// Turn a memory into a skill of this repository (`.agents/skills/<name>/SKILL.md` and `.claude/skills/<name>/SKILL.md`), so every agent and teammate gets it once committed. Without an id, lists the repository's skills from Omoikane and which are outdated or edited by hand.
     Skill {
         /// The memory: its id (or the start of it), or a few words to find it ("publish release"). Without it, lists the repository's skills and the memories that could be skills, with the command for each.
@@ -1429,8 +1457,19 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             let db = c.db.clone().unwrap_or_else(db::default_path);
             // The caller says who it is (the Claude Code mod sets mcp:claude-code).
             let origin = std::env::var("OMOIKANE_SOURCE").ok().filter(|o| !o.trim().is_empty()).unwrap_or_else(|| "mcp".into());
-            let (text, is_error) = omoikane::mcp::run_tool(db, c.dir.clone(), name.as_deref(), &args, &origin)?;
-            println!("{text}");
+            let out = omoikane::mcp::run_tool_full(db, c.dir.clone(), name.as_deref(), &args, &origin)?;
+            let is_error = out.is_error;
+            println!("{}", out.text);
+            // The extra lines (a search's numbers) go to stderr, so stdout stays one JSON value, unless
+            // the caller hands them to the agent (`OMOIKANE_TOOL_NOTES=1`, the Claude Code mod).
+            let notes_to_stdout = std::env::var_os("OMOIKANE_TOOL_NOTES").is_some_and(|v| !v.is_empty() && v != "0");
+            for n in &out.notes {
+                if notes_to_stdout {
+                    println!("{n}");
+                } else {
+                    eprintln!("{n}");
+                }
+            }
             // Exit 1 if the tool answered with isError: the client marks it as an error.
             trace_wait();
             std::process::exit(if is_error { 1 } else { 0 })
@@ -1590,20 +1629,37 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             }
             Ok(())
         }
-        Commands::Search { query, kind, tags, limit, all, project, space } => {
+        Commands::Search { query, kind, tags, limit, all, project, space, explain } => {
             let (mut db, model) = open_with_model(c)?;
             let scope = requested_scope(c, &db, all, project.as_deref(), space.as_deref())?;
             let all = !matches!(scope, Scope::Project { .. });
             let o = SearchOptions { scope, kind, tags, limit };
-            let res = search::search(&mut db, &query.join(" "), &o, model.as_ref())?;
+            let (res, counts) = if explain {
+                search::search_explained_counted(&mut db, &query.join(" "), &o, model.as_ref())?
+            } else {
+                search::search_counted(&mut db, &query.join(" "), &o, model.as_ref())?
+            };
             if c.json {
-                return json(&res);
+                // stdout stays the same JSON list; the numbers go to stderr.
+                let text = serde_json::to_string_pretty(&res)?;
+                println!("{text}");
+                eprintln!("{}", counts.with_tokens(&text).line());
+                return Ok(());
             }
             if res.is_empty() {
                 println!("{}", tr!("nothing found", "nada"));
             }
+            let mut text = String::new();
             for r in &res {
-                listing(&r.memory, all);
+                let one = listing_text(&r.memory, all);
+                print!("{one}");
+                text.push_str(&one);
+                if let Some(e) = &r.explain {
+                    print_explain(e, r.score);
+                }
+            }
+            if counts.candidates_seen > 0 {
+                println!("({})", counts_line(&counts.with_tokens(&text)));
             }
             Ok(())
         }
@@ -1822,6 +1878,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             Ok(())
         }
         Commands::Diary(d) => diary_cli(c, d),
+        Commands::Diff(d) => diff_cli(c, d),
         Commands::Skill { id, suggest, refresh, to, force, dry_run } => skill_cli(c, id, suggest, refresh, to, force, dry_run),
         Commands::Tags { merge, all, project, space } => tags_cli(c, merge, all, project, space),
         Commands::Decisions(d) => decisions_cli(c, d),
@@ -2872,6 +2929,95 @@ fn diary_cli(c: &Common, d: DiaryArgs) -> Result<()> {
     Ok(())
 }
 
+/// `omoi diff`.
+fn diff_cli(c: &Common, d: DiffArgs) -> Result<()> {
+    use omoikane::diff;
+    let DiffArgs { since, until, limit, all, project, space } = d;
+    let path = db_path(c);
+    // Looking doesn't create the database: without one, nothing changed (the dates are still checked).
+    let (r, several) = if path.exists() {
+        let db = db::open(&path)?;
+        let window = diff::Window::parse(&db, &since, until.as_deref())?;
+        let scope = requested_scope(c, &db, all, project.as_deref(), space.as_deref())?;
+        (diff::between(&db, &scope, &window, limit.max(1))?, !matches!(scope, Scope::Project { .. }))
+    } else {
+        let w = diff::Window::parse(&Connection::open_in_memory()?, &since, until.as_deref())?;
+        let empty = diff::Diff { since: w.since, until: w.until, counts: Default::default(), added: Vec::new(), changed: Vec::new(), removed: Vec::new() };
+        (empty, false)
+    };
+    if c.json {
+        return json(&r);
+    }
+    let end = r.until.clone().map(|u| tr!("before {u}", "antes de {u}")).unwrap_or_else(|| tr!("now", "ahora"));
+    println!("{} {} → {end} (UTC)", tr!("From", "Desde"), r.since);
+    if r.counts.added + r.counts.changed + r.counts.removed == 0 {
+        println!("{}", tr!("no memory came in, changed or left", "ninguna memoria entró, cambió ni salió"));
+        return Ok(());
+    }
+    let place = |p: &str| if several && !p.is_empty() { format!("  · {}", project::name_of(p, "")) } else { String::new() };
+    let more = |shown: usize, total: usize| {
+        if total > shown {
+            println!("  {}", tr!("… and {} more (-n to see more)", "… y {} más (-n para ver más)", total - shown));
+        }
+    };
+    if r.counts.added > 0 {
+        println!("
+{} ({})", tr!("Added", "Entraron"), r.counts.added);
+        for a in &r.added {
+            let gone = a.forgotten_at.as_deref().map(|f| tr!("  (forgotten later, {})", "  (olvidada después, {})", &f[..f.len().min(10)])).unwrap_or_default();
+            println!("  + {}  {:<10} {}{gone}{}", short_id(&a.id), a.kind, a.title, place(&a.project));
+        }
+        more(r.added.len(), r.counts.added);
+    }
+    if r.counts.changed > 0 {
+        println!("
+{} ({})", tr!("Changed", "Cambiaron"), r.counts.changed);
+        for x in &r.changed {
+            let times = if x.changes > 1 { tr!("  ({} changes)", "  ({} cambios)", x.changes) } else { String::new() };
+            println!("  ~ {}  {:<10} {}{times}{}", short_id(&x.id), x.kind, x.title_before, place(&x.project));
+            if x.title_after != x.title_before {
+                println!("                 → {}", x.title_after);
+            }
+            if let Some(k) = &x.kind_before {
+                println!("                 {}", tr!("kind: {k} → {}", "tipo: {k} → {}", x.kind));
+            }
+            let tags: Vec<String> = x.tags_added.iter().map(|t| format!("+#{t}")).chain(x.tags_removed.iter().map(|t| format!("-#{t}"))).collect();
+            if !tags.is_empty() {
+                println!("                 {}", tags.join(" "));
+            }
+            let paths: Vec<String> = x.paths_added.iter().map(|p| format!("+{p}")).chain(x.paths_removed.iter().map(|p| format!("-{p}"))).collect();
+            if !paths.is_empty() {
+                println!("                 {}", paths.join(" "));
+            }
+            for l in &x.content_diff {
+                println!("                 {l}");
+            }
+            let shown = x.content_diff.len();
+            if x.lines_removed + x.lines_added > shown && shown > 0 {
+                println!("                 {}", tr!("(-{} +{} lines in all)", "(-{} +{} líneas en total)", x.lines_removed, x.lines_added));
+            }
+        }
+        more(r.changed.len(), r.counts.changed);
+    }
+    if r.counts.removed > 0 {
+        println!("
+{} ({})", tr!("Removed", "Salieron"), r.counts.removed);
+        for x in &r.removed {
+            let day = &x.removed_at[..x.removed_at.len().min(10)];
+            let how = match (&x.into, x.in_trash) {
+                (Some(into), _) => tr!("absorbed into {} on {day}", "absorbida en {} el {day}", short_id(into)),
+                (None, true) => tr!("forgotten on {day}, in the trash", "olvidada el {day}, en la papelera"),
+                (None, false) => tr!("forgotten on {day}, no longer in the trash", "olvidada el {day}, ya no está en la papelera"),
+            };
+            let title = x.title.clone().unwrap_or_else(|| tr!("(title unknown)", "(título desconocido)"));
+            let kind = x.kind.clone().unwrap_or_default();
+            println!("  - {}  {kind:<10} {title}  ({how}){}", short_id(&x.id), place(&x.project));
+        }
+        more(r.removed.len(), r.counts.removed);
+    }
+    Ok(())
+}
+
 /// `omoi docs`.
 fn docs_cli(c: &Common, action: DocsAction) -> Result<()> {
     use omoikane::documents as d;
@@ -3541,9 +3687,16 @@ fn one_line(s: &str, max: usize) -> String {
 }
 
 fn listing(m: &Memory, with_project: bool) {
+    print!("{}", listing_text(m, with_project));
+}
+
+/// What `listing` prints, as text (a search counts its tokens).
+fn listing_text(m: &Memory, with_project: bool) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::new();
     let pinned = if m.pinned { tr!(" (pinned)", " (fijada)") } else { String::new() };
     let verified = m.verified.as_ref().map(|v| tr!(" (verified by {})", " (verificada por {})", v.by)).unwrap_or_default();
-    println!("{}  {:<10} {}{pinned}{verified}", short_id(&m.id), m.kind.as_str(), m.title);
+    let _ = writeln!(s, "{}  {:<10} {}{pinned}{verified}", short_id(&m.id), m.kind.as_str(), m.title);
     let mut extra: Vec<String> = m.paths.clone();
     extra.extend(m.tags.iter().filter(|t| !t.starts_with(omoikane::trades::PREFIX) && !t.starts_with(omoikane::trades::FOR_PREFIX)).map(|t| format!("#{t}")));
     let trade_names = omoikane::trades::of_memory(m);
@@ -3556,9 +3709,81 @@ fn listing(m: &Memory, with_project: bool) {
         extra.push(m.project.clone());
     }
     if !extra.is_empty() {
-        println!("              {}", extra.join(" · "));
+        let _ = writeln!(s, "              {}", extra.join(" · "));
     }
-    println!("              {}", one_line(&m.content, 160));
+    let _ = writeln!(s, "              {}", one_line(&m.content, 160));
+    s
+}
+
+/// A search's numbers for a person (`omoi search`): what it shows, of how many candidates, and what
+/// stayed out and why.
+fn counts_line(c: &search::SearchCounts) -> String {
+    let mut s = tr!("{} of {} candidates shown (~{} tokens)", "{} de {} candidatas (~{} tokens)", c.returned, c.candidates_seen, c.tokens);
+    if c.dropped_by_limit > 0 {
+        s.push_str(&tr!("; {} over the limit (--limit shows more)", "; {} fuera por el límite (--limit muestra más)", c.dropped_by_limit));
+    }
+    if c.dropped_by_threshold > 0 {
+        s.push_str(&tr!("; {} just below the similarity threshold", "; {} justo por debajo del umbral de similitud", c.dropped_by_threshold));
+    }
+    s
+}
+
+/// The lines `search --explain` adds under each result.
+fn print_explain(e: &search::Explain, score: f64) {
+    const PAD: &str = "              ";
+    match &e.words {
+        Some(w) => println!(
+            "{PAD}{}",
+            tr!(
+                "words    #{} · bm25 {:.3} + coverage {:.2} · {} word(s) → {:.4}",
+                "palabras #{} · bm25 {:.3} + cobertura {:.2} · {} palabra(s) → {:.4}",
+                w.rank,
+                w.bm25,
+                w.coverage,
+                w.matched_words,
+                w.contribution
+            )
+        ),
+        None => println!("{PAD}{}", tr!("words    none of the query words", "palabras ninguna de la búsqueda")),
+    }
+    match &e.meaning {
+        Some(m) => println!(
+            "{PAD}{}",
+            tr!(
+                "meaning  similarity {:.3} ({}, floor {:.2}) → {:.4}",
+                "sentido  similitud {:.3} ({}, mínimo {:.2}) → {:.4}",
+                m.similarity,
+                m.model,
+                m.floor,
+                m.contribution
+            )
+        ),
+        None => println!("{PAD}{}", tr!("meaning  not used", "sentido  sin usar")),
+    }
+    let Some(a) = &e.adjustments else {
+        println!(
+            "{PAD}{}",
+            tr!(
+                "score    {:.4} ({}), in the slot kept for what only meaning finds very similar",
+                "puntos   {:.4} ({}), en el hueco reservado a lo que solo el sentido ve muy parecido",
+                score,
+                e.fusion
+            )
+        );
+        return;
+    };
+    let mut parts = vec![format!("{:.4} ({})", e.base, e.fusion)];
+    if a.pinned != 1.0 {
+        parts.push(tr!("pinned ×{}", "fijada ×{}", a.pinned));
+    }
+    if a.inferred != 1.0 {
+        parts.push(tr!("inferred ×{}", "deducida ×{}", a.inferred));
+    }
+    if a.on_hold != 1.0 {
+        parts.push(tr!("on hold ×{}", "en espera ×{}", a.on_hold));
+    }
+    parts.push(tr!("recency ×{:.3} ({:.0} days)", "recencia ×{:.3} ({:.0} días)", a.recency, a.age_days));
+    println!("{PAD}{}", tr!("score    {} = {:.4}", "puntos   {} = {:.4}", parts.join(" × "), score));
 }
 
 fn print_full(m: &Memory, applied: Option<(i64, Option<String>)>) {
@@ -4387,6 +4612,14 @@ fn in_spanish(c: Command) -> Command {
             ("since", "Sesiones que acabaron ese día o después (2026-11-03, o 7d para los últimos 7 días)."),
             ("until", "Sesiones que empezaron ese día o antes."),
             ("file", "Solo las sesiones que tocaron un fichero cuya ruta contiene esto."),
+            ("all", "De todos los proyectos (de su espacio, si el proyecto está en uno)."),
+            ("project", "De este proyecto: su carpeta, o su nombre o parte de él."),
+            ("space", "De este espacio."),
+        ]),
+        ("diff", "Qué memorias entraron, cambiaron o salieron (olvidadas o absorbidas) entre dos fechas, con el título de antes y el de después y un diff corto del texto. Sale del historial que Omoikane ya guarda.", &[
+            ("since", "Desde esta fecha (2026-11-01, una fecha con hora, o 7d / 2w hacia atrás desde hoy). En UTC."),
+            ("until", "Hasta esta fecha, ese día entero incluido (por defecto, ahora)."),
+            ("limit", "Cuántas por lista (entraron, cambiaron, salieron), de la más reciente a la más vieja."),
             ("all", "De todos los proyectos (de su espacio, si el proyecto está en uno)."),
             ("project", "De este proyecto: su carpeta, o su nombre o parte de él."),
             ("space", "De este espacio."),

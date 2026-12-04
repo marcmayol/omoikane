@@ -549,6 +549,21 @@ fn tools_without_mcp() {
     let o = e.omoi_with(&["tool", "search"], Some(r#"{"query":"puerto servidor"}"#), &[]);
     let r: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(r[0]["id"], saved["id"]);
+    // A search's numbers go to stderr, so stdout stays one JSON value…
+    assert!(String::from_utf8_lossy(&o.stderr).contains("Search: 1 returned (~"), "{}", String::from_utf8_lossy(&o.stderr));
+    // …or after it, for the Claude Code mod, which hands stdout to the agent.
+    let o = e.omoi_with(&["tool", "search"], Some(r#"{"query":"puerto servidor"}"#), &[("OMOIKANE_TOOL_NOTES", "1")]);
+    let out = String::from_utf8(o.stdout).unwrap();
+    let (list, line) = out.trim_end().rsplit_once('\n').unwrap();
+    assert!(serde_json::from_str::<serde_json::Value>(list).unwrap().is_array());
+    assert!(line.starts_with("Search: 1 returned (~") && line.ends_with("nothing left out."), "{line}");
+    // `omoi search`: the list, then its numbers; with --json, the same JSON as before.
+    let o = e.omoi_with(&["search", "puerto", "servidor"], None, &[]);
+    let text = String::from_utf8(o.stdout).unwrap();
+    assert!(text.contains("Puerto del servidor") && text.trim_end().ends_with("tokens))"), "{text}");
+    assert!(e.json(&["search", "puerto", "servidor"]).as_array().unwrap().len() == 1);
+    let o = e.omoi_with(&["search", "nada", "parecido"], None, &[]);
+    assert!(!String::from_utf8(o.stdout).unwrap().contains("tokens"), "no numbers when nothing matched");
 
     let o = e.omoi_with(&["tool", "get"], Some(r#"{"id":"ZZZZZZ"}"#), &[]);
     assert_eq!(o.status.code(), Some(1));
@@ -915,6 +930,15 @@ fn http_server() {
         body.len()
     ));
     assert!(found.starts_with("HTTP/1.1 200") && found.contains("Puerto del servidor"), "{found}");
+    // Its numbers as headers; the body is the same list.
+    let header = |r: &str, k: &str| r.lines().find_map(|l| l.strip_prefix(&format!("{k}: ")).map(str::to_string));
+    assert_eq!(header(&found, "X-Omoikane-Returned").as_deref(), Some("1"), "{found}");
+    assert_eq!(header(&found, "X-Omoikane-Candidates").as_deref(), Some("1"), "{found}");
+    assert!(header(&found, "X-Omoikane-Tokens").and_then(|t| t.parse::<u64>().ok()).is_some_and(|t| t > 0), "{found}");
+    let get = request(&format!("GET /search?q=puerto HTTP/1.1\r\n{h}\r\nAuthorization: Bearer secreto\r\nConnection: close\r\n\r\n"));
+    assert_eq!(header(&get, "X-Omoikane-Dropped-Limit").as_deref(), Some("0"), "{get}");
+    let health = request(&format!("GET /health HTTP/1.1\r\n{h}\r\nAuthorization: Bearer secreto\r\nConnection: close\r\n\r\n"));
+    assert!(header(&health, "X-Omoikane-Tokens").is_none(), "only searches carry them");
     // The web view: the page carries no data (no token); the list does.
     let page = request(&format!("GET / HTTP/1.1\r\n{h}\r\nConnection: close\r\n\r\n"));
     assert!(page.starts_with("HTTP/1.1 200") && page.contains("<title>Omoikane</title>"), "{}", &page[..200.min(page.len())]);
@@ -1193,4 +1217,49 @@ fn evidence_from_cli() {
     let g = e.ok(&["get", id]);
     assert!(g.contains("based on   tested: cargo test, 255 s") && g.contains("user-said: «van lentos»"), "{g}");
     assert!(!e.omoi(&["remember", "-t", "x", "--evidence", "guess:algo", "texto"]).status.success());
+}
+
+/// `omoi diff` and `recent` with `changes: true`: what came in, changed and left, from the
+/// history; without a database, nothing (and it isn't created).
+#[test]
+fn diff_lists_what_came_in_changed_and_left() {
+    let e = TestEnv::new("diff");
+    let empty = e.json(&["diff", "--since", "2026-11-01"]);
+    assert_eq!(empty["counts"], serde_json::json!({"added": 0, "changed": 0, "removed": 0}));
+    assert!(!e.dir.join("o.db").exists());
+    assert!(!e.omoi(&["diff", "--since", "martes"]).status.success());
+    assert!(!e.omoi(&["diff", "--since", "2026-11-10", "--until", "2026-11-01"]).status.success());
+
+    e.ok(&["remember", "--kind", "fact", "--title", "Puerto 8010", "Escucha en el 8010"]);
+    e.ok(&["remember", "--kind", "gotcha", "--title", "Servidor viejo", "Ya no existe"]);
+    let ids: Vec<String> = e.json(&["recent"]).as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap().to_string()).collect();
+    let (old, port) = (&ids[0], &ids[1]);
+    // Both existed before the range; the port then changes and the old server is forgotten.
+    let db = rusqlite::Connection::open(e.dir.join("o.db")).unwrap();
+    db.execute("UPDATE memory SET created_at = '2026-10-01T00:00:00.000Z'", []).unwrap();
+    drop(db);
+    e.ok(&["update", port, "--title", "Puerto 8020", "--content", "Escucha en el 8020"]);
+    e.ok(&["forget", old, "--yes"]);
+    e.ok(&["remember", "--kind", "decision", "--title", "Caché en D:", "La caché vive en D:"]);
+
+    let r = e.json(&["diff", "--since", "2026-11-01"]);
+    assert_eq!(r["counts"], serde_json::json!({"added": 1, "changed": 1, "removed": 1}), "{r}");
+    assert_eq!(r["added"][0]["title"], "Caché en D:");
+    assert_eq!(r["changed"][0]["title_before"], "Puerto 8010");
+    assert_eq!(r["changed"][0]["title_after"], "Puerto 8020");
+    assert_eq!(r["changed"][0]["content_diff"], serde_json::json!(["- Escucha en el 8010", "+ Escucha en el 8020"]));
+    assert_eq!(r["removed"][0]["how"], "forgotten");
+    assert_eq!(r["removed"][0]["in_trash"], true);
+    let t = e.ok(&["diff", "--since", "2026-11-01"]);
+    assert!(t.contains("+ ") && t.contains("→ Puerto 8020") && t.contains("Servidor viejo") && t.contains("in the trash"), "{t}");
+    // Before any of it happened: nothing.
+    assert_eq!(e.json(&["diff", "--since", "2026-10-01", "--until", "2026-10-31"])["counts"]["changed"], 0);
+
+    // For the agent: `recent` with `changes`, no new tool.
+    let o = e.omoi_with(&["--dir", e.dir.join("repo").to_str().unwrap(), "tool", "recent"], Some(r#"{"changes":true,"since":"2026-11-01","limit":1}"#), &[]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let r: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(r["changed"][0]["title_after"], "Puerto 8020", "{r}");
+    let list: serde_json::Value = serde_json::from_str(&e.ok(&["tool"])).unwrap();
+    assert_eq!(list["tools"].as_array().map(Vec::len), Some(10));
 }

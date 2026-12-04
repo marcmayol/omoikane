@@ -114,6 +114,8 @@ pub struct Search {
     project: Option<String>,
     /// Search this space instead (every project in it, plus its own and the global memories).
     space: Option<String>,
+    /// Add to each result why it scored what it did: its words and meaning lanes and the adjustments after them.
+    explain: Option<bool>,
 }
 
 /// `space` in `remember`: `true` (the project's space) or a space's name.
@@ -233,12 +235,14 @@ pub struct Recent {
     tags: Option<Vec<String>>,
     /// Instead of memories, the session diary: one line per past session (when, files touched, memories recalled and saved), newest first. Answers "what did we do on Tuesday?" or "when did we last touch sync.rs?".
     sessions: Option<bool>,
-    /// With sessions: only those that ended on or after this date (2026-11-03, or 7d for the last 7 days).
+    /// With sessions: only those that ended on or after this date (2026-11-03, or 7d for the last 7 days). With changes: the start (default 7d).
     since: Option<String>,
-    /// With sessions: only those that started on or before this date.
+    /// With sessions: only those that started on or before this date. With changes: the end, that whole day included.
     until: Option<String>,
     /// With sessions: only those that touched a file whose path contains this.
     file: Option<String>,
+    /// Instead of memories, what changed between `since` (default 7d) and `until` (the whole day included; default now): the memories that came in, the ones that changed (title before and after, a short diff of the text, the reasons) and the ones that left (forgotten, or absorbed into another). Answers "what changed in this project's memory since the 1st?". `limit` is per list (default 50).
+    changes: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -313,6 +317,9 @@ struct Compact {
     /// What it is based on (`evidence`): its kinds, «tested, user-said»; «inferred» if only an agent worked it out.
     #[serde(skip_serializing_if = "Option::is_none")]
     based_on: Option<String>,
+    /// Only from `search` with `explain`: its score taken apart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    explain: Option<search::Explain>,
 }
 
 const SNIPPET_LEN: usize = 200;
@@ -342,6 +349,7 @@ fn compact(m: Memory, with_project: bool, similarity: Option<f32>) -> Compact {
         note: None,
         verified: m.verified.as_ref().map(|v| format!("by {}, {}", v.by, v.at.get(..10).unwrap_or(&v.at))),
         based_on: crate::evidence::kinds(&m.evidence),
+        explain: None,
     }
 }
 
@@ -389,6 +397,22 @@ fn with_redacted(r: &mut serde_json::Value, m: &Memory) {
 fn json(v: &impl Serialize) -> CallToolResult {
     CallToolResult::success(vec![ContentBlock::text(serde_json::to_string_pretty(v).unwrap_or_default())])
 }
+
+/// A search's result with its numbers (`search::SearchCounts`), only added: the first block is still
+/// the same JSON list, a second block says the numbers in one line for the agent, and `_meta.counts`
+/// has them for programs. The tokens are those of the first block.
+fn with_counts(mut r: CallToolResult, counts: search::SearchCounts) -> CallToolResult {
+    let text = r.content.first().and_then(|c| c.as_text()).map(|t| t.text.as_str()).unwrap_or_default();
+    let counts = counts.with_tokens(text);
+    r.content.push(ContentBlock::text(counts.line()));
+    let mut meta = serde_json::Map::new();
+    meta.insert(COUNTS_META.into(), serde_json::to_value(counts).unwrap_or_default());
+    r.meta = Some(rmcp::model::MetaObject(meta));
+    r
+}
+
+/// The `_meta` key with a search's numbers.
+pub const COUNTS_META: &str = "counts";
 
 /// A tool failure (it doesn't exist, misspelt kind…) comes back as a result with isError,
 /// so the agent reads it and fixes it, instead of as a protocol error.
@@ -987,18 +1011,23 @@ impl Server {
                     tags: p.tags.unwrap_or_default(),
                     limit: limit_of(p.limit),
                 };
-                let res = search::search(db, &p.query, &o, model)?;
+                let (res, counts) = if p.explain.unwrap_or(false) {
+                    search::search_explained_counted(db, &p.query, &o, model)?
+                } else {
+                    search::search_counted(db, &p.query, &o, model)?
+                };
                 let mut notes = crate::review::search_notes(db, &scope, &res.iter().map(|r| &r.memory).collect::<Vec<_>>())?;
-                Ok(res
+                let v = res
                     .into_iter()
                     .map(|r| {
                         let note = notes.remove(&r.memory.id);
-                        Compact { note, ..compact(r.memory, wide, r.similarity) }
+                        Compact { note, explain: r.explain, ..compact(r.memory, wide, r.similarity) }
                     })
-                    .collect::<Vec<_>>())
+                    .collect::<Vec<_>>();
+                Ok((v, counts))
             })
             .await;
-        Ok(r.map(|v| json(&v)).unwrap_or_else(failure))
+        Ok(r.map(|(v, counts)| with_counts(json(&v), counts)).unwrap_or_else(failure))
     }
 
     #[tool(description = "Get a whole memory by id, or by the key it was saved with. It comes with its `data`, if it has any.")]
@@ -1123,12 +1152,16 @@ impl Server {
         Ok(r.map(|v| json(&v)).unwrap_or_else(failure))
     }
 
-    #[tool(description = "The latest saved or changed memories in this project (its space's and the global ones), or in `project`, `space` or every project of the space (all_projects). With sessions=true, the session diary instead (this computer's past sessions: when, files touched, memories recalled and saved).")]
+    #[tool(description = "The latest saved or changed memories in this project (its space's and the global ones), or in `project`, `space` or every project of the space (all_projects). With sessions=true, the session diary instead (this computer's past sessions: when, files touched, memories recalled and saved). With changes=true, what came in, changed or left between two dates (`since`, `until`).")]
     async fn recent(&self, Parameters(p): Parameters<Recent>) -> Result<CallToolResult, ErrorData> {
         let r = self
             .with_db(move |db, _, session_project| {
                 let scope = requested_scope(db, session_project, p.project.as_deref(), p.space.as_deref(), p.all_projects.unwrap_or(false))?;
                 let wide = !matches!(scope, Scope::Project { .. });
+                if p.changes.unwrap_or(false) {
+                    let w = crate::diff::Window::parse(db, p.since.as_deref().unwrap_or("7d"), p.until.as_deref())?;
+                    return Ok(serde_json::to_value(crate::diff::between(db, &scope, &w, p.limit.unwrap_or(50).clamp(1, 200))?)?);
+                }
                 if p.sessions.unwrap_or(false) {
                     let filter = crate::diary::Filter {
                         since: p.since.as_deref().map(|d| crate::diary::parse_date(db, d)).transpose()?,
@@ -1213,15 +1246,34 @@ impl ServerHandler for Server {
     }
 }
 
+/// What a tool answers, taken apart for clients that don't speak MCP.
+#[derive(Debug, Default)]
+pub struct ToolOutput {
+    /// The first text block: the JSON every tool answers with (or the error).
+    pub text: String,
+    /// The other text blocks: lines for the agent, such as a search's numbers.
+    pub notes: Vec<String>,
+    pub is_error: bool,
+    /// A search's numbers (`_meta.counts`), if it was one.
+    pub counts: Option<search::SearchCounts>,
+}
+
 /// A tool without a server, for clients that don't speak MCP (the Claude Code plugin's mod):
 /// the same tools and the same responses. With no name, the list of tools with their schemas
 /// and the instructions. Returns the text and whether the tool answered with an error.
 /// `source` is the `source` of whatever `remember` saves and signs `update`'s verdicts.
+/// Only the first text block: the JSON stays parseable (see `run_tool_full` for the rest).
 pub fn run_tool(db: PathBuf, dir: Option<PathBuf>, name: Option<&str>, args: &str, source: &str) -> Result<(String, bool)> {
+    let o = run_tool_full(db, dir, name, args, source)?;
+    Ok((o.text, o.is_error))
+}
+
+/// `run_tool`, with the extra blocks and a search's numbers.
+pub fn run_tool_full(db: PathBuf, dir: Option<PathBuf>, name: Option<&str>, args: &str, source: &str) -> Result<ToolOutput> {
     let s = Server::new(db, dir);
     let Some(name) = name else {
         let list = serde_json::json!({ "instructions": INSTRUCTIONS, "tools": s.tool_router.list_all() });
-        return Ok((serde_json::to_string(&list)?, false));
+        return Ok(ToolOutput { text: serde_json::to_string(&list)?, ..Default::default() });
     };
     let v: serde_json::Value = if args.trim().is_empty() { serde_json::json!({}) } else { serde_json::from_str(args)? };
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
@@ -1241,8 +1293,10 @@ pub fn run_tool(db: PathBuf, dir: Option<PathBuf>, name: Option<&str>, args: &st
         })
     })?;
     let r = r.map_err(|e| anyhow::anyhow!("{}", e.message))?;
-    let text = r.content.iter().filter_map(|c| c.as_text().map(|t| t.text.as_str())).collect::<Vec<_>>().join("\n");
-    Ok((text, r.is_error.unwrap_or(false)))
+    let mut blocks = r.content.iter().filter_map(|c| c.as_text().map(|t| t.text.clone()));
+    let text = blocks.next().unwrap_or_default();
+    let counts = r.meta.as_ref().and_then(|m| m.0.get(COUNTS_META)).and_then(|v| serde_json::from_value(v.clone()).ok());
+    Ok(ToolOutput { text, notes: blocks.collect(), is_error: r.is_error.unwrap_or(false), counts })
 }
 
 /// Serves over stdin/stdout until the client closes. Nothing else may write to stdout.

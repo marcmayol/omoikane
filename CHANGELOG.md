@@ -4,6 +4,40 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.19.0 (2026-12-04)
+
+### The numbers behind each search
+The agent couldn't tell whether a search or the recall had left something behind. Now each one says what it returned, out of how many candidates, and what stayed out and why ([how it counts](docs/recall.md#what-each-search-and-recall-tells-the-agent)).
+- **`search` over MCP** adds a second block with one line, `Search: 10 returned (~1240 tokens) of 23 candidates; left out: 13 over the limit (a higher `limit` shows them).`, and the same numbers in `_meta.counts`. The first block is the same JSON list as before.
+- **The recall on each prompt** ends its block with one line, `Recall: 2 of 14 candidates shown (~310 tokens); left out: 11 below the relevance bar, 1 over the per-prompt limit.`, only when it injects a memory. Prompts that get nothing still get nothing.
+- **`omoi search`** prints the numbers under its list (on stderr with `--json`). **`omoi tool search`** writes them to stderr, or after the JSON with `OMOIKANE_TOOL_NOTES=1`, which the Claude Code plugin sets so the agent sees them.
+- **HTTP**: `GET /search` and `POST /tools/search` send them as `X-Omoikane-Tokens`, `X-Omoikane-Candidates`, `X-Omoikane-Returned`, `X-Omoikane-Dropped-Limit` and `X-Omoikane-Dropped-Threshold` headers.
+- Tokens are an estimate, one per 4 characters of what is handed back: no tokenizer is loaded, and counting adds nothing measurable to the recall's 30 ms.
+
+### Why a memory comes up: `search --explain`
+- **`omoi search … --explain`** prints, under each result, what each lane gave it and what was applied afterwards: the words lane (its place among the candidates by words, BM25, the share of the query words it has and how many), the meaning lane when a model is on (the similarity, the model, the floor it needs without query words), the score both make together, and the factors after that: pinned ×1.5, only inferred ×0.85, on hold ×0.6, and recency with the memory's age in days. One that got in through the slot kept for what only meaning sees as very similar says so. With `--json` the same goes in an `explain` field per result.
+- **MCP `search`** takes an optional `explain` and adds the same `explain` object to each result.
+- Without `--explain` nothing changes: the same results in the same order, the same output, and no extra work (taking the words' coverage apart costs one count per query word, only when explaining).
+
+### What changed between two dates
+- **`omoi diff`** says which memories came in, changed or left between two days: `omoi diff --since 2026-11-01 --until 2026-11-30` (`--until` counts that whole day; without it, up to now; `--since` takes `7d` or `2w` too, and is 7 days by default). For each change, the title before and after, the kind and tags that changed, a short diff of the text (`- old` / `+ new`, up to 8 lines) and the reasons given. What left says how: forgotten (still in the trash or not) or absorbed into another memory, with its id. A memory changed and changed back in the range doesn't show. `--project`, `--space`, `--all`, `-n` (per list, 50 by default) and `--json`, as in `recent`. Dates are UTC.
+- **For the agent**, `recent` with `changes: true` (and `since`, `until`, `limit`), with no new tool.
+- It comes out of what Omoikane already keeps (the dates of each memory, its history, the trash and the forget marks), so it works on databases from before this version too. What that history can't say: when a memory moved to another project or was pinned (no version is kept for that), the title of a memory forgotten and already emptied from the trash (an absorbed one keeps it in the memory it went into), and when a change that arrived by sync was made on the other computer (it counts from when it arrived).
+
+### The recall no longer loses the third memory
+- The recall picks at most two memories per prompt, but it cut to two *before* leaving out the ones already shown in the session: sending the same message again, or one close to it, brought nothing even when a third relevant memory was there. Now the ones already shown (and those on hold) are left out first, so the next relevant one takes their place. Same for the memories that come by the paths named in the message.
+
+### Public memory benchmarks
+- Draft of Omoikane on the public memory benchmarks, LongMemEval and LoCoMo, scored as mnem and MemPalace publish them, in [BENCHMARK.md](BENCHMARK.md) (harness and raw results in omoikane-bench); not in the README yet.
+
+### Install with cargo-binstall
+- **`cargo binstall omoikane`** downloads the `omoi` of the GitHub Release for your system (Windows x64, Linux x64/ARM64, macOS Apple Silicon and Intel) instead of compiling it. Cargo.toml now says where binstall finds each package (`[package.metadata.binstall]`); on any other system binstall falls back to compiling, as `cargo install` does. binstall checks neither `SHA256SUMS` nor its signature (Ed25519 with openssl, not the minisign binstall understands): the plugin and the one-line installers check the SHA-256, and `omoi upgrade` also the signature.
+
+### Compatibility
+- Database schema (10), sync and exports are the same as in 1.18.0, so 1.19.0 and every earlier 1.x sync with each other.
+- MCP only adds: the same nine tools; `search` gains the optional `explain`, `recent` the optional `changes`, and `search` hands back a second text block with its numbers (the first block is the same JSON list as before; a client that joins every text block gets one more line).
+- The HTTP body and the stdout of `omoi tool` and `omoi search --json` are the same JSON as before; the numbers go in headers and on stderr.
+
 ## 1.18.0 (2026-12-03)
 
 ### Your second brain, without other tools
