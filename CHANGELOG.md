@@ -4,12 +4,16 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
-## 1.20.0 (unreleased)
+## 1.20.0 (2026-12-04)
 
 ### A newer release than the memory knows
 The session that publishes a version can end without updating the memory that says which version the project is on, and the next session works from the old one: on 2026-12-04 the memory still said 1.18.0 with 1.19.0 out. Now, at session start in a git repository, Omoikane takes the newest version tag (`v1.19.0` or `1.19.0`; not release candidates) and lists the memories whose **title** gives an older version of the project: its latest `status` memory, its memories tagged `version`, and the global ones tagged `version` whose title names the project (its folder or its repository). The agent is asked to update them with what the release brought ([how it works](docs/memory-care.md#a-newer-release-than-the-memory-knows)).
 - Only the title counts: the content keeps the history of every release. Only versions with the release's major: "rusqlite 0.41.0" in a title is not the project's version.
 - Only local tags (`git tag`, what the last fetch brought): no network. Outside git, without version tags or if git takes over 3 s, the session starts as before.
+
+### Compatibility
+- Database schema (10), sync and exports are the same as in 1.19.0, so 1.20.0 and every earlier 1.x sync with each other.
+- MCP and HTTP are unchanged. Only the session-start text gains a section, and only when a memory is behind the newest version tag.
 
 ## 1.19.0 (2026-12-04)
 
