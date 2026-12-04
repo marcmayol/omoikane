@@ -676,7 +676,7 @@ const GENERIC_WORDS: &[&str] = &["la", "el", "lo", "version", "versiones", "rele
 
 /// `{thing: {versions}}`: the `X.Y.Z` in the text, by the word in front (empty if it is generic: the
 /// project's own). That way "rusqlite 0.41.0" isn't compared with "omoi 0.9.2".
-fn versions(t: &str) -> BTreeMap<String, BTreeSet<Vec<u64>>> {
+pub(crate) fn versions(t: &str) -> BTreeMap<String, BTreeSet<Vec<u64>>> {
     let mut r: BTreeMap<String, BTreeSet<Vec<u64>>> = BTreeMap::new();
     // The word in front, within the same sentence: a line break or the end of a sentence clears it.
     let mut previous = String::new();

@@ -46,6 +46,16 @@ Hay memorias que dejan de valer un día que ya se sabe: un token que caduca, una
 
 Desde la 1.14 la fecha va con su motivo: qué hay que mirar ese día («el plan de prueba caduca: mira si hay que pagarlo»). Por el MCP es obligatorio (`review_reason` en `remember` y en el `update` que pone una fecha nueva); por la CLI, `--review-reason`. Cuando llega la fecha, la memoria sale al empezar la sesión junto a las decisiones abiertas, con su motivo, y el agente te lo dice; también va en la nota del recall, en Revisar y en el panel de la memoria. Cambiar solo el motivo no crea versión nueva. Las memorias con fecha de antes de la 1.14 siguen avisando, sin motivo.
 
+## Una versión que la memoria aún no conoce
+
+La sesión que publica una versión no siempre actualiza la memoria que dice por qué versión va el proyecto, y la siguiente trabaja con la vieja. Desde la 1.20, al empezar la sesión en un repositorio git, Omoikane coge el tag de versión más nuevo (`v1.19.0` o `1.19.0`; los candidatos como `v1.20.0-rc1` no cuentan) y lo compara con la versión que dan en su título estas memorias:
+
+- la última memoria de estado (`status`) del proyecto, la que usa la sesión para retomar el trabajo;
+- las memorias del proyecto con la etiqueta `version`;
+- las globales con la etiqueta `version` cuyo título nombra el proyecto, por su carpeta o por su repositorio (`git:github.com/tu/tienda` → `tienda`), porque la versión de una herramienta suele guardarse como memoria global.
+
+Las que dan una versión anterior salen en una lista con lo que dicen («says 1.18.0»), y el agente las actualiza con lo que trajo esa versión. Solo cuenta el título, porque el contenido guarda la historia de cada versión, y solo las versiones con el mismo número mayor que el tag (el «0.41.0» de una dependencia no es la versión del proyecto). Omoikane solo lee los tags locales, sin red. Fuera de git, sin tags de versión o si git tarda más de 3 segundos, la sesión empieza como antes.
+
 ## El código ha cambiado debajo
 
 Una memoria que habla de unos ficheros (sus `paths` y los que nombra con su carpeta, como `src/sync.rs`) puede quedarse atrás cuando esos ficheros cambian mucho después de escribirla. La revisión la marca como *el código ha cambiado debajo* (`code_drift`) cuando ha cambiado al menos la mitad de las líneas de esos ficheros desde que se escribió o se revisó por última vez, según git (y al menos 20 líneas), o, con ficheros fuera de git, cuando se editaron en 5 sesiones distintas del [diario de sesiones](#diario-de-sesiones). Lo que cambia en las 6 primeras horas no cuenta: lo normal es guardar la memoria y después confirmar el trabajo del que habla. Solo propone revisarla y nunca la cambia. «Está bien así» (`omoi review --dismiss <id> --kind code_drift`) la da por revisada, y vuelve a salir solo si los ficheros cambian mucho otra vez. Un fichero que ya no existe es una ruta rota. Las rutas que no son de este equipo (`\\servidor\recurso\…`, `//host/…`) no se miran nunca, ni aquí ni para las rutas rotas: en Windows, solo con comprobar una se abre una conexión de red. La primera vez, `context` no lo espera (con git puede tardar segundos): se calcula aparte y sale en la sesión siguiente. Cada `git log` tiene como mucho 10 segundos.

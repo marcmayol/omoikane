@@ -878,6 +878,20 @@ pub fn on_session_start(db: &mut Connection, project: &str, e: &HookInput) -> Re
             s.push_str(&format!("…and {} more (`omoi review`).\n", dates.len() - MAX_OPEN_DECISIONS));
         }
     }
+    // The repository published a version the memory doesn't know about yet (1.20): the session that released it
+    // didn't update it. Optional: without git, or if it fails, the session starts without it.
+    match crate::release_watch::behind(db, &scope, project) {
+        Ok(Some((release, late))) => {
+            let v = crate::release_watch::text(&release);
+            s.push_str(&format!("The repository is at {v} (its newest version tag), but these memories still give an older version as the current one in their title. Update them now with `update` (title and what {v} brought; check the release, the changelog or `git log` first), and keep the old version only as history:\n"));
+            for b in &late {
+                let line = short_line(&b.memory, current, own.as_deref());
+                s.push_str(&quoted(&format!("{line}: says {}\n", crate::release_watch::text(&b.says))));
+            }
+        }
+        Ok(None) => {}
+        Err(x) => eprintln!("omoikane: release watch: {x:#}"),
+    }
     // The last things worked on: titles only, so that «sigamos con lo de X» doesn't force the
     // agent to explore. They aren't recorded as injected: their content can still arrive with recall.
     // A status that is no longer the latest of its project doesn't show up either: it would lead to resuming from the old one.

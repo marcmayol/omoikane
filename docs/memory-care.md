@@ -46,6 +46,16 @@ Some memories stop holding on a known day: a token that expires, an offer, a pla
 
 Since 1.14 the date comes with its reason: what to check that day ("the trial plan expires: see whether it has to be paid"). Through the MCP it is required (`review_reason` in `remember` and in an `update` that sets a new date); from the CLI, `--review-reason`. When the date arrives, the memory shows up at the start of the session next to the open decisions, with its reason, and the agent tells you; it also goes in the recall note, in Review and in the memory's panel. Changing only the reason makes no new version. Memories with a date from before 1.14 still flag, with no reason.
 
+## A newer release than the memory knows
+
+The session that publishes a version doesn't always update the memory that says which version the project is on, and the next one works from the old version. Since 1.20, at session start in a git repository, Omoikane takes the newest version tag (`v1.19.0` or `1.19.0`; release candidates like `v1.20.0-rc1` don't count) and compares it with the version that these memories give in their title:
+
+- the project's latest `status` memory (the one the session starts from);
+- the project's memories tagged `version`;
+- the global memories tagged `version` whose title names the project, by its folder or its repository (`git:github.com/you/shop` → `shop`): a tool's version is often kept as a global memory.
+
+The ones that give an older version are listed with what they say ("says 1.18.0"), and the agent is asked to update them with what the release brought. Only the title counts, because the content keeps the history of each release, and only versions with the release's major (a dependency's "0.41.0" is not the project's). It only reads local tags, with no network; outside git, without version tags or if git takes over 3 seconds, the session starts as before.
+
 ## Code that changed under it
 
 A memory that talks about files (its `paths`, and the ones it names with their folder, like `src/sync.rs`) can fall behind when those files change a lot after it was written. The review flags it as *code changed under them* (`code_drift`) when at least half of the lines of those files changed since it was written or last checked, according to git (and at least 20 lines), or, for files outside git, when they were edited in 5 different sessions of the [session diary](#session-diary). What changes in the first 6 hours doesn't count: saving the memory and then committing the work it describes is the normal thing. It only proposes a check and never changes the memory. "It's fine as it is" (`omoi review --dismiss <id> --kind code_drift`) marks it checked, and it comes back only if the files change a lot again. A file that no longer exists is a broken path. Paths that aren't on this computer (`\\server\share\…`, `//host/…`) are never looked at, here or for broken paths: on Windows, just checking one opens a network connection. The first time, `context` doesn't wait for it (it can take seconds with git): it is worked out in the background and shows up in the next session; each `git log` gets 10 seconds at most.

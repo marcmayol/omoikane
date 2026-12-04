@@ -32,6 +32,7 @@ pub mod project;
 pub mod provenance;
 pub mod recall;
 pub mod recipes;
+pub mod release_watch;
 pub mod review;
 pub mod risk;
 pub mod search;
