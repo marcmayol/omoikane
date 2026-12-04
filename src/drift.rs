@@ -223,7 +223,7 @@ fn git_log(repo: &Path, since: i64, rel: &[String]) -> Option<Log> {
 /// What a command writes (with its output already redirected to a pipe) if it finishes successfully before `limit`;
 /// if it takes longer, it is stopped (that process, ours, through its handle) and `None`: a huge repository, a
 /// network drive or a hung `git` do not leave the review waiting.
-fn with_timeout(mut c: std::process::Command, limit: std::time::Duration) -> Option<Vec<u8>> {
+pub(crate) fn with_timeout(mut c: std::process::Command, limit: std::time::Duration) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut child = c.spawn().ok()?;
     let mut pipe = child.stdout.take()?;
