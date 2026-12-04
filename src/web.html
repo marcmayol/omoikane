@@ -457,6 +457,8 @@ const T = ES ? {
     help: 'Arrastra para moverte y usa la rueda para acercarte. Un clic en un nodo enciende sus conexiones; doble clic en una memoria la abre.',
     nodeKinds: { project: 'proyecto', trade: 'oficio', tag: 'etiqueta', file: 'fichero', repo: 'repositorio', site: 'web' }, openInGraph: 'Abrir en el grafo',
     local: 'Grafo local', localOff: 'Todo', localN: n => `${n} salto${n === 1 ? '' : 's'}`, localT: 'Solo lo seleccionado y lo que tiene a 1, 2 o 3 saltos', localNote: 'Selecciona un nodo para ver su entorno.',
+    help3d: 'Arrastra para girar la nube; con Mayús o el botón derecho, para moverte. La rueda acerca. Un clic en un nodo enciende sus conexiones; doble clic en una memoria la abre.',
+    dimT: 'Cambia entre la nube en 3D y el mapa plano',
     forces: 'Fuerzas', repel: 'Repulsión', distance: 'Distancia de los enlaces', relayout: 'Recolocar', relayoutT: 'Olvida las posiciones guardadas y vuelve a colocarlo todo'
   },
   shareFiles: 'Comparten ficheros o webs',
@@ -521,6 +523,8 @@ const T = ES ? {
     help: 'Drag to move around and use the wheel to zoom. Click a node to light up its connections; double-click a memory to open it.',
     nodeKinds: { project: 'project', trade: 'trade', tag: 'tag', file: 'file', repo: 'repository', site: 'website' }, openInGraph: 'Open in the graph',
     local: 'Local graph', localOff: 'All', localN: n => `${n} hop${n === 1 ? '' : 's'}`, localT: 'Only the selection and what is 1, 2 or 3 hops away', localNote: 'Select a node to see its surroundings.',
+    help3d: 'Drag to turn the cloud; with Shift or the right button, to pan. The wheel zooms. A click on a node lights up its connections; a double click on a memory opens it.',
+    dimT: 'Switch between the 3D cloud and the flat map',
     forces: 'Forces', repel: 'Repulsion', distance: 'Link distance', relayout: 'Re-layout', relayoutT: 'Forget the saved positions and lay everything out again'
   },
   shareFiles: 'Share files or sites',
@@ -1859,26 +1863,34 @@ function relatedHTML(m) {
 // from what the view already loaded: no new route, nothing new in the database. A canvas and a force
 // layout of its own (no libraries): close neighbours repel exactly, far ones through the centre of their
 // cell, so a few thousand nodes still move.
-const graphOpts = { kinds: new Set(KINDS), hubs: { project: true, trade: true, tag: true, file: true, web: true }, minShared: 2, isolated: false, project: '*', until: null, local: 0 };
+// 1.20.1: the map is a cloud in 3D by default (`dim` 3): the same forces with a third axis, a camera that
+// turns around the cloud (yaw, pitch) and a perspective with fog, so what is far is smaller and dimmer.
+// `dim` 2 flattens it back to the plane of 1.16.
+const graphOpts = { kinds: new Set(KINDS), hubs: { project: true, trade: true, tag: true, file: true, web: true }, minShared: 2, isolated: false, project: '*', until: null, local: 0, dim: 3 };
 const graphPos = new Map(); // node id → position: kept across repaints, so filters and time don't reshuffle the map
 let graphCam = null, graph = null, graphSel = null, graphPlay = null, graphCenterNext = false;
 const graphForces = { repel: 75, dist: 1 };
+// The camera: (x, y, z) is the point it looks at, s the zoom, yaw and pitch the turn, d how far the eye is.
+const graphCamOf = c => ({ x: 0, y: 0, z: 0, s: 1, yaw: 0, pitch: 0, d: 900, ...c });
 // The shape of the brain is kept in this browser: where each node was left, the camera and the forces.
 // Coming back (or reloading) draws it the same instead of laying it out again.
 const GRAPH_KEY = 'omoi-graph';
 try {
   const v = JSON.parse(localStorage.getItem(GRAPH_KEY) || 'null');
   if (v) {
-    for (const [k, x, y] of v.pos || []) if (isFinite(x) && isFinite(y)) graphPos.set(k, { x, y });
-    if (v.cam && isFinite(v.cam.x) && isFinite(v.cam.y) && v.cam.s > 0) graphCam = v.cam;
+    for (const [k, x, y, z] of v.pos || []) if (isFinite(x) && isFinite(y)) graphPos.set(k, { x, y, z: isFinite(z) ? z : 0 });
+    if (v.cam && isFinite(v.cam.x) && isFinite(v.cam.y) && v.cam.s > 0) graphCam = graphCamOf(Object.fromEntries(Object.entries(v.cam).filter(([, x]) => isFinite(x))));
     if (v.forces) for (const k of Object.keys(graphForces)) if (isFinite(v.forces[k])) graphForces[k] = v.forces[k];
     if ([0, 1, 2, 3].includes(v.local)) graphOpts.local = v.local;
+    if (v.dim === 2 || v.dim === 3) graphOpts.dim = v.dim;
   }
 } catch (e) {}
+// At most once every 800 ms (a throttle, not a debounce: while the cloud is turned it is dirty on every frame).
 function graphSave() {
-  clearTimeout(graphSave.t);
+  if (graphSave.t) return;
   graphSave.t = setTimeout(() => {
-    try { localStorage.setItem(GRAPH_KEY, JSON.stringify({ pos: [...graphPos].map(([k, p]) => [k, Math.round(p.x), Math.round(p.y)]), cam: graphCam, forces: graphForces, local: graphOpts.local })); } catch (e) {}
+    graphSave.t = null;
+    try { localStorage.setItem(GRAPH_KEY, JSON.stringify({ pos: [...graphPos].map(([k, p]) => [k, Math.round(p.x), Math.round(p.y), Math.round(p.z || 0)]), cam: graphCam, forces: graphForces, local: graphOpts.local, dim: graphOpts.dim })); } catch (e) {}
   }, 800);
 }
 // Tags that only organise the work (status, open decisions, tasks, review dates): they would join everything.
@@ -1941,18 +1953,43 @@ function graphBuild() {
     shown = shown.filter(n => near.has(n.id)); keep = near;
     es = es.filter(e => near.has(e.a) && near.has(e.b));
   }
-  const spread = 40 + Math.sqrt(shown.length) * 22;
+  const spread = 40 + Math.sqrt(shown.length) * 22, flat = graphOpts.dim !== 3;
+  // How deep a flat position becomes: as much as the map is wide (its mean radius), so coming from 2D
+  // gives a round cloud and not a sheet seen edge-on.
+  let depth = spread;
+  if (!flat) {
+    const ps = shown.map(n => graphPos.get(n.id)).filter(Boolean);
+    if (ps.length > 1) {
+      const mx = ps.reduce((a, p) => a + p.x, 0) / ps.length, my = ps.reduce((a, p) => a + p.y, 0) / ps.length;
+      depth = Math.max(spread, Math.sqrt(ps.reduce((a, p) => a + (p.x - mx) ** 2 + (p.y - my) ** 2, 0) / ps.length));
+    }
+  }
+  const deepen = [];
   for (const n of shown) {
-    const p = graphPos.get(n.id);
-    if (p) { n.x = p.x; n.y = p.y; }
+    const p = graphPos.get(n.id), h3 = graphHash(n.id + '¨') - 0.5;
+    // The flat map keeps each node's depth in graphPos (it only draws z as 0), so 3D comes back as it was.
+    // A position that only ever lived on the plane (z exactly 0) gets a depth below.
+    if (p) { n.x = p.x; n.y = p.y; n.z = flat ? 0 : p.z || h3; if (!flat && !p.z) deepen.push(n); }
     else {
       const e = es.find(e => (e.a === n.id && graphPos.has(e.b)) || (e.b === n.id && graphPos.has(e.a)));
       const near = e && graphPos.get(e.a === n.id ? e.b : e.a), h = graphHash(n.id), h2 = graphHash(n.id + '·');
-      if (near) { n.x = near.x + (h - 0.5) * 40; n.y = near.y + (h2 - 0.5) * 40; }
-      else { const a = h * Math.PI * 2, r = spread * Math.sqrt(h2); n.x = Math.cos(a) * r; n.y = Math.sin(a) * r; }
-      graphPos.set(n.id, { x: n.x, y: n.y });
+      if (near) { n.x = near.x + (h - 0.5) * 40; n.y = near.y + (h2 - 0.5) * 40; n.z = flat ? 0 : (near.z || 0) + h3 * 40; }
+      else { const a = h * Math.PI * 2, r = spread * Math.sqrt(h2); n.x = Math.cos(a) * r; n.y = Math.sin(a) * r; n.z = flat ? 0 : h3 * spread; }
+      graphPos.set(n.id, { x: n.x, y: n.y, z: n.z });
     }
-    n.vx = 0; n.vy = 0;
+    n.vx = 0; n.vy = 0; n.vz = 0;
+  }
+  // Those depths are smoothed along the lines (each one half its own, half its neighbours') and stretched
+  // to the width of the map. A random depth alone doesn't last: the links pull it flat in a few frames.
+  if (deepen.length > 1) {
+    const byId = new Map(shown.map(n => [n.id, n])), nb = new Map(deepen.map(n => [n.id, []]));
+    for (const e of es) { nb.get(e.a)?.push(byId.get(e.b)); nb.get(e.b)?.push(byId.get(e.a)); }
+    for (let k = 0; k < 6; k++) {
+      const z = deepen.map(n => { const o = nb.get(n.id); return o.length ? (n.z + o.reduce((a, m) => a + m.z, 0) / o.length) / 2 : n.z; });
+      deepen.forEach((n, i) => { n.z = z[i]; });
+    }
+    const mz = deepen.reduce((a, n) => a + n.z, 0) / deepen.length, sz = Math.sqrt(deepen.reduce((a, n) => a + (n.z - mz) ** 2, 0) / deepen.length) || 1;
+    for (const n of deepen) { n.z = (n.z - mz) / sz * depth / Math.SQRT2 || 1; graphPos.get(n.id).z = n.z; }
   }
   const at = new Map(shown.map((n, i) => [n.id, i]));
   for (const e of es) { e.s = shown[at.get(e.a)]; e.t = shown[at.get(e.b)]; }
@@ -1967,44 +2004,54 @@ function graphRadius(n) {
 }
 
 // One step of the layout (in the spirit of d3-force: many-body, links, a pull to the centre).
+// In 3D the cells are cubes and z takes part everywhere; in 2D every z is 0, so it is the same as before.
 function graphStep(g) {
-  const N = g.nodes, a = g.alpha, C = 70, grid = new Map();
-  for (const n of N) { n.cx = Math.floor(n.x / C); n.cy = Math.floor(n.y / C); const k = n.cx * 100003 + n.cy; let c = grid.get(k); if (!c) grid.set(k, c = { list: [], x: 0, y: 0, cx: n.cx, cy: n.cy }); c.list.push(n); c.x += n.x; c.y += n.y; }
-  const cells = [...grid.values()];
-  for (const c of cells) { c.x /= c.list.length; c.y /= c.list.length; }
-  const S = graphForces.repel;
+  const N = g.nodes, a = g.alpha, C = 70, grid = new Map(), flat = graphOpts.dim !== 3;
+  const key = (x, y, z) => ((x + 50000) * 100003 + (y + 50000)) * 211 + z + 105;
   for (const n of N) {
-    let fx = 0, fy = 0;
-    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-      const c = grid.get((n.cx + i) * 100003 + n.cy + j);
+    if (flat) n.z = 0;
+    n.cx = Math.floor(n.x / C); n.cy = Math.floor(n.y / C); n.cz = flat ? 0 : Math.max(-100, Math.min(100, Math.floor(n.z / C)));
+    const k = key(n.cx, n.cy, n.cz); let c = grid.get(k);
+    if (!c) grid.set(k, c = { list: [], x: 0, y: 0, z: 0, cx: n.cx, cy: n.cy, cz: n.cz });
+    c.list.push(n); c.x += n.x; c.y += n.y; c.z += n.z;
+  }
+  const cells = [...grid.values()];
+  for (const c of cells) { c.x /= c.list.length; c.y /= c.list.length; c.z /= c.list.length; }
+  const S = graphForces.repel, K = flat ? 0 : 1;
+  for (const n of N) {
+    let fx = 0, fy = 0, fz = 0;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let l = -K; l <= K; l++) {
+      const c = grid.get(key(n.cx + i, n.cy + j, n.cz + l));
       if (!c) continue;
       for (const o of c.list) {
         if (o === n) continue;
-        let dx = n.x - o.x, dy = n.y - o.y, d2 = dx * dx + dy * dy;
-        if (d2 < 0.01) { dx = graphHash(n.id) - 0.5; dy = graphHash(o.id) - 0.5; d2 = 0.5; }
-        fx += dx * S / d2; fy += dy * S / d2;
+        let dx = n.x - o.x, dy = n.y - o.y, dz = n.z - o.z, d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < 0.01) { dx = graphHash(n.id) - 0.5; dy = graphHash(o.id) - 0.5; dz = flat ? 0 : graphHash(n.id + o.id) - 0.5; d2 = 0.5; }
+        fx += dx * S / d2; fy += dy * S / d2; fz += dz * S / d2;
       }
     }
     for (const c of cells) {
-      if (Math.abs(c.cx - n.cx) <= 1 && Math.abs(c.cy - n.cy) <= 1) continue;
-      const dx = n.x - c.x, dy = n.y - c.y, d2 = dx * dx + dy * dy;
-      fx += dx * S * c.list.length / d2; fy += dy * S * c.list.length / d2;
+      if (Math.abs(c.cx - n.cx) <= 1 && Math.abs(c.cy - n.cy) <= 1 && Math.abs(c.cz - n.cz) <= K) continue;
+      const dx = n.x - c.x, dy = n.y - c.y, dz = n.z - c.z, d2 = dx * dx + dy * dy + dz * dz, w = S * c.list.length / d2;
+      fx += dx * w; fy += dy * w; fz += dz * w;
     }
-    n.vx += fx * a; n.vy += fy * a;
+    n.vx += fx * a; n.vy += fy * a; n.vz += fz * a;
     // The pull to the centre keeps loose pieces from drifting away.
-    n.vx -= n.x * 0.015 * a; n.vy -= n.y * 0.015 * a;
+    n.vx -= n.x * 0.015 * a; n.vy -= n.y * 0.015 * a; n.vz -= n.z * 0.015 * a;
   }
   for (const e of g.edges) {
     const s = e.s, t = e.t, dist = (e.type === 'link' ? 50 : e.type === 'project' ? 70 : 45) * graphForces.dist;
-    let dx = t.x + t.vx - s.x - s.vx, dy = t.y + t.vy - s.y - s.vy, l = Math.sqrt(dx * dx + dy * dy) || 0.01;
+    let dx = t.x + t.vx - s.x - s.vx, dy = t.y + t.vy - s.y - s.vy, dz = t.z + t.vz - s.z - s.vz, l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 0.01;
     const strength = (e.type === 'link' ? 1 : 0.7) / Math.min(s.deg, t.deg), f = (l - dist) / l * a * strength, bias = s.deg / (s.deg + t.deg);
-    t.vx -= dx * f * bias; t.vy -= dy * f * bias; s.vx += dx * f * (1 - bias); s.vy += dy * f * (1 - bias);
+    t.vx -= dx * f * bias; t.vy -= dy * f * bias; t.vz -= dz * f * bias;
+    s.vx += dx * f * (1 - bias); s.vy += dy * f * (1 - bias); s.vz += dz * f * (1 - bias);
   }
+  const clamp = v => Math.max(-40, Math.min(40, v));
   for (const n of N) {
-    if (n === g.drag) { n.vx = n.vy = 0; continue; }
-    n.vx *= 0.6; n.vy *= 0.6;
-    n.x += Math.max(-40, Math.min(40, n.vx)); n.y += Math.max(-40, Math.min(40, n.vy));
-    const p = graphPos.get(n.id); p.x = n.x; p.y = n.y;
+    if (n === g.drag) { n.vx = n.vy = n.vz = 0; continue; }
+    n.vx *= 0.6; n.vy *= 0.6; n.vz *= 0.6;
+    n.x += clamp(n.vx); n.y += clamp(n.vy); if (!flat) n.z += clamp(n.vz);
+    const p = graphPos.get(n.id); p.x = n.x; p.y = n.y; if (!flat) p.z = n.z;
   }
   g.alpha += (g.alphaTarget - g.alpha) * 0.0228;
 }
@@ -2015,13 +2062,49 @@ function graphColors() {
     kind: Object.fromEntries(KINDS.map(k => [k, v('--' + k)])) };
 }
 
+// Fit everything on screen. In 2D, the box of the nodes; in 3D, the sphere around them (it fits from any
+// angle, so turning the cloud never cuts it), and the eye three radii away. The turn is kept.
 function graphFit(g) {
   if (!g.nodes.length) return;
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const n of g.nodes) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); }
-  const w = g.cv.clientWidth, h = g.cv.clientHeight;
-  graphCam = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, s: Math.max(0.08, Math.min(2.2, Math.min(w / (x1 - x0 + 120), h / (y1 - y0 + 120)))) };
+  const w = g.cv.clientWidth, h = g.cv.clientHeight, cam = graphCamOf(graphCam);
+  if (graphOpts.dim !== 3) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of g.nodes) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); }
+    graphCam = { ...cam, x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: 0, s: Math.max(0.08, Math.min(2.2, Math.min(w / (x1 - x0 + 120), h / (y1 - y0 + 120)))) };
+    return;
+  }
+  let cx = 0, cy = 0, cz = 0;
+  for (const n of g.nodes) { cx += n.x; cy += n.y; cz += n.z; }
+  cx /= g.nodes.length; cy /= g.nodes.length; cz /= g.nodes.length;
+  // The 95th percentile and not the farthest node: one loose memory shouldn't shrink the whole cloud.
+  const ds = g.nodes.map(n => Math.hypot(n.x - cx, n.y - cy, n.z - cz)).sort((a, b) => a - b);
+  const R = Math.max(60, ds[Math.floor(ds.length * 0.95)] || 60);
+  graphCam = { ...cam, x: cx, y: cy, z: cz, d: R * 3, s: Math.max(0.08, Math.min(2.2, Math.min(w, h) / (2 * R * 1.5 + 80))) };
 }
+
+// From the world to the screen: [x, y, f, depth], where f is how much the perspective enlarges (1 on the
+// plane through the point the camera looks at; above 1 nearer, below farther) and depth grows away from
+// the eye. In 2D, f is always 1 and there is no turn.
+function graphProjector(g) {
+  const W = g.cv.clientWidth, H = g.cv.clientHeight, cam = graphCam, s = cam.s, flat = graphOpts.dim !== 3;
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch), D = cam.d;
+  const proj = n => {
+    const dx = n.x - cam.x, dy = n.y - cam.y;
+    if (flat) return [dx * s + W / 2, dy * s + H / 2, 1, 0];
+    const dz = (n.z || 0) - cam.z, x1 = dx * cy - dz * sy, z1 = dx * sy + dz * cy, y2 = dy * cp - z1 * sp, z2 = dy * sp + z1 * cp;
+    const f = D / Math.max(D * 0.08, D + z2);
+    return [x1 * s * f + W / 2, y2 * s * f + H / 2, f, z2];
+  };
+  // Back from the screen to the world, at a given depth (to drag a node without changing how far it is).
+  const unproj = (px, py, z2) => {
+    const f = flat ? 1 : D / Math.max(D * 0.08, D + z2), x1 = (px - W / 2) / (s * f), y2 = (py - H / 2) / (s * f);
+    if (flat) return { x: x1 + cam.x, y: y2 + cam.y, z: 0 };
+    const dy = y2 * cp + z2 * sp, z1 = -y2 * sp + z2 * cp;
+    return { x: x1 * cy + z1 * sy + cam.x, y: dy + cam.y, z: -x1 * sy + z1 * cy + cam.z };
+  };
+  return { W, H, s, flat, proj, unproj };
+}
+const graphSize = (n, s, f) => graphRadius(n) * Math.max(0.55, Math.min(1.6, Math.sqrt(s * f))) * (f > 1 ? Math.min(1.8, f) : Math.max(0.35, f));
 
 // Who is next to whom, for the highlight on hover or selection.
 function graphNeighbours(g, id) {
@@ -2033,28 +2116,33 @@ function graphNeighbours(g, id) {
 function graphDraw(g) {
   const cv = g.cv, ctx = cv.getContext('2d'), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
-  const c = g.colors, cam = graphCam, s = cam.s;
+  const c = g.colors, P = graphProjector(g), s = P.s;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
-  const X = x => (x - cam.x) * s + W / 2, Y = y => (y - cam.y) * s + H / 2;
+  // Every node projected once; far ones are drawn first so the near ones cover them.
+  for (const n of g.nodes) n.p = P.proj(n);
+  const order = P.flat ? g.nodes : g.nodes.slice().sort((a, b) => b.p[3] - a.p[3]);
+  // Fog: what is behind the centre of the cloud fades (never below a quarter), what is in front stays whole.
+  const fog = f => P.flat ? 1 : Math.max(0.25, Math.min(1, 0.35 + (f - 0.75) * 1.3));
   const focus = g.hover || (graphSel && g.byId.get(graphSel)) || null, near = focus ? graphNeighbours(g, focus.id) : null;
   ctx.lineCap = 'round';
   for (const pass of [0, 1]) {
     for (const e of g.edges) {
       const on = near && (e.a === focus.id || e.b === focus.id);
       if ((pass === 1) !== !!on) continue;
-      ctx.globalAlpha = near ? (on ? 0.95 : 0.12) : e.type === 'link' ? 0.8 : 0.4;
+      const a = e.s.p, b = e.t.p, f = (a[2] + b[2]) / 2;
+      ctx.globalAlpha = (near ? (on ? 0.95 : 0.12) : e.type === 'link' ? 0.8 : 0.4) * (on ? 1 : fog(f));
       ctx.strokeStyle = e.type === 'link' ? c.accent : on ? c.glow : c.line;
-      ctx.lineWidth = (e.type === 'link' ? 1.6 : 1) * Math.max(0.6, Math.min(1.4, s));
-      ctx.beginPath(); ctx.moveTo(X(e.s.x), Y(e.s.y)); ctx.lineTo(X(e.t.x), Y(e.t.y)); ctx.stroke();
+      ctx.lineWidth = (e.type === 'link' ? 1.6 : 1) * Math.max(0.6, Math.min(1.4, s * f));
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
     }
   }
   const labels = [];
-  for (const n of g.nodes) {
-    const x = X(n.x), y = Y(n.y), r = graphRadius(n) * Math.max(0.55, Math.min(1.6, Math.sqrt(s)));
+  for (const n of order) {
+    const [x, y, f] = n.p, r = graphSize(n, s, f);
     if (x < -40 || y < -40 || x > W + 40 || y > H + 40) continue;
     const dim = near && !near.has(n.id);
-    ctx.globalAlpha = dim ? 0.18 : 1;
+    ctx.globalAlpha = (dim ? 0.18 : 1) * (near && !dim ? 1 : fog(f));
     ctx.beginPath();
     if (n.type === 'trade') { ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath(); }
     else if (n.type === 'file') ctx.rect(x - r * 0.8, y - r * 0.8, r * 1.6, r * 1.6);
@@ -2067,15 +2155,17 @@ function graphDraw(g) {
     if (n.type === 'memory' && n.m.pinned) { ctx.lineWidth = 1.6; ctx.strokeStyle = c.ink; ctx.stroke(); }
     if (n.id === graphSel || n === g.hover) { ctx.lineWidth = 2.2; ctx.strokeStyle = c.glow; ctx.beginPath(); ctx.arc(x, y, r + 3.5, 0, Math.PI * 2); ctx.stroke(); }
     // Labels: the projects and trades always; the rest when close enough, or next to what is in focus.
-    const show = n.type === 'project' || n.type === 'trade' ? !dim || s > 0.5
-      : near ? near.has(n.id) && (near.size <= 16 || n === focus || n.type !== 'memory' || s > 1.4) : n.type === 'memory' ? s > 1.7 : s > 0.95;
-    if (show) labels.push([n, x, y, r, dim]);
+    // In 3D the zoom that counts is the one at that depth (s · f), so near nodes get their name first.
+    const z = s * f;
+    const show = n.type === 'project' || n.type === 'trade' ? (!dim || z > 0.5) && (P.flat || f > 0.85 || !!near)
+      : near ? near.has(n.id) && (near.size <= 16 || n === focus || n.type !== 'memory' || z > 1.4) : n.type === 'memory' ? z > 1.7 : z > 0.95;
+    if (show) labels.push([n, x, y, r, dim, f]);
   }
   ctx.font = '11px ' + getComputedStyle(document.body).fontFamily;
   ctx.textBaseline = 'middle';
-  for (const [n, x, y, r, dim] of labels) {
+  for (const [n, x, y, r, dim, f] of labels) {
     const t = n.label.length > 38 ? n.label.slice(0, 37) + '…' : n.label;
-    ctx.globalAlpha = dim ? 0.35 : 1;
+    ctx.globalAlpha = (dim ? 0.35 : 1) * (near && !dim ? 1 : fog(f));
     ctx.lineWidth = 3; ctx.strokeStyle = c.bg; ctx.strokeText(t, x + r + 4, y);
     ctx.fillStyle = n.type === 'project' || n.type === 'trade' || n === focus ? c.ink : c.muted;
     ctx.fillText(t, x + r + 4, y);
@@ -2095,13 +2185,13 @@ function graphLoop(g) {
   g.raf = requestAnimationFrame(() => graphLoop(g));
 }
 
+// The node under the pointer: the one whose drawn shape contains it; if several, the nearest to the eye.
 function graphAt(g, px, py) {
-  const W = g.cv.clientWidth, H = g.cv.clientHeight, s = graphCam.s;
-  const x = (px - W / 2) / s + graphCam.x, y = (py - H / 2) / s + graphCam.y;
-  let best = null, bd = Infinity;
+  const P = graphProjector(g);
+  let best = null, bz = Infinity;
   for (const n of g.nodes) {
-    const d = Math.hypot(n.x - x, n.y - y), r = graphRadius(n) * Math.max(0.55, Math.min(1.6, Math.sqrt(s))) / s + 4 / s;
-    if (d < r && d < bd) { best = n; bd = d; }
+    const [x, y, f, z] = P.proj(n), d = Math.hypot(x - px, y - py);
+    if (d < graphSize(n, P.s, f) + 4 && (z < bz - 1e-6 || (Math.abs(z - bz) < 1e-6 && d < Math.hypot(best.p[0] - px, best.p[1] - py)))) { best = n; bz = z; n.p = [x, y, f, z]; }
   }
   return best;
 }
@@ -2183,7 +2273,7 @@ function graphShowPanel() {
 function graphSelect(id, center) {
   graphSel = id;
   if (graphOpts.local) graphRefresh();
-  if (center && graph && id && graph.byId.has(id)) { const n = graph.byId.get(id); graphCam.x = n.x; graphCam.y = n.y; graph.touched = true; graph.dirty = true; }
+  if (center && graph && id && graph.byId.has(id)) { const n = graph.byId.get(id); graphCam.x = n.x; graphCam.y = n.y; graphCam.z = n.z || 0; graph.touched = true; graph.dirty = true; }
   graphShowPanel();
 }
 
@@ -2238,7 +2328,7 @@ function renderGraph(p) {
       <button class="ro" id="grelayout" title="${esc(G.relayoutT)}">↻ ${esc(G.relayout)}</button>
       ${found ? `<p class="gnote">${esc(G.searchNote(query))}</p>` : ''}
       <p class="gnote" id="gcount"></p>
-      <p class="gnote">${esc(G.help)}</p>
+      <p class="gnote">${esc(graphOpts.dim === 3 ? G.help3d : G.help)}</p>
     </aside>
     <div class="gcv">
       <canvas id="gcanvas" role="img" aria-label="${esc(G.title)}"></canvas>
@@ -2247,18 +2337,20 @@ function renderGraph(p) {
       <div class="gbar">
         <button class="btn" id="gplay" title="${esc(G.play)}">▶</button>
         <label class="gtime" title="${esc(G.timeT)}"><span>${esc(G.time)}</span><input type="range" id="gtime" min="${first}" max="${last}" step="1" value="${Math.min(day, last)}"><b id="gday">${esc(dayText(day))}</b></label>
+        <button class="btn" id="gdim" title="${esc(G.dimT)}">${graphOpts.dim === 3 ? '2D' : '3D'}</button>
         <button class="btn" id="gfit">${esc(G.fit)}</button>
       </div>
     </div>
   </div>`;
   const cv = $('gcanvas');
+  if (graphCam) graphCam = graphCamOf(graphCam);
   graph = { cv, alpha: 1, alphaTarget: 0, colors: graphColors(), hover: null, drag: null, touched: !!graphCam, dirty: true, nodes: [], edges: [], byId: new Map() };
   graphRefresh();
   graph.alpha = graph.nodes.every(n => graphPos.has(n.id)) && graphCam ? 0.12 : 1;
   if (!graphCam) graphFit(graph);
   if (graphSel && !graph.byId.has(graphSel) && !(graphSel.startsWith('m:') && memories.some(m => m.id === graphSel.slice(2)))) graphSel = null;
   graphShowPanel();
-  if (graphCenterNext) { graphCenterNext = false; if (graphSel && graph.byId.has(graphSel)) { const n = graph.byId.get(graphSel); graphCam.x = n.x; graphCam.y = n.y; graphCam.s = Math.max(graphCam.s, 0.9); graph.touched = true; } }
+  if (graphCenterNext) { graphCenterNext = false; if (graphSel && graph.byId.has(graphSel)) { const n = graph.byId.get(graphSel); graphCam.x = n.x; graphCam.y = n.y; graphCam.z = n.z || 0; graphCam.s = Math.max(graphCam.s, 0.9); graph.touched = true; } }
 
   const v = $('view');
   for (const b of v.querySelectorAll('[data-gkind]')) b.onclick = () => {
@@ -2299,14 +2391,23 @@ function renderGraph(p) {
     }, 110);
   };
   $('gfit').onclick = () => { graphFit(graph); graph.touched = true; graph.dirty = true; };
+  // Between the flat map and the cloud: the layout keeps going from where it is (3D gives each node its
+  // depth back; 2D lays the cloud down on the plane) and the camera fits the result.
+  $('gdim').onclick = () => {
+    graphOpts.dim = graphOpts.dim === 3 ? 2 : 3;
+    graphSave(); renderGraph(); graph.touched = false; graph.alpha = 1;
+  };
 
-  // Mouse and touch: drag a node to move it, drag the background to pan, the wheel (or pinch) to zoom.
+  // Mouse and touch: drag a node to move it, drag the background to turn the cloud (in 2D, to pan; in 3D,
+  // pan with Shift or the right button), the wheel to zoom.
   let down = null;
   const pt = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.oncontextmenu = e => e.preventDefault();
   cv.onpointerdown = e => {
     cv.setPointerCapture(e.pointerId);
-    const [x, y] = pt(e), n = graphAt(graph, x, y);
-    down = { x, y, n, cam: { ...graphCam }, moved: false };
+    const [x, y] = pt(e), n = e.button === 0 ? graphAt(graph, x, y) : null;
+    const pan = graphOpts.dim !== 3 || e.shiftKey || e.button !== 0;
+    down = { x, y, n, cam: { ...graphCam }, moved: false, pan, depth: n ? graphProjector(graph).proj(n)[3] : 0 };
     if (n) { graph.drag = n; graph.alphaTarget = 0.25; graph.alpha = Math.max(graph.alpha, 0.25); }
   };
   cv.onpointermove = e => {
@@ -2322,11 +2423,20 @@ function renderGraph(p) {
     if (!down.moved) return;
     graph.touched = true;
     if (down.n) {
-      const s = graphCam.s, W = cv.clientWidth, H = cv.clientHeight;
-      down.n.x = (x - W / 2) / s + graphCam.x; down.n.y = (y - H / 2) / s + graphCam.y;
-      const p = graphPos.get(down.n.id); p.x = down.n.x; p.y = down.n.y;
+      // The node follows the pointer at the depth where it was caught.
+      const w = graphProjector(graph).unproj(x, y, down.depth);
+      down.n.x = w.x; down.n.y = w.y; down.n.z = w.z;
+      const p = graphPos.get(down.n.id); p.x = w.x; p.y = w.y; if (graphOpts.dim === 3) p.z = w.z;
+    } else if (down.pan) {
+      // Panning moves the point the camera looks at along the screen, whatever the turn.
+      graphCam = { ...down.cam };
+      const P = graphProjector(graph), w = P.unproj(P.W / 2 - (x - down.x), P.H / 2 - (y - down.y), 0);
+      graphCam.x = w.x; graphCam.y = w.y; graphCam.z = graphOpts.dim === 3 ? w.z : 0;
+      cv.style.cursor = 'grabbing';
     } else {
-      graphCam.x = down.cam.x - (x - down.x) / graphCam.s; graphCam.y = down.cam.y - (y - down.y) / graphCam.s;
+      // Turning: sideways around the vertical axis, up and down around the horizontal one (never upside down).
+      graphCam.yaw = down.cam.yaw + (x - down.x) * 0.006;
+      graphCam.pitch = Math.max(-1.45, Math.min(1.45, down.cam.pitch - (y - down.y) * 0.006));
       cv.style.cursor = 'grabbing';
     }
     graphTip(graph, null);
@@ -2343,9 +2453,13 @@ function renderGraph(p) {
   cv.onwheel = e => {
     e.preventDefault();
     const [x, y] = pt(e), W = cv.clientWidth, H = cv.clientHeight, s = graphCam.s;
-    const wx = (x - W / 2) / s + graphCam.x, wy = (y - H / 2) / s + graphCam.y;
     const ns = Math.max(0.05, Math.min(6, s * Math.exp(-e.deltaY * 0.0015)));
-    graphCam.s = ns; graphCam.x = wx - (x - W / 2) / ns; graphCam.y = wy - (y - H / 2) / ns;
+    // In 2D the point under the pointer stays put; in 3D the zoom goes to the centre of the cloud.
+    if (graphOpts.dim !== 3) {
+      const wx = (x - W / 2) / s + graphCam.x, wy = (y - H / 2) / s + graphCam.y;
+      graphCam.x = wx - (x - W / 2) / ns; graphCam.y = wy - (y - H / 2) / ns;
+    }
+    graphCam.s = ns;
     graph.touched = true; graph.dirty = true;
   };
   graphLoop(graph);
