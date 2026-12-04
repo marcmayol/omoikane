@@ -9,6 +9,14 @@ How it works is in [docs/](docs/).
 ### Install with cargo-binstall
 - **`cargo binstall omoikane`** downloads the `omoi` of the GitHub Release for your system (Windows x64, Linux x64/ARM64, macOS Apple Silicon and Intel) instead of compiling it. Cargo.toml now says where binstall finds each package (`[package.metadata.binstall]`); on any other system binstall falls back to compiling, as `cargo install` does. binstall checks neither `SHA256SUMS` nor its signature (Ed25519 with openssl, not the minisign binstall understands): the plugin and the one-line installers check the SHA-256, and `omoi upgrade` also the signature.
 
+### What changed between two dates
+- **`omoi diff`** says which memories came in, changed or left between two days: `omoi diff --since 2026-11-01 --until 2026-11-30` (`--until` counts that whole day; without it, up to now; `--since` takes `7d` or `2w` too, and is 7 days by default). For each change, the title before and after, the kind and tags that changed, a short diff of the text (`- old` / `+ new`, up to 8 lines) and the reasons given. What left says how: forgotten (still in the trash or not) or absorbed into another memory, with its id. A memory changed and changed back in the range doesn't show. `--project`, `--space`, `--all`, `-n` (per list, 50 by default) and `--json`, as in `recent`. Dates are UTC.
+- **For the agent**, `recent` with `changes: true` (and `since`, `until`, `limit`), with no new tool.
+- It comes out of what Omoikane already keeps (the dates of each memory, its history, the trash and the forget marks), so it works on databases from before this version too. What that history can't say: when a memory moved to another project or was pinned (no version is kept for that), the title of a memory forgotten and already emptied from the trash (an absorbed one keeps it in the memory it went into), and when a change that arrived by sync was made on the other computer (it counts from when it arrived).
+
+### Compatibility
+- Database schema (10), HTTP API, sync and exports are the same as in 1.18.0. The MCP tools are the same nine; `recent` gains the optional `changes` parameter.
+
 ## 1.18.0 (2026-12-03)
 
 ### Your second brain, without other tools

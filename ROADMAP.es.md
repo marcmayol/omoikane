@@ -17,14 +17,13 @@ Hecho en la **1.18.0**: `omoi brain` abre tu cerebro en el navegador, sin Obsidi
 
 ## Lo siguiente
 
-- **Vigencia en el tiempo** («qué valía el día X»): una memoria que fue cierta desde una fecha hasta otra, para que un agente pueda preguntar qué se aplicaba entonces. Se mide con memorias reales antes de tocar el esquema.
+- **Vigencia en el tiempo** («qué valía el día X»): una memoria que fue cierta desde una fecha hasta otra, para que un agente pueda preguntar qué se aplicaba entonces. Se mide con memorias reales antes de tocar el esquema. Su primera mitad está hecha para la próxima versión: `omoi diff` dice qué memorias entraron, cambiaron o salieron entre dos días, con el historial que Omoikane ya guarda.
 
 Ideas que vimos en otras herramientas de memoria, sin orden fijo:
 
 - **Cuentas a la vista en cada búsqueda**: cuántos tokens devuelve, cuántas memorias candidatas miró y cuántas dejó fuera, en `search` y en el recall. Así el agente sabe si se quedó algo por el camino.
 - **`--explain`**: la puntuación de cada vía (palabras y significado) en cada resultado, para ver por qué sale una memoria o por qué no.
 - **Benchmarks públicos de memoria** (LongMemEval y LoCoMo): pasar Omoikane por ellos con el mismo método que las demás herramientas y publicar la tabla comparativa en el README.
-- **Diferencias entre dos fechas** (`omoi diff`): qué memorias entraron, cambiaron o salieron entre dos días. Va de la mano de la vigencia en el tiempo.
 - **`cargo binstall omoikane`**: instalar en segundos el binario de la Release, sin compilar.
 
 Huecos conocidos, sin orden fijo:
