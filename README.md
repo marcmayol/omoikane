@@ -75,6 +75,16 @@ With 137 real notes and questions written blind by another agent, never used for
 
 Full method and every number: [BENCHMARK.md](BENCHMARK.md). The public, reproducible benchmark (3,000 notes from open projects, 250 questions written blind) lives in [omoikane-bench](https://github.com/marcmayol/omoikane-bench).
 
+On public memory benchmarks, retrieval only (R@1 / R@5), next to mnem and MemPalace run on the same PC with the same model, EmbeddingGemma 300M:
+
+| | Omoikane, meaning model on | mnem / MemPalace |
+|---|---|---|
+| LongMemEval, 500 questions | 0.916 / 0.984 | 0.896 / 0.986 |
+| LoCoMo, 1,986, by turn | 0.716 / 0.925 | 0.672 / 0.915 |
+| LoCoMo, 1,986, by whole session | 0.582 / 0.850 | 0.425 / 0.754 |
+
+A tie on LongMemEval, ahead on LoCoMo (MemPalace's figures; mnem's differ by 0.001 at most). How it was measured, and their published numbers with MiniLM: [BENCHMARK.md](BENCHMARK.md).
+
 ## Documentation
 
 - [Recall and search](docs/recall.md): when it speaks and when it keeps quiet, stale memories, search in 101 languages, and how it compares with CLAUDE.md.
