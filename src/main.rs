@@ -1454,8 +1454,19 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             let db = c.db.clone().unwrap_or_else(db::default_path);
             // The caller says who it is (the Claude Code mod sets mcp:claude-code).
             let origin = std::env::var("OMOIKANE_SOURCE").ok().filter(|o| !o.trim().is_empty()).unwrap_or_else(|| "mcp".into());
-            let (text, is_error) = omoikane::mcp::run_tool(db, c.dir.clone(), name.as_deref(), &args, &origin)?;
-            println!("{text}");
+            let out = omoikane::mcp::run_tool_full(db, c.dir.clone(), name.as_deref(), &args, &origin)?;
+            let is_error = out.is_error;
+            println!("{}", out.text);
+            // The extra lines (a search's numbers) go to stderr, so stdout stays one JSON value, unless
+            // the caller hands them to the agent (`OMOIKANE_TOOL_NOTES=1`, the Claude Code mod).
+            let notes_to_stdout = std::env::var_os("OMOIKANE_TOOL_NOTES").is_some_and(|v| !v.is_empty() && v != "0");
+            for n in &out.notes {
+                if notes_to_stdout {
+                    println!("{n}");
+                } else {
+                    eprintln!("{n}");
+                }
+            }
             // Exit 1 if the tool answered with isError: the client marks it as an error.
             trace_wait();
             std::process::exit(if is_error { 1 } else { 0 })
@@ -1620,15 +1631,21 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             let scope = requested_scope(c, &db, all, project.as_deref(), space.as_deref())?;
             let all = !matches!(scope, Scope::Project { .. });
             let o = SearchOptions { scope, kind, tags, limit };
-            let res = search::search(&mut db, &query.join(" "), &o, model.as_ref())?;
+            let (res, counts) = search::search_counted(&mut db, &query.join(" "), &o, model.as_ref())?;
             if c.json {
-                return json(&res);
+                // stdout stays the same JSON list; the numbers go to stderr.
+                let text = serde_json::to_string_pretty(&res)?;
+                println!("{text}");
+                eprintln!("{}", counts.with_tokens(&text).line());
+                return Ok(());
             }
             if res.is_empty() {
                 println!("{}", tr!("nothing found", "nada"));
             }
-            for r in &res {
-                listing(&r.memory, all);
+            let text: String = res.iter().map(|r| listing_text(&r.memory, all)).collect();
+            print!("{text}");
+            if counts.candidates_seen > 0 {
+                println!("({})", counts_line(&counts.with_tokens(&text)));
             }
             Ok(())
         }
@@ -3656,9 +3673,16 @@ fn one_line(s: &str, max: usize) -> String {
 }
 
 fn listing(m: &Memory, with_project: bool) {
+    print!("{}", listing_text(m, with_project));
+}
+
+/// What `listing` prints, as text (a search counts its tokens).
+fn listing_text(m: &Memory, with_project: bool) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::new();
     let pinned = if m.pinned { tr!(" (pinned)", " (fijada)") } else { String::new() };
     let verified = m.verified.as_ref().map(|v| tr!(" (verified by {})", " (verificada por {})", v.by)).unwrap_or_default();
-    println!("{}  {:<10} {}{pinned}{verified}", short_id(&m.id), m.kind.as_str(), m.title);
+    let _ = writeln!(s, "{}  {:<10} {}{pinned}{verified}", short_id(&m.id), m.kind.as_str(), m.title);
     let mut extra: Vec<String> = m.paths.clone();
     extra.extend(m.tags.iter().filter(|t| !t.starts_with(omoikane::trades::PREFIX) && !t.starts_with(omoikane::trades::FOR_PREFIX)).map(|t| format!("#{t}")));
     let trade_names = omoikane::trades::of_memory(m);
@@ -3671,9 +3695,23 @@ fn listing(m: &Memory, with_project: bool) {
         extra.push(m.project.clone());
     }
     if !extra.is_empty() {
-        println!("              {}", extra.join(" · "));
+        let _ = writeln!(s, "              {}", extra.join(" · "));
     }
-    println!("              {}", one_line(&m.content, 160));
+    let _ = writeln!(s, "              {}", one_line(&m.content, 160));
+    s
+}
+
+/// A search's numbers for a person (`omoi search`): what it shows, of how many candidates, and what
+/// stayed out and why.
+fn counts_line(c: &search::SearchCounts) -> String {
+    let mut s = tr!("{} of {} candidates shown (~{} tokens)", "{} de {} candidatas (~{} tokens)", c.returned, c.candidates_seen, c.tokens);
+    if c.dropped_by_limit > 0 {
+        s.push_str(&tr!("; {} over the limit (--limit shows more)", "; {} fuera por el límite (--limit muestra más)", c.dropped_by_limit));
+    }
+    if c.dropped_by_threshold > 0 {
+        s.push_str(&tr!("; {} just below the similarity threshold", "; {} justo por debajo del umbral de similitud", c.dropped_by_threshold));
+    }
+    s
 }
 
 fn print_full(m: &Memory, applied: Option<(i64, Option<String>)>) {

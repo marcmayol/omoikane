@@ -31,7 +31,8 @@
 //! - `GET /health` → `{"ok": true, "version": …}`
 //! - `GET /tools` → names, descriptions and schemas of the tools
 //! - `POST /tools/<name>` with the arguments as JSON → the tool's response (400 if it is an error)
-//! - `GET /search?q=…&limit=…` → shortcut for the `search` tool
+//! - `GET /search?q=…&limit=…` → shortcut for the `search` tool; its numbers (`X-Omoikane-Tokens`,
+//!   `-Candidates`, `-Returned`, `-Dropped-Limit`, `-Dropped-Threshold`) go as headers, here and in `POST /tools/search`
 //!
 //! It only listens on `127.0.0.1`, and only serves requests addressed to `127.0.0.1` or `localhost` (so
 //! that an arbitrary website can't reach it by changing its DNS) and, if they write, made from the view
@@ -60,6 +61,22 @@ pub const PORT: u16 = 7438;
 fn json(status: u16, body: String) -> Response<std::io::Cursor<Vec<u8>>> {
     let header = Header::from_bytes("Content-Type", "application/json; charset=utf-8").expect("header");
     Response::from_string(body).with_status_code(status).with_header(header)
+}
+
+/// A search's numbers (`search::SearchCounts`) as headers, so the body stays the same JSON list:
+/// `X-Omoikane-Tokens`, `X-Omoikane-Candidates`, `X-Omoikane-Returned`, `X-Omoikane-Dropped-Limit`
+/// and `X-Omoikane-Dropped-Threshold`.
+fn with_counts(r: Response<std::io::Cursor<Vec<u8>>>, counts: Option<crate::search::SearchCounts>) -> Response<std::io::Cursor<Vec<u8>>> {
+    let Some(c) = counts else { return r };
+    [
+        ("X-Omoikane-Tokens", c.tokens),
+        ("X-Omoikane-Candidates", c.candidates_seen),
+        ("X-Omoikane-Returned", c.returned),
+        ("X-Omoikane-Dropped-Limit", c.dropped_by_limit),
+        ("X-Omoikane-Dropped-Threshold", c.dropped_by_threshold),
+    ]
+    .into_iter()
+    .fold(r, |r, (k, v)| r.with_header(Header::from_bytes(k, v.to_string()).expect("header")))
 }
 
 const PAGE: &str = include_str!("web.html");
@@ -771,16 +788,16 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
                     if let Some(n) = param("limit").and_then(|n| n.parse::<u64>().ok()) {
                         args["limit"] = n.into();
                     }
-                    let (text, is_error) = mcp::run_tool(db_path, m.dir, Some("search"), &args.to_string(), "http")?;
-                    Ok(json(if is_error { 400 } else { 200 }, text))
+                    let out = mcp::run_tool_full(db_path, m.dir, Some("search"), &args.to_string(), "http")?;
+                    Ok(with_counts(json(if out.is_error { 400 } else { 200 }, out.text), out.counts))
                 }
                 (Method::Post, r) if r.starts_with("/tools/") => {
                     drop(base);
                     let name = &r["/tools/".len()..];
                     let mut body = String::new();
                     request.as_reader().read_to_string(&mut body)?;
-                    match mcp::run_tool(db_path, m.dir, Some(name), &body, "http") {
-                        Ok((text, is_error)) => Ok(json(if is_error { 400 } else { 200 }, text)),
+                    match mcp::run_tool_full(db_path, m.dir, Some(name), &body, "http") {
+                        Ok(out) => Ok(with_counts(json(if out.is_error { 400 } else { 200 }, out.text), out.counts)),
                         Err(e) => Ok(error(400, &format!("{e:#}"))),
                     }
                 }

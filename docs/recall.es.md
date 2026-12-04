@@ -26,6 +26,24 @@ Al empezar la sesión sí llega más: tus preferencias, lo que has fijado, en qu
 
 engram, la alternativa con la que se compara Omoikane, no inyecta memorias en cada mensaje. Con lo viejo hace otra cosa: cada vez que guarda, propone las memorias parecidas y le pide al agente que juzgue qué relación tienen (`mem_judge`). Omoikane no pide nada. Detecta él la contradicción, la marca en el recall con el motivo y deja al agente juzgar solo cuando sabe algo que Omoikane no puede ver (`supersedes`, `contradicts`, `compatible`). Cómo funcionan esos veredictos está en [memory-care.es.md](memory-care.es.md#veredictos).
 
+## Lo que cada búsqueda y cada recall le dicen al agente
+
+Cada búsqueda, y cada recall que inyecta algo, dice cuánto devolvió, de cuántas candidatas y cuántas dejó fuera, para que el agente sepa si se quedó algo:
+
+- **`search` por MCP** devuelve la misma lista JSON que antes y, después, un segundo bloque con una línea: `Search: 10 returned (~1240 tokens) of 23 candidates; left out: 13 over the limit (a higher `limit` shows them).` Las mismas cuentas van en `_meta.counts` del resultado (`tokens`, `candidates_seen`, `returned`, `dropped_by_limit`, `dropped_by_threshold`) para los programas. Nada de lo que había cambia.
+- **`omoi search`** acaba su lista con las mismas cuentas en una línea; con `--json`, stdout es la misma lista y la línea va a stderr. `omoi tool search` también escribe la línea en stderr, para que stdout siga siendo un solo JSON; con `OMOIKANE_TOOL_NOTES=1` (lo pone el plugin de Claude Code) va detrás del JSON, donde la lee el agente.
+- **Por HTTP**, `GET /search` y `POST /tools/search` las mandan como cabeceras: `X-Omoikane-Tokens`, `X-Omoikane-Candidates`, `X-Omoikane-Returned`, `X-Omoikane-Dropped-Limit`, `X-Omoikane-Dropped-Threshold`.
+- **El recall de cada mensaje** añade una línea al final de su bloque, solo cuando inyecta alguna memoria: `Recall: 2 of 14 candidates shown (~310 tokens); left out: 11 below the relevance bar, 1 over the per-prompt limit.` Cuando no inyecta nada, sigue sin decir nada: el 93 % de los mensajes que no reciben ninguna memoria tampoco reciben esta línea.
+
+Qué cuenta:
+
+- **Candidatas** son las memorias que encajaron: por palabras, las 40 mejores (o `limit`, si es mayor), y las que trajo el significado. Los filtros de tipo y etiquetas van antes: lo que dejan fuera nunca fue candidata.
+- **Por el límite**: bastante relevantes, pero la lista estaba llena. Un `limit` mayor las muestra.
+- **Por el umbral**: en la búsqueda, lo que solo trajo el significado y se quedó a menos de 0,1 de la similitud mínima. Las más lejanas no cuentan: el índice de vectores siempre devuelve sus memorias más cercanas, tengan que ver o no, y contarlas diría «35 fuera» en cada búsqueda. En el recall, el listón es el de cada vía (palabras raras y cobertura, significado, el veto del modelo de significado), y las memorias ya mostradas en la sesión se cuentan aparte.
+- **Los tokens** son una estimación: uno por cada 4 caracteres de lo que se devuelve (el JSON por MCP y HTTP, la lista impresa en la terminal, el bloque entero en el recall). Es la regla habitual para inglés y español, con un margen de un 25 %: basta para distinguir 200 tokens de 4.000 sin cargar un tokenizador en cada mensaje.
+
+Contarlo no cuesta nada medible: la búsqueda ya tiene todas las candidatas en la mano, y el recall solo guarda unas decenas de ids en dos conjuntos.
+
 ## Entiende lo que preguntas con otras palabras
 
 Las palabras encuentran una memoria cuando preguntas con las palabras que usa. Si preguntas lo mismo de otra forma («¿cómo recupero una versión que retiré?» para una memoria sobre `cargo yank --undo`), las palabras no la encuentran, y el modelo ligero casi nunca. Desde la 1.2 un segundo modelo, [EmbeddingGemma 300M](https://huggingface.co/google/embeddinggemma-300m), compara el significado. Solo entra cuando la memoria lo necesita:

@@ -406,7 +406,9 @@ async function runTool($: any, name: string, e: any) {
   const prep = await ready($)
   if (prep === undefined) return { deny: 'Omoikane is not ready: its binary could not be installed. See the toast at session start.' }
   const { tool, tool_use_id, agentId, ...args } = e
-  const r = await $.process.run([prep.omoi, 'tool', name], { stdin: JSON.stringify(args), env: { OMOIKANE_SOURCE: 'mcp:claude-code' } })
+  // OMOIKANE_TOOL_NOTES: the lines an MCP client would get as extra blocks (a search's numbers) come
+  // after the JSON on stdout, so the agent sees them too.
+  const r = await $.process.run([prep.omoi, 'tool', name], { stdin: JSON.stringify(args), env: { OMOIKANE_SOURCE: 'mcp:claude-code', OMOIKANE_TOOL_NOTES: '1' } })
   const text = (r.stdout.trim() || r.stderr.trim() || '(no output)') as string
   return r.exitCode === 0 ? { result: text } : { deny: text }
 }

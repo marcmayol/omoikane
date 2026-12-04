@@ -549,6 +549,21 @@ fn tools_without_mcp() {
     let o = e.omoi_with(&["tool", "search"], Some(r#"{"query":"puerto servidor"}"#), &[]);
     let r: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(r[0]["id"], saved["id"]);
+    // A search's numbers go to stderr, so stdout stays one JSON value…
+    assert!(String::from_utf8_lossy(&o.stderr).contains("Search: 1 returned (~"), "{}", String::from_utf8_lossy(&o.stderr));
+    // …or after it, for the Claude Code mod, which hands stdout to the agent.
+    let o = e.omoi_with(&["tool", "search"], Some(r#"{"query":"puerto servidor"}"#), &[("OMOIKANE_TOOL_NOTES", "1")]);
+    let out = String::from_utf8(o.stdout).unwrap();
+    let (list, line) = out.trim_end().rsplit_once('\n').unwrap();
+    assert!(serde_json::from_str::<serde_json::Value>(list).unwrap().is_array());
+    assert!(line.starts_with("Search: 1 returned (~") && line.ends_with("nothing left out."), "{line}");
+    // `omoi search`: the list, then its numbers; with --json, the same JSON as before.
+    let o = e.omoi_with(&["search", "puerto", "servidor"], None, &[]);
+    let text = String::from_utf8(o.stdout).unwrap();
+    assert!(text.contains("Puerto del servidor") && text.trim_end().ends_with("tokens))"), "{text}");
+    assert!(e.json(&["search", "puerto", "servidor"]).as_array().unwrap().len() == 1);
+    let o = e.omoi_with(&["search", "nada", "parecido"], None, &[]);
+    assert!(!String::from_utf8(o.stdout).unwrap().contains("tokens"), "no numbers when nothing matched");
 
     let o = e.omoi_with(&["tool", "get"], Some(r#"{"id":"ZZZZZZ"}"#), &[]);
     assert_eq!(o.status.code(), Some(1));
@@ -915,6 +930,15 @@ fn http_server() {
         body.len()
     ));
     assert!(found.starts_with("HTTP/1.1 200") && found.contains("Puerto del servidor"), "{found}");
+    // Its numbers as headers; the body is the same list.
+    let header = |r: &str, k: &str| r.lines().find_map(|l| l.strip_prefix(&format!("{k}: ")).map(str::to_string));
+    assert_eq!(header(&found, "X-Omoikane-Returned").as_deref(), Some("1"), "{found}");
+    assert_eq!(header(&found, "X-Omoikane-Candidates").as_deref(), Some("1"), "{found}");
+    assert!(header(&found, "X-Omoikane-Tokens").and_then(|t| t.parse::<u64>().ok()).is_some_and(|t| t > 0), "{found}");
+    let get = request(&format!("GET /search?q=puerto HTTP/1.1\r\n{h}\r\nAuthorization: Bearer secreto\r\nConnection: close\r\n\r\n"));
+    assert_eq!(header(&get, "X-Omoikane-Dropped-Limit").as_deref(), Some("0"), "{get}");
+    let health = request(&format!("GET /health HTTP/1.1\r\n{h}\r\nAuthorization: Bearer secreto\r\nConnection: close\r\n\r\n"));
+    assert!(header(&health, "X-Omoikane-Tokens").is_none(), "only searches carry them");
     // The web view: the page carries no data (no token); the list does.
     let page = request(&format!("GET / HTTP/1.1\r\n{h}\r\nConnection: close\r\n\r\n"));
     assert!(page.starts_with("HTTP/1.1 200") && page.contains("<title>Omoikane</title>"), "{}", &page[..200.min(page.len())]);
