@@ -92,6 +92,10 @@ pub struct Remember {
     contradicts: Option<Vec<String>>,
     /// With a `review:YYYY-MM-DD` tag (required then): what to check that day, e.g. "the API token expires". It shows up with the memory at the start of the session when the date arrives.
     review_reason: Option<String>,
+    /// First day it holds in the world, `YYYY-MM-DD` (who ran a project from when, a price from a date). Not when it was written: that is kept anyway. Leave it out if it holds as long as nobody changes it.
+    valid_from: Option<String>,
+    /// Last day it holds, `YYYY-MM-DD` (a contract until a date, a version replaced that day). From the next day automatic recall stops offering it as current; `search` still finds it, marked. "" removes it (in `update`).
+    valid_until: Option<String>,
     /// Structured data for programs (any JSON, up to 64 KB): kept with the memory and returned by `get` (and, with `key`, by `get` with `key` and `resolve`), never searched or recalled.
     data: Option<serde_json::Value>,
     /// What this is based on, so the next agent knows how far to trust it: one or more of {kind, detail, url}. kind: "user-said" (quote the user), "code-read" (the file and line), "tested" (what you ran and what came out), "doc" (what the page says; its URL in url) or "inferred" (you worked it out: from what). Say what you saw, not how sure you are. Memories based only on "inferred" rank lower and show up marked.
@@ -116,6 +120,8 @@ pub struct Search {
     space: Option<String>,
     /// Add to each result why it scored what it did: its words and meaning lanes and the adjustments after them.
     explain: Option<bool>,
+    /// Only what held on this day, `YYYY-MM-DD`: "who ran the project in March", "which version the server had on 2026-06-01". Memories without validity dates count as holding.
+    as_of: Option<String>,
 }
 
 /// `space` in `remember`: `true` (the project's space) or a space's name.
@@ -192,6 +198,10 @@ pub struct Update {
     contradicts: Option<Vec<String>>,
     /// What to check when its review date (`review:YYYY-MM-DD` tag) arrives. Required when `tags` sets a new review date.
     review_reason: Option<String>,
+    /// First day it holds in the world, `YYYY-MM-DD` (who ran a project from when, a price from a date). Not when it was written: that is kept anyway. Leave it out if it holds as long as nobody changes it.
+    valid_from: Option<String>,
+    /// Last day it holds, `YYYY-MM-DD` (a contract until a date, a version replaced that day). From the next day automatic recall stops offering it as current; `search` still finds it, marked. "" removes it (in `update`).
+    valid_until: Option<String>,
     /// Ids of memories flagged against this one that both hold: clears the warning.
     compatible: Option<Vec<String>>,
     /// Replace its structured data (any JSON; null removes it). Never searched or recalled.
@@ -320,6 +330,9 @@ struct Compact {
     /// Only from `search` with `explain`: its score taken apart.
     #[serde(skip_serializing_if = "Option::is_none")]
     explain: Option<search::Explain>,
+    /// When it holds in the world (`valid_from`/`valid_until`), if it has dates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    valid: Option<crate::validity::Validity>,
 }
 
 const SNIPPET_LEN: usize = 200;
@@ -350,6 +363,7 @@ fn compact(m: Memory, with_project: bool, similarity: Option<f32>) -> Compact {
         verified: m.verified.as_ref().map(|v| format!("by {}, {}", v.by, v.at.get(..10).unwrap_or(&v.at))),
         based_on: crate::evidence::kinds(&m.evidence),
         explain: None,
+        valid: m.valid,
     }
 }
 
@@ -576,6 +590,8 @@ impl Server {
                 };
                 let (trades, tags) = requested_trades(p.trade.as_deref(), p.tags.unwrap_or_default())?;
                 let review_reason = review_reason_for(crate::review::review_date_of(&tags).is_some(), p.review_reason.as_deref())?;
+                // Checked before saving anything: a malformed day is an error, not a memory without it.
+                let valid = crate::validity::changed(None, p.valid_from.as_deref(), p.valid_until.as_deref())?;
                 let is_trade = !trades.is_empty();
                 anyhow::ensure!(is_trade || audience.is_none(), "`for` only applies to a trade memory: give `trade` too");
                 if is_trade {
@@ -615,6 +631,8 @@ impl Server {
                     } else {
                         vectors::duplicate(db, m, &search_in, &p.title, &p.content)?
                     }
+                    // The same thing in another period ("Ana until June", "Luis from July") is history, not a duplicate.
+                    .filter(|(existing, _)| !crate::validity::disjoint(valid.as_ref(), existing.valid.as_ref()))
                 {
                     return Ok(serde_json::json!({
                         "saved": false,
@@ -700,6 +718,11 @@ impl Server {
                 }
                 if let Some(x) = &review_reason
                     && memory::set_review_reason(db, &m.id, x)?
+                {
+                    m = memory::get(db, &m.id)?;
+                }
+                if let Some(v) = &valid
+                    && memory::set_validity(db, &m.id, Some(v.from.as_deref().unwrap_or("")), Some(v.until.as_deref().unwrap_or("")))?.1
                 {
                     m = memory::get(db, &m.id)?;
                 }
@@ -834,6 +857,8 @@ impl Server {
                 let gives_reason = p.review_reason.as_deref().is_some_and(|x| !x.trim().is_empty());
                 anyhow::ensure!(has_date || !gives_reason, "`review_reason` goes with a review date: add the tag review:YYYY-MM-DD too");
                 let review_reason = review_reason_for(new_date, p.review_reason.as_deref())?.or_else(|| p.review_reason.as_deref().and_then(memory::clean_review_reason));
+                // Checked before changing anything.
+                crate::validity::changed(current.valid.as_ref(), p.valid_from.as_deref(), p.valid_until.as_deref())?;
                 // In a trade memory (or one that will be), the reason goes through the leak check like the text.
                 if let Some(x) = &review_reason
                     && (!crate::trades::from_tags(&current.tags).is_empty() || p.trade.as_deref().is_some_and(|t| !t.trim().is_empty()))
@@ -953,6 +978,9 @@ impl Server {
                 {
                     m = memory::get(db, &m.id)?;
                 }
+                if (p.valid_from.is_some() || p.valid_until.is_some()) && memory::set_validity(db, &m.id, p.valid_from.as_deref(), p.valid_until.as_deref())?.1 {
+                    m = memory::get(db, &m.id)?;
+                }
                 judge(db, &m.id, p.supersedes, p.contradicts, p.compatible, &reason, &source)?;
                 let touched: Vec<String> = std::iter::once(m.id.clone()).chain(absorbed.iter().cloned()).collect();
                 crate::review::refresh_for(db, &before, if only_verdicts { &[] } else { &touched })?;
@@ -1011,16 +1039,19 @@ impl Server {
                     tags: p.tags.unwrap_or_default(),
                     limit: limit_of(p.limit),
                 };
-                let (res, counts) = if p.explain.unwrap_or(false) {
-                    search::search_explained_counted(db, &p.query, &o, model)?
-                } else {
-                    search::search_counted(db, &p.query, &o, model)?
-                };
+                let as_of = p.as_of.as_deref().map(|d| crate::validity::parse_day("as_of", d)).transpose()?;
+                let (res, counts) = search::search_as_of_counted(db, &p.query, &o, model, as_of.as_deref(), p.explain.unwrap_or(false))?;
                 let mut notes = crate::review::search_notes(db, &scope, &res.iter().map(|r| &r.memory).collect::<Vec<_>>())?;
+                // Without `as_of`, what doesn't hold today says so (with it, everything returned held that day).
+                let today = crate::validity::today(db)?;
                 let v = res
                     .into_iter()
                     .map(|r| {
-                        let note = notes.remove(&r.memory.id);
+                        let validity = if as_of.is_none() { crate::validity::note(r.memory.valid.as_ref(), &today) } else { None };
+                        let note = match (notes.remove(&r.memory.id), validity) {
+                            (Some(a), Some(b)) => Some(format!("{b}; {a}")),
+                            (a, b) => b.or(a),
+                        };
                         Compact { note, explain: r.explain, ..compact(r.memory, wide, r.similarity) }
                     })
                     .collect::<Vec<_>>();

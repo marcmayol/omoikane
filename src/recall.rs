@@ -427,15 +427,27 @@ impl Tally {
 
     /// One line for the agent, once `shown` are injected: how many candidates, the rough tokens of
     /// the block (`search::estimate_tokens`) and why the rest stayed out: below the bar of its
-    /// channel, over the per-prompt limit, or already shown in this session (or on hold, `skipped`).
-    fn line(&self, shown: &[String], skipped: &dyn Fn(&str) -> bool, tokens: usize) -> String {
+    /// channel, over the per-prompt limit, or left out before it (`skipped` says why: already shown
+    /// in this session, on hold, not valid today).
+    fn line(&self, shown: &[String], skipped: &dyn Fn(&str) -> Option<&'static str>, tokens: usize) -> String {
         let seen = self.seen.iter().chain(shown).collect::<BTreeSet<_>>().len();
         let out = |id: &&String| !shown.contains(id);
         let below = self.seen.iter().filter(out).filter(|id| !self.passed.contains(*id)).count();
-        let (already, limit) = self.passed.iter().filter(out).fold((0, 0), |(a, l), id| if skipped(id) { (a + 1, l) } else { (a, l + 1) });
+        let mut limit = 0;
+        let mut why: Vec<(usize, &'static str)> = Vec::new();
+        for id in self.passed.iter().filter(out) {
+            match skipped(id) {
+                None => limit += 1,
+                Some(w) => match why.iter_mut().find(|(_, x)| *x == w) {
+                    Some((n, _)) => *n += 1,
+                    None => why.push((1, w)),
+                },
+            }
+        }
         let mut s = format!("Recall: {} of {seen} candidates shown (~{tokens} tokens)", shown.len());
-        let left: Vec<String> = [(below, "below the relevance bar"), (limit, "over the per-prompt limit"), (already, "already shown in this session")]
+        let left: Vec<String> = [(below, "below the relevance bar"), (limit, "over the per-prompt limit")]
             .into_iter()
+            .chain(why)
             .filter(|(n, _)| *n > 0)
             .map(|(n, why)| format!("{n} {why}"))
             .collect();
@@ -1181,7 +1193,11 @@ pub fn on_prompt_opening<'m>(
     let mut tally = Tally::default();
     // Contradicted ones wait for the person to say which holds (`verdicts::on_hold`): they don't come
     // on their own; the one contradicting them does, with its note.
-    let on_hold = crate::verdicts::on_hold(db)?;
+    // Nor what doesn't hold today (`validity`): it ended, or it doesn't hold yet. A search finds it, marked.
+    // Left out before the per-prompt cut, like those on hold, so they don't take a relevant one's place.
+    let waiting = crate::verdicts::on_hold(db)?;
+    let not_now = crate::validity::not_holding(db, &crate::validity::today(db)?)?;
+    let on_hold: std::collections::HashSet<String> = waiting.iter().chain(&not_now).cloned().collect();
     let mut chosen: Vec<Memory> = Vec::new();
     let procedure = matching_procedure(db, project, &e.prompt)?.filter(|m| !seen.contains(&m.id) && !on_hold.contains(&m.id));
     let choose = |m: Memory, chosen: &mut Vec<Memory>| {
@@ -1364,7 +1380,17 @@ pub fn on_prompt_opening<'m>(
     let ids: Vec<String> = chosen.iter().chain(&procedure).chain(neighbour.iter().map(|(n, _)| n)).map(|m| m.id.clone()).collect();
     // The numbers, only when a memory goes in: a reminder or a file's history alone don't need them.
     if !ids.is_empty() {
-        let skipped = |id: &str| seen.contains(id) || on_hold.contains(id);
+        let skipped = |id: &str| {
+            if seen.contains(id) {
+                Some("already shown in this session")
+            } else if waiting.contains(id) {
+                Some("on hold")
+            } else if not_now.contains(id) {
+                Some("not valid today")
+            } else {
+                None
+            }
+        };
         s.push_str(&tally.line(&ids, &skipped, search::estimate_tokens(&s)));
         s.push('\n');
     }

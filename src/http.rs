@@ -32,7 +32,7 @@
 //! - `GET /tools` → names, descriptions and schemas of the tools
 //! - `POST /tools/<name>` with the arguments as JSON → the tool's response (400 if it is an error)
 //! - `GET /search?q=…&limit=…` → shortcut for the `search` tool; its numbers (`X-Omoikane-Tokens`,
-//!   `-Candidates`, `-Returned`, `-Dropped-Limit`, `-Dropped-Threshold`) go as headers, here and in `POST /tools/search`
+//!   `-Candidates`, `-Returned`, `-Dropped-Limit`, `-Dropped-Threshold`, `-Dropped-Other-Day`) go as headers, here and in `POST /tools/search`
 //!
 //! It only listens on `127.0.0.1`, and only serves requests addressed to `127.0.0.1` or `localhost` (so
 //! that an arbitrary website can't reach it by changing its DNS) and, if they write, made from the view
@@ -64,8 +64,8 @@ fn json(status: u16, body: String) -> Response<std::io::Cursor<Vec<u8>>> {
 }
 
 /// A search's numbers (`search::SearchCounts`) as headers, so the body stays the same JSON list:
-/// `X-Omoikane-Tokens`, `X-Omoikane-Candidates`, `X-Omoikane-Returned`, `X-Omoikane-Dropped-Limit`
-/// and `X-Omoikane-Dropped-Threshold`.
+/// `X-Omoikane-Tokens`, `X-Omoikane-Candidates`, `X-Omoikane-Returned`, `X-Omoikane-Dropped-Limit`,
+/// `X-Omoikane-Dropped-Threshold` and `X-Omoikane-Dropped-Other-Day` (only with `as_of`).
 fn with_counts(r: Response<std::io::Cursor<Vec<u8>>>, counts: Option<crate::search::SearchCounts>) -> Response<std::io::Cursor<Vec<u8>>> {
     let Some(c) = counts else { return r };
     [
@@ -74,6 +74,7 @@ fn with_counts(r: Response<std::io::Cursor<Vec<u8>>>, counts: Option<crate::sear
         ("X-Omoikane-Returned", c.returned),
         ("X-Omoikane-Dropped-Limit", c.dropped_by_limit),
         ("X-Omoikane-Dropped-Threshold", c.dropped_by_threshold),
+        ("X-Omoikane-Dropped-Other-Day", c.dropped_by_other_day),
     ]
     .into_iter()
     .fold(r, |r, (k, v)| r.with_header(Header::from_bytes(k, v.to_string()).expect("header")))

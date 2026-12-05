@@ -2256,6 +2256,7 @@ impl<'a> Applier<'a> {
                         provenance: None,
                         evidence: Vec::new(),
                         review_reason: None,
+                        valid: None,
                     };
                     memory::save_with_id(db, &id, new_memory, &o, model)?;
                     r.created += 1;

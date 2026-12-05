@@ -46,6 +46,18 @@ Some memories stop holding on a known day: a token that expires, an offer, a pla
 
 Since 1.14 the date comes with its reason: what to check that day ("the trial plan expires: see whether it has to be paid"). Through the MCP it is required (`review_reason` in `remember` and in an `update` that sets a new date); from the CLI, `--review-reason`. When the date arrives, the memory shows up at the start of the session next to the open decisions, with its reason, and the agent tells you; it also goes in the recall note, in Review and in the memory's panel. Changing only the reason makes no new version. Memories with a date from before 1.14 still flag, with no reason.
 
+## Validity in time
+
+A memory says when it was written; since 1.20.5 it can also say when it was **true**: who ran a project from when, which version a server had until when, a price that applies from a date. Give one end or both with `valid_from` and `valid_until` (days `YYYY-MM-DD`, both included; in `remember` and `update` over MCP, `--valid-from` and `--valid-until` in the CLI, or the "Valid from / until" fields when editing in the panel). A memory without dates holds always, as before.
+
+- **Recall** doesn't offer as current what no longer holds or doesn't hold yet: not on each message, not in the preferences and pinned memories at session start. They are left out before the per-message cut, so they don't take a relevant memory's place, and the recall line counts them apart ("2 not valid today").
+- **`search`** still finds them, behind what holds today (×0.9, shown in `--explain`) and with a note: "no longer valid: it held until 2020-06-30", "not valid yet: from 2099-01-01".
+- **"What held on day X"**: `search` with `as_of` (`omoi search … --as-of 2020-03-15`) returns only what held that day; the numbers say how many matched but held on other days.
+- **History, not duplicates**: "Ana runs the servers until June" and "Luis runs the servers from July" held on different days, so saving the second doesn't answer `duplicate_of`, and Review doesn't pair them as duplicates.
+- In the **graph**, the memories that don't hold on the slider's day (today, by default) are faded.
+
+The dates live in the memory's `extra`, so the schema doesn't change: they travel with sync, OKF bundles (`omoikane.valid`) and Obsidian (`valid_from` and `valid_until` properties), and an earlier version keeps them untouched. Changing only the dates makes no new version. A review date (`review:YYYY-MM-DD`) is something else: it asks someone to check a memory that day; validity says when it was true.
+
 ## A newer release than the memory knows
 
 The session that publishes a version doesn't always update the memory that says which version the project is on, and the next one works from the old version. Since 1.20, at session start in a git repository, Omoikane takes the newest version tag (`v1.19.0` or `1.19.0`; release candidates like `v1.20.0-rc1` don't count) and compares it with the version that these memories give in their title:
