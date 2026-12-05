@@ -3294,3 +3294,24 @@ fn a_copys_key_with_space_does_not_take_the_project_out_of_the_general_repo() {
     assert!(p.shared_files().iter().any(|(_, t)| !t.is_empty()), "notas' stuff goes out through the general one");
     assert!(a.get(&alive).is_some() && a.get(&from_b).is_some());
 }
+
+#[test]
+fn validity_travels_and_so_does_its_change() {
+    let p = Fixture::new("vigencia");
+    let (a, b) = two_machines(&p, &["--author", "Marc"], &["--author", "Marc"]);
+    let pa = a.project("tienda", Some("git@github.com:marc/tienda.git"));
+    let pb = b.project("tienda", Some("git@github.com:marc/tienda.git"));
+    let id = a.save(&pa, "fact", "Ana lleva los servidores", "Ana está de guardia y aprueba los despliegues.", &["--valid-from", "2019-01-01", "--valid-until", "2020-06-30"]);
+    a.sync();
+    b.json_at(&pb, &["sync"]);
+    assert_eq!(b.get(&id).unwrap()["valid"], serde_json::json!({ "from": "2019-01-01", "until": "2020-06-30" }));
+    // A change of validity alone (no new version) travels too, and so does removing it.
+    b.ok_at(&pb, &["update", &id, "--valid-until", "2021-12-31"], &[]);
+    b.sync();
+    a.json_at(&pa, &["sync"]);
+    assert_eq!(a.get(&id).unwrap()["valid"]["until"], "2021-12-31");
+    a.ok_at(&pa, &["update", &id, "--valid-from", "", "--valid-until", ""], &[]);
+    a.sync();
+    b.json_at(&pb, &["sync"]);
+    assert!(b.get(&id).unwrap().get("valid").is_none());
+}

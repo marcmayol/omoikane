@@ -31,6 +31,7 @@
 //! | the provenance (commit, branch, session, trace) | `sources` (1.10.1, ids `omoikane-*`, rebuilt on every export) and exact in `omoikane.provenance` |
 //! | what it is based on (`evidence`, 1.13) | `omoikane.evidence` |
 //! | what to check when the review date arrives (1.14) | `omoikane.review_reason` |
+//! | when it holds in the world (`valid`, 1.20.5) | `omoikane.valid` (`{ from, until }`, days) |
 //! | the rest (id, key, pinned, dates, author, data) | `omoikane:` (one more key, which OKF says to keep) |
 //!
 //! What someone else's concept carries and Omoikane doesn't have (`sources`, `resource`, `generated`, the
@@ -629,6 +630,9 @@ fn render_concept(m: &Memory, concept_id: &str, project: &str, data: Option<&Val
     }
     if let Some(r) = &m.review_reason {
         o.insert(memory::REVIEW_REASON_KEY.into(), json!(r));
+    }
+    if let Some(v) = &m.valid {
+        o.insert(crate::validity::KEY.into(), json!(v));
     }
     for (k, v) in [("superseded_by", &rel.superseded_by), ("supersedes", &rel.supersedes), ("contradicts", &rel.contradicts)] {
         if !v.is_empty() {
@@ -1437,6 +1441,7 @@ fn to_entry(c: &Concept) -> Result<Entry> {
                 .and_then(|v| crate::evidence::clean(v).ok())
                 .unwrap_or_default(),
             review_reason: om.get(memory::REVIEW_REASON_KEY).and_then(Value::as_str).and_then(memory::clean_review_reason),
+            valid: om.get(crate::validity::KEY).and_then(|v| crate::validity::from_column(Some(&v.to_string()))),
             ..Default::default()
         },
         data,
@@ -1985,6 +1990,10 @@ fn import_one(db: &mut Connection, model: Option<&Model>, c: &Concept, destinati
     // And what to check when its review date arrives (1.14).
     if let Some(r) = &e.memory.review_reason {
         memory::set_review_reason(db, &id, r)?;
+    }
+    // And when it holds (1.20.5), as the bundle says it.
+    if let Some(v) = &e.memory.valid {
+        memory::set_validity(db, &id, Some(v.from.as_deref().unwrap_or("")), Some(v.until.as_deref().unwrap_or("")))?;
     }
     // The stamp only comes back if the text that was verified (`verified_sha`) is the one the memory has NOW,
     // already written (saving it may have covered a secret, or the memory it went to had another text).

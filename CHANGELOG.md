@@ -4,6 +4,20 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.20.5 (2026-12-05)
+
+### Validity in time: what held on day X
+A memory said when it was written, not when it was true. Now it can carry when it holds in the world: `valid_from` and `valid_until` (days `YYYY-MM-DD`, both included), in `remember` and `update` over MCP, `--valid-from` / `--valid-until` in the CLI and the "Valid from / until" fields when editing in the panel ([how it works](docs/memory-care.md#validity-in-time)). A memory without dates holds always, as before.
+- **Recall** stops offering as current what no longer holds or doesn't hold yet, on each message and in the preferences and pinned memories at session start. They are left out before the per-message cut, as on-hold ones since 1.19, so they never take a relevant memory's place. The recall line now says why each skipped memory stayed out: already shown in this session, on hold, or not valid today.
+- **`search`** still finds them, behind what holds today (×0.9, in `--explain` as "not valid today") and with a note ("no longer valid: it held until 2020-06-30"). With **`as_of`** (`--as-of` in the CLI) it returns only what held that day; its numbers count apart the ones that matched but held on other days (`X-Omoikane-Dropped-Other-Day` over HTTP).
+- **History, not duplicates**: two memories that held on days with none in common ("Ana runs the servers until June", "Luis from July") are no longer `duplicate_of` each other when saving, nor a pair in Review.
+- The **graph** fades the memories that don't hold on the time slider's day (today by default). The memory panel shows the dates and whether it holds.
+- Days are checked as real days: 2026-02-30 is refused.
+
+### Compatibility
+- Database schema (10), sync and exports are the same as in 1.20.1: the dates go in the memory's `extra`, which earlier versions keep and pass on untouched, so 1.20.5 and every earlier 1.x sync with each other. OKF bundles carry them as `omoikane.valid`; the Obsidian export as `valid_from` / `valid_until` properties.
+- MCP only adds optional fields (`valid_from`, `valid_until`, `as_of`) and a `valid` object in results that have dates. `search::SearchCounts` gains `dropped_by_other_day` (code that builds the struct by hand must add it).
+
 ## 1.20.1 (2026-12-04)
 
 ### The second brain's graph in 3D

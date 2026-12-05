@@ -46,6 +46,18 @@ Hay memorias que dejan de valer un día que ya se sabe: un token que caduca, una
 
 Desde la 1.14 la fecha va con su motivo: qué hay que mirar ese día («el plan de prueba caduca: mira si hay que pagarlo»). Por el MCP es obligatorio (`review_reason` en `remember` y en el `update` que pone una fecha nueva); por la CLI, `--review-reason`. Cuando llega la fecha, la memoria sale al empezar la sesión junto a las decisiones abiertas, con su motivo, y el agente te lo dice; también va en la nota del recall, en Revisar y en el panel de la memoria. Cambiar solo el motivo no crea versión nueva. Las memorias con fecha de antes de la 1.14 siguen avisando, sin motivo.
 
+## Vigencia en el tiempo
+
+Una memoria dice cuándo se escribió. Desde la 1.20.5 también puede decir cuándo **era verdad**: quién llevaba un proyecto desde cuándo, qué versión tuvo un servidor hasta cuándo, un precio que vale desde una fecha. Se da un extremo o los dos con `valid_from` y `valid_until` (días `AAAA-MM-DD`, los dos incluidos): en `remember` y `update` por el MCP, con `--valid-from` y `--valid-until` en la CLI, o en los campos «Vale desde / hasta» al editar en el panel. Una memoria sin fechas vale siempre, como antes.
+
+- **El recall** no ofrece como actual lo que ya no vale o aún no vale: ni en cada mensaje ni en las preferencias y memorias fijadas del inicio de sesión. Las aparta antes del recorte por mensaje, así que no le quitan el sitio a una memoria relevante, y la línea del recall las cuenta aparte («2 not valid today»).
+- **`search`** las sigue encontrando, detrás de lo que vale hoy (×0,9, se ve en `--explain`) y con una nota: «ya no vale: valió hasta el 2020-06-30», «aún no vale: desde el 2099-01-01».
+- **«Qué valía el día X»**: `search` con `as_of` (`omoi search … --as-of 2020-03-15`) devuelve solo lo que valía ese día, y las cifras dicen cuántas coincidían pero valían otros días.
+- **Historia, no duplicados**: «Ana lleva los servidores hasta junio» y «Luis lleva los servidores desde julio» valieron en días distintos. Al guardar la segunda, Omoikane no responde `duplicate_of`, y Revisar no las empareja como duplicadas.
+- En el **grafo**, las memorias que no valen el día de la barra de tiempo (hoy, si no la mueves) salen apagadas.
+
+Las fechas van en el `extra` de la memoria, así que el esquema no cambia: viajan con la sincronización, con los paquetes OKF (`omoikane.valid`) y con Obsidian (propiedades `valid_from` y `valid_until`), y una versión anterior las conserva sin tocarlas. Cambiar solo las fechas no crea versión nueva. La fecha de revisión (`review:AAAA-MM-DD`) es otra cosa: pide que alguien mire la memoria ese día; la vigencia dice cuándo era verdad.
+
 ## Una versión que la memoria aún no conoce
 
 La sesión que publica una versión no siempre actualiza la memoria que dice por qué versión va el proyecto, y la siguiente trabaja con la vieja. Desde la 1.20, al empezar la sesión en un repositorio git, Omoikane coge el tag de versión más nuevo (`v1.19.0` o `1.19.0`; los candidatos como `v1.20.0-rc1` no cuentan) y lo compara con la versión que dan en su título estas memorias:
