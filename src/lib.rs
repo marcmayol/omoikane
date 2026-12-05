@@ -44,6 +44,7 @@ pub mod tags;
 pub mod trades;
 pub mod tui;
 pub mod update;
+pub mod validity;
 pub mod vectors;
 pub mod verdicts;
 pub mod verified;

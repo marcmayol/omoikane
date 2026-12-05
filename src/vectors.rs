@@ -878,6 +878,10 @@ pub fn duplicates_among(db: &Connection, memories: &[&Memory], groups: &[Vec<usi
                 if i == j || !(counts(&i) || counts(&j)) || !seen.insert((i.min(j), i.max(j))) {
                     continue;
                 }
+                // Held on different days: history, not a duplicate (`validity::disjoint`).
+                if crate::validity::disjoint(memories[i].valid.as_ref(), memories[j].valid.as_ref()) {
+                    continue;
+                }
                 // The new one against the old one.
                 let (new, old) = if (memories[i].created_at.as_str(), memories[i].id.as_str()) >= (memories[j].created_at.as_str(), memories[j].id.as_str()) { (i, j) } else { (j, i) };
                 let covers = |from: usize, to: usize| per_memory[&from].weights.coverage(&per_memory[&to].tokens);

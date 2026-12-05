@@ -200,6 +200,12 @@ struct NewData {
     /// With a review:YYYY-MM-DD tag: what to check that day ("the API token expires").
     #[arg(long, value_name = "TEXT")]
     review_reason: Option<String>,
+    /// First day it holds in the world, YYYY-MM-DD (not when it was written).
+    #[arg(long, value_name = "YYYY-MM-DD")]
+    valid_from: Option<String>,
+    /// Last day it holds, YYYY-MM-DD: after it, recall stops offering it as current.
+    #[arg(long, value_name = "YYYY-MM-DD")]
+    valid_until: Option<String>,
 }
 
 #[derive(Args)]
@@ -216,6 +222,12 @@ struct UpdateData {
     /// What to check when its review date (tag review:YYYY-MM-DD) arrives (no new version).
     #[arg(long, value_name = "TEXT")]
     review_reason: Option<String>,
+    /// First day it holds in the world, YYYY-MM-DD ("" removes it; no new version).
+    #[arg(long, value_name = "YYYY-MM-DD")]
+    valid_from: Option<String>,
+    /// Last day it holds, YYYY-MM-DD: after it, recall stops offering it as current ("" removes it).
+    #[arg(long, value_name = "YYYY-MM-DD")]
+    valid_until: Option<String>,
 }
 
 #[derive(Args)]
@@ -337,6 +349,9 @@ enum Commands {
         /// Show why each result scored what it did: the words and meaning lanes and the adjustments after them.
         #[arg(long)]
         explain: bool,
+        /// Only what held on this day, YYYY-MM-DD (memories without validity dates count as holding).
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        as_of: Option<String>,
     },
     /// Show a whole memory (the start of the id is enough).
     Get {
@@ -1498,7 +1513,8 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             println!("{}", tr!("reindexed: {n} memories, {v} vectors", "reindexado: {n} memorias, {v} vectores"));
             Ok(())
         }
-        Commands::Remember { kind, title, content, paths, tags, pinned, global, space, trades, audience, source, force, allow_leaks, key, data: NewData { data, evidence, review_reason } } => {
+        Commands::Remember { kind, title, content, paths, tags, pinned, global, space, trades, audience, source, force, allow_leaks, key, data: NewData { data, evidence, review_reason, valid_from, valid_until } } => {
+            let valid = omoikane::validity::changed(None, valid_from.as_deref(), valid_until.as_deref())?;
             let content = content_of(content, &title, data.is_some())?;
             let evidence = omoikane::evidence::clean(evidence.iter().map(|e| omoikane::evidence::from_cli(e)).collect::<Result<Vec<_>>>()?)?;
             let data = data.as_deref().map(memory::data_from_text).transpose()?;
@@ -1536,6 +1552,8 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 } else {
                     vectors::duplicate(&db, model, &search_in, &title, &content)?
                 }
+                // The same thing in another period is history, not a duplicate (`validity::disjoint`).
+                .filter(|(existing, _)| !omoikane::validity::disjoint(valid.as_ref(), existing.valid.as_ref()))
             {
                 if c.json {
                     #[derive(serde::Serialize)]
@@ -1590,7 +1608,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 anyhow::bail!(tr!("--review-reason goes with a review date: add --tag review:YYYY-MM-DD too", "--review-reason va con una fecha de revisión: añade también --tag review:AAAA-MM-DD"));
             }
             let review_reason = review_reason.as_deref().and_then(memory::clean_review_reason);
-            let new_memory = NewMemory { project, space_id, kind: Some(kind), title, content, paths, tags, pinned, source, provenance, evidence, review_reason, ..Default::default() };
+            let new_memory = NewMemory { project, space_id, kind: Some(kind), title, content, paths, tags, pinned, source, provenance, evidence, review_reason, valid, ..Default::default() };
             if let Some(k) = key {
                 return remember_by_key(c, &mut db, &k, new_memory, data, model.as_ref(), &before);
             }
@@ -1629,16 +1647,14 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             }
             Ok(())
         }
-        Commands::Search { query, kind, tags, limit, all, project, space, explain } => {
+        Commands::Search { query, kind, tags, limit, all, project, space, explain, as_of } => {
             let (mut db, model) = open_with_model(c)?;
             let scope = requested_scope(c, &db, all, project.as_deref(), space.as_deref())?;
             let all = !matches!(scope, Scope::Project { .. });
             let o = SearchOptions { scope, kind, tags, limit };
-            let (res, counts) = if explain {
-                search::search_explained_counted(&mut db, &query.join(" "), &o, model.as_ref())?
-            } else {
-                search::search_counted(&mut db, &query.join(" "), &o, model.as_ref())?
-            };
+            let as_of = as_of.as_deref().map(|d| omoikane::validity::parse_day("--as-of", d)).transpose()?;
+            let (res, counts) = search::search_as_of_counted(&mut db, &query.join(" "), &o, model.as_ref(), as_of.as_deref(), explain)?;
+            let today = omoikane::validity::today(&db)?;
             if c.json {
                 // stdout stays the same JSON list; the numbers go to stderr.
                 let text = serde_json::to_string_pretty(&res)?;
@@ -1654,6 +1670,11 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 let one = listing_text(&r.memory, all);
                 print!("{one}");
                 text.push_str(&one);
+                if as_of.is_none()
+                    && let Some(n) = omoikane::validity::note(r.memory.valid.as_ref(), &today)
+                {
+                    println!("    ({n})");
+                }
                 if let Some(e) = &r.explain {
                     print_explain(e, r.score);
                 }
@@ -1684,7 +1705,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             }
             Ok(())
         }
-        Commands::Update(UpdateArgs { id, title, content, kind, paths, no_paths, tags, no_tags, pin, unpin, project, global, space, trades, no_trade, audience, allow_leaks, reason, replace, with, append, data: UpdateData { data, no_data, evidence, review_reason } }) => {
+        Commands::Update(UpdateArgs { id, title, content, kind, paths, no_paths, tags, no_tags, pin, unpin, project, global, space, trades, no_trade, audience, allow_leaks, reason, replace, with, append, data: UpdateData { data, no_data, evidence, review_reason, valid_from, valid_until } }) => {
             let evidence = omoikane::evidence::clean(evidence.iter().map(|e| omoikane::evidence::from_cli(e)).collect::<Result<Vec<_>>>()?)?;
             let data = if no_data { Some(None) } else { data.as_deref().map(memory::data_from_text).transpose()?.map(Some) };
             anyhow::ensure!(
@@ -1754,7 +1775,11 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 return Ok(());
             }
             // Only the data: no new version (like pinning it), and without `update`'s «nothing to change».
-            let data_only = (data.is_some() || !evidence.is_empty() || review_reason.is_some()) && no_changes(&changes);
+            let gives_validity = valid_from.is_some() || valid_until.is_some();
+            if gives_validity {
+                omoikane::validity::changed(memory::get(&db, &id)?.valid.as_ref(), valid_from.as_deref(), valid_until.as_deref())?;
+            }
+            let data_only = (data.is_some() || !evidence.is_empty() || review_reason.is_some() || gives_validity) && no_changes(&changes);
             let (mut m, changed) = if data_only {
                 (memory::get(&db, &id)?, Vec::new())
             } else {
@@ -1774,6 +1799,9 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 if memory::set_review_reason(&mut db, &m.id, r)? {
                     m = memory::get(&db, &m.id)?;
                 }
+            }
+            if gives_validity && memory::set_validity(&mut db, &m.id, valid_from.as_deref(), valid_until.as_deref())?.1 {
+                m = memory::get(&db, &m.id)?;
             }
             let _ = omoikane::review::refresh_for(&db, &before, std::slice::from_ref(&m.id));
             warn_redacted(&m);
@@ -3725,6 +3753,9 @@ fn counts_line(c: &search::SearchCounts) -> String {
     if c.dropped_by_threshold > 0 {
         s.push_str(&tr!("; {} just below the similarity threshold", "; {} justo por debajo del umbral de similitud", c.dropped_by_threshold));
     }
+    if c.dropped_by_other_day > 0 {
+        s.push_str(&tr!("; {} that didn't hold that day", "; {} que no valían ese día", c.dropped_by_other_day));
+    }
     s
 }
 
@@ -3782,6 +3813,9 @@ fn print_explain(e: &search::Explain, score: f64) {
     if a.on_hold != 1.0 {
         parts.push(tr!("on hold ×{}", "en espera ×{}", a.on_hold));
     }
+    if a.not_now != 1.0 {
+        parts.push(tr!("not valid today ×{}", "no vale hoy ×{}", a.not_now));
+    }
     parts.push(tr!("recency ×{:.3} ({:.0} days)", "recencia ×{:.3} ({:.0} días)", a.recency, a.age_days));
     println!("{PAD}{}", tr!("score    {} = {:.4}", "puntos   {} = {:.4}", parts.join(" × "), score));
 }
@@ -3819,6 +3853,9 @@ fn print_full(m: &Memory, applied: Option<(i64, Option<String>)>) {
             Some(r) => println!("{}", tr!("review     {f}: {r}", "revisar    {f}: {r}")),
             None => println!("{}", tr!("review     {f}", "revisar    {f}")),
         }
+    }
+    if let Some(v) = &m.valid {
+        println!("{}{}", tr!("valid      ", "vigencia   "), v.describe());
     }
     match &m.verified {
         Some(v) => println!("{}", tr!("verified   by {} ({})", "verificada por {} ({})", v.by, v.at)),
@@ -4537,6 +4574,8 @@ fn in_spanish(c: Command) -> Command {
             ("allow_leaks", "Con --trade: guardarla aunque el aviso de fugas marque algo que has comprobado que es un falso positivo (nunca deja pasar una ruta absoluta ni la URL de un repositorio)."),
             ("key", "Una clave fija (p. ej. kumi-perfil): crea o actualiza la única memoria con esa clave en su nivel (este proyecto, o el que digan --space, --trade o --global), sin buscar duplicadas."),
             ("data", "Datos estructurados para programas, en JSON: van con la memoria, fuera de la búsqueda y del recall."),
+            ("valid_from", "Primer día en que vale en el mundo, AAAA-MM-DD (no cuándo se escribió)."),
+            ("valid_until", "Último día en que vale, AAAA-MM-DD: después, el recall deja de darla por actual."),
         ]),
         ("search", "Busca en las memorias de este proyecto y en las globales.", &[
             ("query", "Lo que buscas, en lenguaje normal."),
@@ -4546,6 +4585,7 @@ fn in_spanish(c: Command) -> Command {
             ("all", "En todos los proyectos (de su espacio, si el proyecto está en uno)."),
             ("project", "En este proyecto: su carpeta, o su nombre o parte de él."),
             ("space", "En este espacio."),
+            ("as_of", "Solo lo que valía ese día, AAAA-MM-DD (las memorias sin fechas de vigencia cuentan como vigentes)."),
         ]),
         ("get", "Una memoria entera (basta con el principio del id).", &[
             ("id", "Id de la memoria (basta con el principio)."),
@@ -4576,6 +4616,8 @@ fn in_spanish(c: Command) -> Command {
             ("append", "Texto que se añade al final del contenido, tras una línea en blanco (un paso más en una receta)."),
             ("data", "Cambia sus datos estructurados por este JSON (fuera de la búsqueda y del recall)."),
             ("no_data", "Quita sus datos estructurados."),
+            ("valid_from", "Primer día en que vale, AAAA-MM-DD («» la quita; sin versión nueva)."),
+            ("valid_until", "Último día en que vale, AAAA-MM-DD: después, el recall deja de darla por actual («» la quita)."),
         ]),
         ("forget", "Olvida una memoria: va a la papelera con su historial (`omoi restore` la devuelve; se vacía a los 30 días).", &[
             ("id", "Id de la memoria (basta con el principio)."),

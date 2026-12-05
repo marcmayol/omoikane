@@ -359,7 +359,7 @@ fn search_counts_say_what_was_left_out() {
     let o = |limit, tags: &[&str]| SearchOptions { scope: Scope::All, kind: None, tags: tags.iter().map(|t| t.to_string()).collect(), limit };
     let (r, c) = search::search_counted(&mut db, "zafiro", &o(2, &[]), None).unwrap();
     assert_eq!(r.len(), 2);
-    assert_eq!(c, search::SearchCounts { tokens: 0, candidates_seen: 5, returned: 2, dropped_by_limit: 3, dropped_by_threshold: 0 });
+    assert_eq!(c, search::SearchCounts { tokens: 0, candidates_seen: 5, returned: 2, dropped_by_limit: 3, dropped_by_threshold: 0, dropped_by_other_day: 0 });
     assert_eq!(c.dropped(), 3);
     let (_, c) = search::search_counted(&mut db, "zafiro", &o(10, &[]), None).unwrap();
     assert_eq!((c.candidates_seen, c.returned, c.dropped()), (5, 5, 0));

@@ -17,8 +17,6 @@ Done in **1.18.0**: `omoi brain` opens your brain in the browser, with no Obsidi
 
 ## Next
 
-- **Validity in time** ("what held on day X"): a memory that was true from one date until another, so an agent can ask what applied back then. It gets measured on real memories before the schema changes. Its first half is done for the next version: `omoi diff` says which memories came in, changed or left between two days, from the history Omoikane already keeps.
-
 Ideas seen in other memory tools:
 
 - **The public benchmarks in the README**: the numbers on LongMemEval and LoCoMo are in [BENCHMARK.md](BENCHMARK.md) since 1.19.0; they go into the README once checked with the same embedder as the other tools.
@@ -49,6 +47,7 @@ Decided against, with the reason:
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.20.5 | 2026-12-05 | Validity in time: `valid_from` / `valid_until` on a memory, `search --as-of` for "what held on day X", recall that stops offering what no longer holds, and memories of different periods kept as history instead of duplicates |
 | 1.20.1 | 2026-12-04 | The second brain's graph in 3D: dragging turns the cloud, which only moves when you move it, and a button switches between 3D and the flat map |
 | 1.20.0 | 2026-12-04 | A warning at session start when the memory gives an older version of the project than its newest git tag |
 | 1.19.0 | 2026-12-04 | The numbers behind each search and recall (tokens, candidates, what was left out and why), `search --explain`, `omoi diff` between two dates, the recall no longer loses the third relevant memory, public benchmarks (LongMemEval, LoCoMo) in BENCHMARK.md, `cargo binstall omoikane` |

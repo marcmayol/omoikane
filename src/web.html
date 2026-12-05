@@ -175,6 +175,9 @@ button.chip:hover { border-color: var(--accent); }
 .edit .ebar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .edit .ro { width: auto; }
 .edit .ebar .hint { color: var(--faint); font-size: 12px; }
+.edit .evalid { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.edit .evalid label { display: flex; gap: 6px; align-items: center; }
+.edit .evalid input { background: var(--bg); color: var(--ink); border: 1px solid var(--line2); border-radius: 6px; padding: 4px 6px; font: 12.5px var(--mono); }
 .edit .ewarn { color: var(--gotcha); font-size: 13px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
 /* Diff */
@@ -425,6 +428,9 @@ const T = ES ? {
   forget: 'Olvidar', forgetSure: '¿Olvidarla para siempre?', yesForget: 'Sí, olvidar', cancel: 'Cancelar', lastChange: 'Último cambio', noHistory: 'Sin cambios anteriores.', loading: 'Cargando…',
   contra: { nav: 'Contradicciones', title: 'Contradicciones', sub: 'Dos memorias dicen cosas distintas y el agente no supo cuál vale. Mientras no elijas, la que está en espera no le llega sola al agente y sale más abajo al buscar. Lo que elijas queda guardado y viaja a tus otros equipos.', nothing: 'Ninguna contradicción: no hay nada que decidir.', contradicting: 'La que la contradice', onHold: 'En espera', onHoldT: 'Otra memoria la contradice y aún no has dicho cuál vale: el agente no la recibe solo. Decide en Contradicciones.', holds: 'Vale esta', bothHold: 'Valen las dos', why: 'Por qué (opcional)', oneDone: 'Hecho: la otra queda sustituida por esta. Si ya no sirve de nada, olvídala desde Revisar.', bothDone: 'Hecho: valen las dos y ya no se avisa.' },
   reviewOn: 'Revisar el', noReviewReason: 'sin motivo: mira si sigue valiendo',
+  validL: 'Vigencia', validFrom: 'Vale desde', validUntil: 'Vale hasta', validT: 'Cuándo es verdad en el mundo, no cuándo se escribió. Vacío: siempre. Lo que ya no vale no le llega solo al agente; al buscar sale, marcado.',
+  validDesc: (f, u) => f && u ? `desde el ${f} hasta el ${u}` : f ? `desde el ${f}` : `hasta el ${u}`,
+  validEnded: u => `ya no vale: valió hasta el ${u}`, validNotYet: f => `aún no vale: desde el ${f}`, validOrder: 'La fecha «Vale desde» es posterior a «Vale hasta».',
   done: 'Hecho', error: 'Error', synced: 'sincronizada', notSynced: 'sin sincronizar', syncFailing: 'la sincronización falla',
   whereTitle: 'Dónde se quedó cada cosa', whereSub: 'La última memoria <code>status</code> de cada proyecto: la misma que recibe el agente al empezar sesión.',
   memoriesN: n => `${n} memoria${n === 1 ? '' : 's'}`, withStatus: 'con estado', whereLeft: 'Dónde se quedó', noStatus: 'Sin memoria de estado todavía.', globalPath: 'vale para todos los proyectos',
@@ -451,7 +457,7 @@ const T = ES ? {
   graph: {
     nav: 'Grafo', title: 'Grafo de la memoria', kinds: 'Tipo', nodes: 'Nodos', hubs: { project: 'Proyectos', trade: 'Oficios', tag: 'Etiquetas', file: 'Ficheros', web: 'Webs y repos' },
     minimum: 'Etiquetas, ficheros y webs de al menos', minN: n => `${n} memoria${n === 1 ? '' : 's'}`, hideIsolated: 'Ocultar las que no se conectan',
-    time: 'En el tiempo', timeT: 'Muestra las memorias que ya existían ese día. Su texto es el de hoy: lo de antes está en el historial de cada una.', today: 'hoy', play: 'Ver cómo ha crecido', pause: 'Pausa', fit: 'Encajar',
+    time: 'En el tiempo', timeT: 'Muestra las memorias que ya existían ese día; las que ese día no estaban vigentes salen apagadas. Su texto es el de hoy: lo de antes está en el historial de cada una.', today: 'hoy', play: 'Ver cómo ha crecido', pause: 'Pausa', fit: 'Encajar',
     count: (m, n, e) => `${m} memoria${m === 1 ? '' : 's'} · ${n} nodos · ${e} líneas`, searchNote: q => `Solo lo que encuentra «${q}».`, empty: 'Nada que dibujar con estos filtros.',
     openInProject: 'Abrir en su proyecto', seeInMemories: 'Ver en Memorias', goToProject: 'Ir al proyecto', ofN: n => `${n} memoria${n === 1 ? '' : 's'}`,
     help: 'Arrastra para moverte y usa la rueda para acercarte. Un clic en un nodo enciende sus conexiones; doble clic en una memoria la abre.',
@@ -491,6 +497,9 @@ const T = ES ? {
   forget: 'Forget', forgetSure: 'Forget it for good?', yesForget: 'Yes, forget', cancel: 'Cancel', lastChange: 'Last change', noHistory: 'No earlier versions.', loading: 'Loading…',
   contra: { nav: 'Contradictions', title: 'Contradictions', sub: 'Two memories say different things and the agent could not tell which holds. Until you choose, the one on hold does not reach the agent by itself and ranks lower in search. What you choose is kept and travels to your other computers.', nothing: 'No contradictions: nothing to decide.', contradicting: 'The one that contradicts it', onHold: 'On hold', onHoldT: 'Another memory contradicts it and you have not said which holds: the agent does not get it by itself. Decide in Contradictions.', holds: 'This one holds', bothHold: 'Both hold', why: 'Why (optional)', oneDone: 'Done: the other one is now superseded by this one. If nothing in it is useful, forget it from Review.', bothDone: 'Done: both hold and there is no warning any more.' },
   reviewOn: 'Review on', noReviewReason: 'no reason: check it still holds',
+  validL: 'Valid', validFrom: 'Valid from', validUntil: 'Valid until', validT: 'When it is true in the world, not when it was written. Empty: always. What no longer holds does not reach the agent by itself; a search still finds it, marked.',
+  validDesc: (f, u) => f && u ? `from ${f} until ${u}` : f ? `from ${f}` : `until ${u}`,
+  validEnded: u => `no longer valid: it held until ${u}`, validNotYet: f => `not valid yet: from ${f}`, validOrder: 'The “Valid from” date is after “Valid until”.',
   done: 'Done', error: 'Error', synced: 'synced', notSynced: 'not synced', syncFailing: 'sync is failing',
   whereTitle: 'Where everything was left', whereSub: 'The latest <code>status</code> memory of each project: the same one the agent gets when a session starts.',
   memoriesN: n => `${n} memor${n === 1 ? 'y' : 'ies'}`, withStatus: 'with status', whereLeft: 'Where it was left', noStatus: 'No status memory yet.', globalPath: 'applies to every project',
@@ -517,7 +526,7 @@ const T = ES ? {
   graph: {
     nav: 'Graph', title: 'Memory graph', kinds: 'Kind', nodes: 'Nodes', hubs: { project: 'Projects', trade: 'Trades', tag: 'Tags', file: 'Files', web: 'Sites and repos' },
     minimum: 'Tags, files and sites with at least', minN: n => `${n} memor${n === 1 ? 'y' : 'ies'}`, hideIsolated: 'Hide the unconnected ones',
-    time: 'Over time', timeT: 'Shows the memories that already existed that day. Their text is today\'s: what it was before is in the history of each one.', today: 'today', play: 'Watch it grow', pause: 'Pause', fit: 'Fit',
+    time: 'Over time', timeT: 'Shows the memories that already existed that day; those not valid that day are faded. Their text is today\'s: what it was before is in the history of each one.', today: 'today', play: 'Watch it grow', pause: 'Pause', fit: 'Fit',
     count: (m, n, e) => `${m} memor${m === 1 ? 'y' : 'ies'} · ${n} nodes · ${e} lines`, searchNote: q => `Only what “${q}” finds.`, empty: 'Nothing to draw with these filters.',
     openInProject: 'Open in its project', seeInMemories: 'See in Memories', goToProject: 'Go to the project', ofN: n => `${n} memor${n === 1 ? 'y' : 'ies'}`,
     help: 'Drag to move around and use the wheel to zoom. Click a node to light up its connections; double-click a memory to open it.',
@@ -964,7 +973,7 @@ function rowHTML(e) {
   const m = e.m, k = eventKey(e), open = openKey === k;
   const st = m.tags.includes(STATUS_TAG) ? ` <span class="stl">status</span>` : '';
   return `<div class="row ${m.kind}${open ? ' open' : ''}" data-ev="${esc(k)}" data-id="${m.id}">
-    <div class="t">${m.pinned ? '◆ ' : ''}${esc(m.title)}${m.verified ? ' <span class="vf" title="' + esc(T.byWhom(m.verified.by, shortWhen(m.verified.at))) + '">✓</span>' : isInferred(m) ? ' <span class="inf" title="' + esc(T.inferred) + '">?</span>' : ''}${onHold.has(m.id) ? ' <span class="on-hold" title="' + esc(T.contra.onHoldT) + '">' + esc(T.contra.onHold) + '</span>' : ''}</div>
+    <div class="t">${m.pinned ? '◆ ' : ''}${esc(m.title)}${m.verified ? ' <span class="vf" title="' + esc(T.byWhom(m.verified.by, shortWhen(m.verified.at))) + '">✓</span>' : isInferred(m) ? ' <span class="inf" title="' + esc(T.inferred) + '">?</span>' : ''}${onHold.has(m.id) ? ' <span class="on-hold" title="' + esc(T.contra.onHoldT) + '">' + esc(T.contra.onHold) + '</span>' : ''}${validNote(m) ? ' <span class="on-hold" title="' + esc(T.validT) + '">' + esc(validNote(m)) + '</span>' : ''}</div>
     <div class="r">${scopePill(scopeOf(m))}<span class="what ${e.what.cls}">${esc(e.what.txt)} · ${esc(shortWhen(e.at))}</span></div>
     <div class="x">${open ? `<span class="kt ${m.kind}">${m.kind}</span>${st} · ${esc(T.recalled.toLowerCase())} ${esc(T.times(m.recall_count))}${m.tags.filter(t => t !== STATUS_TAG).map(t => ` <button class="chip" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}` : esc(excerpt(m.content)) + st}</div>
     ${open ? detailHTML(m, false) : ''}
@@ -994,6 +1003,10 @@ function goTo(id) {
 }
 // Based only on what an agent inferred (`evidence`): nobody said or tested it.
 const isInferred = m => !m.verified && (m.evidence || []).length > 0 && m.evidence.every(e => e.kind === 'inferred');
+// When it holds (1.20.5, `valid`): days YYYY-MM-DD, both ends included; no dates, always.
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const validOn = (m, day) => !m.valid || ((!m.valid.from || m.valid.from <= day) && (!m.valid.until || m.valid.until >= day));
+const validNote = (m, day = localDay()) => !m.valid || validOn(m, day) ? '' : m.valid.until && m.valid.until < day ? T.validEnded(m.valid.until) : T.validNotYet(m.valid.from);
 // A [[name]] leads where the server's links do (src/links.rs): to the memories with that tag
 // (compared without case, accents, `-` or spaces), or to an id or its beginning.
 const linkName = s => String(s).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[- ]/g, '_');
@@ -1013,26 +1026,29 @@ const draftKey = id => 'omoi-draft:' + id;
 function draftOf(id) { try { return JSON.parse(localStorage.getItem(draftKey(id)) || 'null'); } catch (e) { return null; } }
 function saveDraft(id, d) { try { localStorage.setItem(draftKey(id), JSON.stringify(d)); } catch (e) {} }
 function dropDraft(id) { try { localStorage.removeItem(draftKey(id)); } catch (e) {} }
-const draftChanged = (m, d) => !!d && (d.title !== m.title || d.content !== m.content);
+const vf = m => (m.valid && m.valid.from) || '', vu = m => (m.valid && m.valid.until) || '';
+const draftChanged = (m, d) => !!d && (d.title !== m.title || d.content !== m.content || (d.from ?? vf(m)) !== vf(m) || (d.until ?? vu(m)) !== vu(m));
 function editHTML(m) {
   const d = draftOf(m.id) || { title: m.title, content: m.content }, pv = editPreview.has(m.id);
+  const from = d.from ?? vf(m), until = d.until ?? vu(m);
   return `<div class="edit">
     <input type="text" data-a="etitle" aria-label="${esc(T.titleL)}" value="${esc(d.title)}" maxlength="300">
     <div class="ebar"><button class="ro" data-a="ewrite" aria-pressed="${!pv}">${esc(T.write)}</button><button class="ro" data-a="epreview" aria-pressed="${pv}">${esc(T.preview)}</button></div>
     <textarea data-a="etext" aria-label="${esc(T.edit)}"${pv ? ' hidden' : ''}>${esc(d.content)}</textarea>
     <div class="preview md"${pv ? '' : ' hidden'}>${pv ? md(d.content) : ''}</div>
+    <div class="evalid" title="${esc(T.validT)}"><label>${esc(T.validFrom)} <input type="date" data-a="efrom" value="${esc(from)}"></label><label>${esc(T.validUntil)} <input type="date" data-a="euntil" value="${esc(until)}"></label></div>
     <div class="ewarn" data-a="ewarn" hidden></div>
     <div class="ebar"><button class="btn pri" data-a="esave">${esc(T.save)}</button><span data-a="ecancel-box"><button class="btn" data-a="ecancel">${esc(T.cancel)}</button></span><span class="hint">${esc(T.editHint)}</span></div>
   </div>`;
 }
 function wireEdit(el, m, redraw) {
   const q = a => el.querySelector(`[data-a="${a}"]`);
-  const title = q('etitle'), text = q('etext'), preview = el.querySelector('.edit .preview');
+  const title = q('etitle'), text = q('etext'), preview = el.querySelector('.edit .preview'), from = q('efrom'), until = q('euntil');
   if (!title) return;
   const base = (draftOf(m.id) || {}).base || m.updated_at;
-  const current = () => ({ title: title.value, content: text.value, base });
+  const current = () => ({ title: title.value, content: text.value, from: from.value, until: until.value, base });
   const keep = () => saveDraft(m.id, current());
-  title.oninput = keep; text.oninput = keep;
+  title.oninput = keep; text.oninput = keep; from.oninput = keep; until.oninput = keep;
   const show = pv => {
     if (pv) editPreview.add(m.id); else editPreview.delete(m.id);
     text.hidden = pv; preview.hidden = !pv;
@@ -1045,6 +1061,7 @@ function wireEdit(el, m, redraw) {
   const save = async force => {
     const d = current(), warn = q('ewarn');
     if (!d.title.trim()) { warn.textContent = T.emptyTitle; warn.hidden = false; title.focus(); return; }
+    if (d.from && d.until && d.from > d.until) { warn.textContent = T.validOrder; warn.hidden = false; from.focus(); return; }
     const now = memories.find(x => x.id === m.id) || m;
     if (!draftChanged(now, d)) { close(); return; }
     // Someone (an agent, another tab, a sync) changed it after the edit began: say so before overwriting.
@@ -1055,6 +1072,8 @@ function wireEdit(el, m, redraw) {
     const args = { id: m.id, reason: 'edited from the web view' };
     if (d.title.trim() !== now.title) args.title = d.title.trim();
     if (d.content !== now.content) args.content = d.content;
+    if (d.from !== vf(now)) args.valid_from = d.from;
+    if (d.until !== vu(now)) args.valid_until = d.until;
     q('esave').disabled = true; q('esave').textContent = T.saving;
     try {
       await tool('update', args);
@@ -1094,6 +1113,7 @@ function detailHTML(m, vertical) {
         <span>${T.source}</span><b class="mono">${esc(m.source)}</b>
         ${m.provenance ? `<span>${T.writtenIn}</span><b class="mono">${[m.provenance.session ? 'session ' + esc(m.provenance.session) : '', m.provenance.commit ? 'commit ' + esc(m.provenance.commit.slice(0, 12)) + (m.provenance.branch ? ' (' + esc(m.provenance.branch) + ')' : '') : '', m.provenance.trace_id ? 'trace ' + esc(m.provenance.trace_id) + '/' + esc(m.provenance.span_id || '') : ''].filter(Boolean).join('<br>')}</b>` : ''}
         ${(m.evidence || []).length ? `<span>${T.basedOn}</span><b>${m.evidence.map(e => `<em class="evid">${esc(T.evidenceKinds[e.kind] || e.kind)}</em> · ${esc(e.detail)}${e.url ? ` <a href="${esc(e.url)}" target="_blank" rel="noopener noreferrer">↗</a>` : ''}`).join('<br>')}</b>` : ''}
+        ${m.valid ? `<span title="${esc(T.validT)}">${T.validL}</span><b>${esc(T.validDesc(m.valid.from, m.valid.until))}${validNote(m) ? ` · <em class="evid">${esc(validNote(m))}</em>` : ''}</b>` : ''}
         ${reviewDate(m) ? `<span>${T.reviewOn}</span><b>${esc(reviewDate(m))} · ${esc(m.review_reason || T.noReviewReason)}</b>` : ''}
         ${onHold.has(m.id) ? `<span>${T.contra.onHold}</span><b><a href="#/contradicciones">${esc(T.contra.onHoldT)}</a></b>` : ''}
         <span>${T.id}</span><b class="mono">${m.id}</b>
@@ -2138,11 +2158,13 @@ function graphDraw(g) {
     }
   }
   const labels = [];
+  // The slider's day (or today): what didn't hold that day (`valid`) is faded.
+  const day = graphOpts.until ? localDay(new Date(graphOpts.until)) : localDay();
   for (const n of order) {
     const [x, y, f] = n.p, r = graphSize(n, s, f);
     if (x < -40 || y < -40 || x > W + 40 || y > H + 40) continue;
-    const dim = near && !near.has(n.id);
-    ctx.globalAlpha = (dim ? 0.18 : 1) * (near && !dim ? 1 : fog(f));
+    const dim = near && !near.has(n.id), stale = n.m && !validOn(n.m, day);
+    ctx.globalAlpha = (dim ? 0.18 : 1) * (near && !dim ? 1 : fog(f)) * (stale ? 0.35 : 1);
     ctx.beginPath();
     if (n.type === 'trade') { ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath(); }
     else if (n.type === 'file') ctx.rect(x - r * 0.8, y - r * 0.8, r * 1.6, r * 1.6);

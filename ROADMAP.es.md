@@ -17,8 +17,6 @@ Hecho en la **1.18.0**: `omoi brain` abre tu cerebro en el navegador, sin Obsidi
 
 ## Lo siguiente
 
-- **Vigencia en el tiempo** («qué valía el día X»): una memoria que fue cierta desde una fecha hasta otra, para que un agente pueda preguntar qué se aplicaba entonces. Se mide con memorias reales antes de tocar el esquema. Su primera mitad está hecha para la próxima versión: `omoi diff` dice qué memorias entraron, cambiaron o salieron entre dos días, con el historial que Omoikane ya guarda.
-
 Ideas que vimos en otras herramientas de memoria:
 
 - **Los benchmarks públicos en el README**: los números de LongMemEval y LoCoMo están en [BENCHMARK.es.md](BENCHMARK.es.md) desde la 1.19.0; pasan al README cuando se comprueben con el mismo modelo de embeddings que las otras herramientas.
@@ -49,6 +47,7 @@ Decidido que no, con el motivo:
 
 | Versión | Fecha | Qué trajo |
 |---|---|---|
+| 1.20.5 | 2026-12-05 | Vigencia en el tiempo: `valid_from` / `valid_until` en una memoria, `search --as-of` para «qué valía el día X», un recall que deja de ofrecer lo que ya no vale, y las memorias de periodos distintos se guardan como historia y no como duplicadas |
 | 1.20.1 | 2026-12-04 | El grafo del segundo cerebro en 3D: arrastrar gira la nube y solo se mueve cuando la mueves tú; un botón pasa del 3D al mapa plano y vuelve |
 | 1.20.0 | 2026-12-04 | Un aviso al empezar la sesión cuando la memoria da una versión del proyecto más vieja que su etiqueta de git más nueva |
 | 1.19.0 | 2026-12-04 | Las cuentas de cada búsqueda y de cada recall (tokens, candidatas, lo que se quedó fuera y por qué), `search --explain`, `omoi diff` entre dos fechas, el recall ya no pierde la tercera memoria relevante, benchmarks públicos (LongMemEval, LoCoMo) en BENCHMARK.es.md, `cargo binstall omoikane` |

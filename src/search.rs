@@ -99,6 +99,8 @@ pub struct Adjustments {
     pub inferred: f64,
     /// Contradicted and waiting for the person to decide (`verdicts`).
     pub on_hold: f64,
+    /// Its validity dates (`validity`) say it doesn't hold today.
+    pub not_now: f64,
     /// 1 + 0.3 × 1 / (1 + age / 90 days).
     pub recency: f64,
     /// Days since it last changed.
@@ -124,7 +126,7 @@ impl Explain {
 
 /// The numbers behind a search: what it returns, what it looked at and what it left out, so the
 /// agent knows whether something stayed behind (`returned + dropped_by_limit + dropped_by_threshold
-/// == candidates_seen`). Counting them costs nothing: the search already has every candidate in hand.
+/// + dropped_by_other_day == candidates_seen`). Counting them costs nothing: the search already has every candidate in hand.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct SearchCounts {
     /// Rough tokens of what is handed back (`estimate_tokens` of the text the caller prints or sends).
@@ -141,6 +143,9 @@ pub struct SearchCounts {
     /// Brought only by meaning, and below the minimum similarity by less than `NEAR_MISS`. Farther
     /// ones don't count: the vector index always returns its nearest neighbours, related or not.
     pub dropped_by_threshold: usize,
+    /// Only with `as_of`: relevant, but its validity dates (`validity`) say it didn't hold that day.
+    #[serde(default)]
+    pub dropped_by_other_day: usize,
 }
 
 impl SearchCounts {
@@ -151,7 +156,7 @@ impl SearchCounts {
 
     /// How many stayed out, for whatever reason.
     pub fn dropped(&self) -> usize {
-        self.dropped_by_limit + self.dropped_by_threshold
+        self.dropped_by_limit + self.dropped_by_threshold + self.dropped_by_other_day
     }
 
     /// One line for the agent: «Search: 10 returned (~1240 tokens) of 23 candidates; left out: 12
@@ -164,6 +169,9 @@ impl SearchCounts {
         }
         if self.dropped_by_threshold > 0 {
             out.push(format!("{} just below the similarity threshold", self.dropped_by_threshold));
+        }
+        if self.dropped_by_other_day > 0 {
+            out.push(format!("{} that didn't hold that day", self.dropped_by_other_day));
         }
         if out.is_empty() {
             s.push_str("; nothing left out.");
@@ -427,6 +435,7 @@ fn search_base(
         returned: v.len(),
         dropped_by_limit: passed.saturating_sub(v.len()),
         dropped_by_threshold: near,
+        dropped_by_other_day: 0,
     };
     Ok((v, counts))
 }
@@ -694,10 +703,68 @@ fn with_gemma(
     Ok((v, near))
 }
 
+/// How many candidates `search_as_of` looks at before keeping those that held that day.
+const AS_OF_CANDIDATES: usize = 200;
+
+/// `search` keeping only what held on `day` (`YYYY-MM-DD`, see `validity`): "what held on day X".
+/// A memory without dates counts as holding. The not-holding-today penalty doesn't apply (the
+/// question is about that day), and only what is returned is recorded as recalled.
+pub fn search_as_of(db: &mut Connection, text: &str, o: &SearchOptions, model: Option<&Model>, day: &str) -> Result<Vec<SearchResult>> {
+    Ok(search_as_of_counted(db, text, o, model, Some(day), false)?.0)
+}
+
+/// The search behind `omoi search` and MCP `search`: with `day`, only what held that day
+/// (`search_as_of`); without it, `search_counted`. `explain` takes each score apart as
+/// `search_explained_counted`.
+pub fn search_as_of_counted(
+    db: &mut Connection,
+    text: &str,
+    o: &SearchOptions,
+    model: Option<&Model>,
+    day: Option<&str>,
+    explain: bool,
+) -> Result<(Vec<SearchResult>, SearchCounts)> {
+    let Some(day) = day else {
+        return search_base(db, text, o, model, vectors::SEARCH_SIMILARITY, FUSION, true, true, explain);
+    };
+    let wide = SearchOptions { limit: AS_OF_CANDIDATES.max(o.limit), ..o.clone() };
+    let (all, counts) = search_base(db, text, &wide, model, vectors::SEARCH_SIMILARITY, FUSION, false, true, explain)?;
+    let seen = all.len();
+    let today = crate::validity::today(db)?;
+    let mut v: Vec<SearchResult> = all
+        .into_iter()
+        .filter(|r| crate::validity::holds_on(r.memory.valid.as_ref(), day))
+        .map(|mut r| {
+            // The question is about that day: undo the not-holding-today penalty.
+            if !crate::validity::holds_on(r.memory.valid.as_ref(), &today) {
+                r.score /= crate::validity::NOT_NOW_FACTOR;
+                if let Some(a) = r.explain.as_mut().and_then(|e| e.adjustments.as_mut()) {
+                    a.not_now = 1.0;
+                }
+            }
+            r
+        })
+        .collect();
+    let other_days = seen - v.len();
+    v.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| b.memory.id.cmp(&a.memory.id)));
+    let held = v.len();
+    v.truncate(o.limit);
+    record_recalled(db, v.iter().map(|r| r.memory.id.as_str()), o.scope.project())?;
+    let counts = SearchCounts {
+        returned: v.len(),
+        dropped_by_limit: held - v.len() + counts.dropped_by_limit,
+        dropped_by_other_day: other_days,
+        ..counts
+    };
+    Ok((v, counts))
+}
+
 /// Recency, pinned and inferred, final order, limit and, if due, record them as recalled.
 fn rank(db: &mut Connection, mut results: Vec<SearchResult>, o: &SearchOptions, record: bool) -> Result<Vec<SearchResult>> {
     // The contradicted ones waiting for the person (`verdicts::on_hold`), quite a bit lower.
     let waiting = crate::verdicts::on_hold(db)?;
+    // What doesn't hold today (`validity`) still comes up, behind: it may be what was asked.
+    let today = crate::validity::today(db)?;
     let mut days = db.prepare("SELECT julianday('now') - julianday(?1)")?;
     for r in &mut results {
         let d: f64 = days.query_row([&r.memory.updated_at], |f| f.get(0)).unwrap_or(0.0);
@@ -707,11 +774,12 @@ fn rank(db: &mut Connection, mut results: Vec<SearchResult>, o: &SearchOptions, 
         // (`evidence`); one verified by a person not, even if it was inferred.
         let inferred = if r.memory.verified.is_none() && crate::evidence::only_inferred(&r.memory.evidence) { crate::evidence::INFERRED_FACTOR } else { 1.0 };
         let on_hold = if waiting.contains(&r.memory.id) { crate::verdicts::ON_HOLD_FACTOR } else { 1.0 };
+        let now = if crate::validity::holds_on(r.memory.valid.as_ref(), &today) { 1.0 } else { crate::validity::NOT_NOW_FACTOR };
         if let Some(e) = &mut r.explain {
             e.base = r.score;
-            e.adjustments = Some(Adjustments { pinned, inferred, on_hold, recency: 1.0 + RECENCY_BOOST * recency, age_days: d.max(0.0) });
+            e.adjustments = Some(Adjustments { pinned, inferred, on_hold, not_now: now, recency: 1.0 + RECENCY_BOOST * recency, age_days: d.max(0.0) });
         }
-        r.score *= pinned * inferred * on_hold * (1.0 + RECENCY_BOOST * recency);
+        r.score *= pinned * inferred * on_hold * now * (1.0 + RECENCY_BOOST * recency);
     }
     drop(days);
     results.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| b.memory.id.cmp(&a.memory.id)));
@@ -857,7 +925,7 @@ mod tests {
         assert_eq!(estimate_tokens("abcde"), 2);
         // Characters, not bytes: «ñ» counts once.
         assert_eq!(estimate_tokens("ññññ"), 1);
-        let c = SearchCounts { tokens: 0, candidates_seen: 23, returned: 10, dropped_by_limit: 12, dropped_by_threshold: 1 }.with_tokens(&"x".repeat(4000));
+        let c = SearchCounts { tokens: 0, candidates_seen: 23, returned: 10, dropped_by_limit: 12, dropped_by_threshold: 1, dropped_by_other_day: 0 }.with_tokens(&"x".repeat(4000));
         assert_eq!(c.tokens, 1000);
         assert_eq!(
             c.line(),

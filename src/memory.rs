@@ -110,6 +110,9 @@ pub struct Memory {
     /// What to check when its review date arrives (`review:YYYY-MM-DD`), in `memory.extra`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_reason: Option<String>,
+    /// When it holds in the world (`valid`, in `memory.extra`): from a day, until a day, or both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid: Option<crate::validity::Validity>,
     /// The verification removed by this call's text change (`update`). Not stored nor in
     /// the JSON: it is so the caller can say so.
     #[serde(skip)]
@@ -157,6 +160,8 @@ pub struct NewMemory {
     pub evidence: Vec<crate::evidence::Evidence>,
     /// What to check when its review date arrives: goes to `memory.extra`.
     pub review_reason: Option<String>,
+    /// When it holds (`validity`), already checked: goes to `memory.extra`.
+    pub valid: Option<crate::validity::Validity>,
 }
 
 /// Only what comes in `Some` changes.
@@ -374,9 +379,9 @@ fn fts_row_count(db: &Connection) -> Option<i64> {
 /// primary key: only evaluated for the rows returned (after the `LIMIT`). The last ones,
 /// the verification (`verified`) and the provenance (`provenance`) from `memory.extra` (or NULL): the
 /// `instr` avoids reading the JSON of those without it, which is almost all of them.
-pub(crate) const COLUMNS: &str = "m.id, COALESCE((SELECT path FROM project WHERE id = m.project_id), ''), m.kind, m.title, m.content, m.paths, m.tags, m.pinned, m.source, m.created_at, m.updated_at, m.recalled_at, m.recall_count, m.author, m.project_id, COALESCE((SELECT key FROM project WHERE id = m.project_id), ''), COALESCE((SELECT key FROM space WHERE id = COALESCE(m.space_id, (SELECT space_id FROM project WHERE id = m.project_id))), ''), CASE WHEN instr(m.extra, 'verified') > 0 AND json_valid(m.extra) AND NOT EXISTS (SELECT 1 FROM meta WHERE k = 'sello_ajeno:' || m.id AND v = json_extract(m.extra, '$.verified.by') || char(10) || json_extract(m.extra, '$.verified.at')) THEN json_extract(m.extra, '$.verified') END, CASE WHEN instr(m.extra, 'provenance') > 0 AND json_valid(m.extra) THEN json_extract(m.extra, '$.provenance') END, CASE WHEN instr(m.extra, 'evidence') > 0 AND json_valid(m.extra) THEN json_extract(m.extra, '$.evidence') END, CASE WHEN instr(m.extra, 'review_reason') > 0 AND json_valid(m.extra) THEN json_extract(m.extra, '$.review_reason') END";
+pub(crate) const COLUMNS: &str = "m.id, COALESCE((SELECT path FROM project WHERE id = m.project_id), ''), m.kind, m.title, m.content, m.paths, m.tags, m.pinned, m.source, m.created_at, m.updated_at, m.recalled_at, m.recall_count, m.author, m.project_id, COALESCE((SELECT key FROM project WHERE id = m.project_id), ''), COALESCE((SELECT key FROM space WHERE id = COALESCE(m.space_id, (SELECT space_id FROM project WHERE id = m.project_id))), ''), CASE WHEN instr(m.extra, 'verified') > 0 AND json_valid(m.extra) AND NOT EXISTS (SELECT 1 FROM meta WHERE k = 'sello_ajeno:' || m.id AND v = json_extract(m.extra, '$.verified.by') || char(10) || json_extract(m.extra, '$.verified.at')) THEN json_extract(m.extra, '$.verified') END, CASE WHEN instr(m.extra, 'provenance') > 0 AND json_valid(m.extra) THEN json_extract(m.extra, '$.provenance') END, CASE WHEN instr(m.extra, 'evidence') > 0 AND json_valid(m.extra) THEN json_extract(m.extra, '$.evidence') END, CASE WHEN instr(m.extra, 'review_reason') > 0 AND json_valid(m.extra) THEN json_extract(m.extra, '$.review_reason') END, CASE WHEN instr(m.extra, '\"valid\"') > 0 AND json_valid(m.extra) THEN json_extract(m.extra, '$.valid') END";
 /// How many columns there are: whatever is requested after `COLUMNS` starts at this index.
-pub(crate) const NCOL: usize = 21;
+pub(crate) const NCOL: usize = 22;
 
 pub(crate) fn from_row(f: &Row) -> rusqlite::Result<Memory> {
     let list = |i: usize| -> rusqlite::Result<Vec<String>> {
@@ -416,6 +421,7 @@ pub(crate) fn from_row(f: &Row) -> rusqlite::Result<Memory> {
         provenance,
         evidence: crate::evidence::from_column(f.get::<_, Option<String>>(19)?.as_deref()),
         review_reason: f.get::<_, Option<String>>(20)?.filter(|r| !r.trim().is_empty()),
+        valid: crate::validity::from_column(f.get::<_, Option<String>>(21)?.as_deref()),
         unverified: None,
     })
 }
@@ -1005,6 +1011,9 @@ fn insert_in(tx: &Transaction, id: &str, new: NewMemory, origin: Option<&Origin>
                     if let Some(r) = new.review_reason.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
                         extra.insert(REVIEW_REASON_KEY.into(), r.into());
                     }
+                    if let Some(v) = new.valid.as_ref().filter(|v| !v.is_empty()) {
+                        extra.insert(crate::validity::KEY.into(), serde_json::to_value(v)?);
+                    }
                     serde_json::Value::Object(extra).to_string()
                 }
             },
@@ -1542,6 +1551,7 @@ pub fn restore(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<M
         provenance: None,
         evidence: Vec::new(),
         review_reason: None,
+        valid: None,
     };
     // It comes back with its usual text: the content stamp is the one from when it was forgotten (the verdicts it
     // had still hold).
@@ -2105,6 +2115,30 @@ pub fn set_review_reason(db: &mut Connection, id: &str, reason: &str) -> Result<
     Ok(true)
 }
 
+/// Sets when memory `id` holds: each end is kept (`None`), set (a day) or removed (`Some("")`).
+/// Like the review reason, no new version (the text doesn't change), but `updated_at` moves (what it
+/// says about now does) and a new stamp so it travels. Returns the validity it is left with and
+/// whether it changed.
+pub fn set_validity(db: &mut Connection, id: &str, from: Option<&str>, until: Option<&str>) -> Result<(Option<crate::validity::Validity>, bool)> {
+    let id = resolve_id(db, id)?;
+    let tx = write_tx(db)?;
+    let extra: String = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [&id], |f| f.get(0))?;
+    let mut o: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&extra).unwrap_or_default();
+    let before = o.get(crate::validity::KEY).and_then(|v| crate::validity::from_column(Some(&v.to_string())));
+    let after = crate::validity::changed(before.as_ref(), from, until)?;
+    if after == before {
+        return Ok((after, false));
+    }
+    match &after {
+        Some(v) => o.insert(crate::validity::KEY.into(), serde_json::to_value(v)?),
+        None => o.remove(crate::validity::KEY),
+    };
+    let hlc = crate::clock::stamp_after(&tx, &hlc_of(&tx, &id)?)?;
+    tx.execute(&format!("UPDATE memory SET extra = ?2, hlc = ?3, updated_at = {NOW} WHERE id = ?1"), params![id, serde_json::to_string(&o)?, hlc])?;
+    tx.commit()?;
+    Ok((after, true))
+}
+
 /// Adds evidence (`evidence`) to memory `id`, with no new version and without changing `updated_at` (it doesn't
 /// change what it says, but what it is based on), but with a new stamp so it travels with sync.
 /// `false` if it already had all of it.
@@ -2176,10 +2210,12 @@ pub fn context(db: &Connection, scope: &Scope, limit: usize) -> Result<Vec<Memor
         Scope::All => "(m.project_id = 0 AND m.space_id IS NULL AND instr(m.tags, '\"trade:') = 0)".to_string(),
         a => a.sql(),
     };
-    // The condition, the same as that of the partial index `memory_always`, so it uses it.
+    // The condition, the same as that of the partial index `memory_always`, so it uses it. What doesn't
+    // hold today (`validity`) stays out: a preference that ended is no longer the user's.
+    let holds = crate::validity::HOLDS_TODAY_SQL;
     let mut q = db.prepare(&format!(
         "SELECT {COLUMNS} FROM memory m
-         WHERE {cond} AND (m.pinned = 1 OR m.kind = 'preference')
+         WHERE {cond} AND (m.pinned = 1 OR m.kind = 'preference') AND {holds}
          ORDER BY m.pinned DESC, m.updated_at DESC, m.id DESC LIMIT ?1"
     ))?;
     let v = q.query_map(params![limit as i64], from_row)?.collect::<rusqlite::Result<_>>()?;

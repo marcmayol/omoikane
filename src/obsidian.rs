@@ -356,6 +356,16 @@ fn render_note(
     if !m.author.is_empty() {
         s += &format!("author: {}\n", q(&m.author));
     }
+    // When it holds (1.20.5), as date properties Obsidian shows and sorts. Only on the way out: a vault
+    // is not where validity changes (`omoi update --valid-from/--valid-until`, the web view).
+    if let Some(v) = &m.valid {
+        if let Some(f) = &v.from {
+            s += &format!("valid_from: {f}\n");
+        }
+        if let Some(u) = &v.until {
+            s += &format!("valid_until: {u}\n");
+        }
+    }
     // No title as a heading: Obsidian already shows the file name, which is the title.
     s += &format!("created: {}\nupdated: {}\n---\n\n", q(&m.created_at), q(&m.updated_at));
 
