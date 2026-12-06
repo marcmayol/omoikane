@@ -150,8 +150,12 @@ pub fn allowed() -> bool {
 
 /// `OMOIKANE_SEMANTIC` rules; otherwise, what the user chose; and if nothing was chosen, the size: from
 /// `threshold()` memories in the database on, it is on.
-pub fn status(db: &rusqlite::Connection) -> Status {
-    let memories = crate::memory::count(db, &crate::memory::Scope::All).unwrap_or(0).max(0) as usize;
+///
+/// If the memories can't be counted the error comes back: a broken read is not an empty database
+/// (it would say «off, below the threshold» about a large one). [`status`] is the version for the
+/// paths that must carry on.
+pub fn try_status(db: &rusqlite::Connection) -> Result<Status> {
+    let memories = crate::memory::count(db, &crate::memory::Scope::All)?.max(0) as usize;
     let threshold = threshold();
     let (on, reason) = match std::env::var("OMOIKANE_SEMANTIC") {
         Ok(v) if !v.is_empty() => (v != "0", Reason::Env),
@@ -160,7 +164,25 @@ pub fn status(db: &rusqlite::Connection) -> Status {
             None => (memories >= threshold, Reason::Size),
         },
     };
-    Status { on, reason, memories, threshold }
+    Ok(Status { on, reason, memories, threshold })
+}
+
+/// [`try_status`] for search and recall, which carry on by words whatever happens: if the memories
+/// can't be counted, the environment and the person's choice still decide; with neither, it stays off
+/// for this call (words only), and `memories` is 0 because it is unknown, never because it was counted.
+/// What reports the state to a person (`omoi doctor`, `omoi model semantic`) uses `try_status`.
+pub fn status(db: &rusqlite::Connection) -> Status {
+    try_status(db).unwrap_or_else(|_| {
+        let threshold = threshold();
+        let (on, reason) = match std::env::var("OMOIKANE_SEMANTIC") {
+            Ok(v) if !v.is_empty() => (v != "0", Reason::Env),
+            _ => match preference() {
+                Some(p) => (p, Reason::Chosen),
+                None => (false, Reason::Size),
+            },
+        };
+        Status { on, reason, memories: 0, threshold }
+    })
 }
 
 /// Is the model used with this database? On (`status`) and installed.
@@ -920,16 +942,68 @@ fn new_token() -> Result<String> {
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
+/// The longest request line the service reads (texts to embed, a search): a client that sends an
+/// endless line gets the connection closed instead of filling the service's memory.
+const MAX_LINE: u64 = 1024 * 1024;
+/// How long the service waits for a request line before closing the connection.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// One request line of at most `MAX_LINE` bytes (`None` when the client closed). Error if longer.
+fn read_request_line(reader: &mut impl BufRead) -> Result<Option<String>> {
+    let mut buf = Vec::new();
+    let n = std::io::Read::take(&mut *reader, MAX_LINE + 1).read_until(b'\n', &mut buf)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    anyhow::ensure!(buf.len() as u64 <= MAX_LINE, "request over {} bytes", MAX_LINE);
+    Ok(Some(String::from_utf8(buf)?))
+}
+
+/// Just the token of a request: checked before anything else in it is read into memory.
+#[derive(Deserialize)]
+struct TokenOnly {
+    token: String,
+}
+
+/// The databases this service may open: the one that started it, the default one (`OMOIKANE_DB` or the
+/// one in Omoikane's folder) and any inside Omoikane's folder, never one a client names elsewhere (opening
+/// creates folders and migrates whatever file it is given). Set once when the service starts.
+fn served_dbs() -> &'static std::sync::OnceLock<(Vec<PathBuf>, Option<PathBuf>)> {
+    static S: std::sync::OnceLock<(Vec<PathBuf>, Option<PathBuf>)> = std::sync::OnceLock::new();
+    &S
+}
+
+/// Whether `requested` is one of the databases this service serves: an existing file that is one of
+/// `exact`, or inside `home` (all compared once resolved, so `..` or a link can't step out).
+fn db_allowed(requested: &std::path::Path, exact: &[PathBuf], home: Option<&std::path::Path>) -> bool {
+    let Ok(r) = requested.canonicalize() else { return false };
+    r.is_file() && (exact.iter().any(|e| e.canonicalize().is_ok_and(|e| e == r)) || home.and_then(|h| h.canonicalize().ok()).is_some_and(|h| r.starts_with(h)))
+}
+
+/// [`db_allowed`] with what the service was started with.
+fn serves(requested: &str) -> bool {
+    let (exact, home) = served_dbs().get_or_init(|| (vec![crate::db::default_path()], self::home()));
+    db_allowed(std::path::Path::new(requested), exact, home.as_deref())
+}
+
 fn handle(s: TcpStream, model: &Gemma, token: &str, model_name: &str, last_use: &AtomicU64) -> Result<()> {
     s.set_nodelay(true)?;
+    s.set_read_timeout(Some(READ_TIMEOUT))?;
     let mut reader = BufReader::new(&s);
-    let mut line = String::new();
-    while reader.read_line(&mut line)? > 0 {
+    while let Some(line) = read_request_line(&mut reader)? {
         last_use.store(now_secs(), Ordering::Relaxed);
-        let reply = match serde_json::from_str::<Request>(&line) {
-            Err(e) => serde_json::json!({ "error": e.to_string() }),
-            Ok(p) if p.token != token => serde_json::json!({ "error": "bad token" }),
+        // The token first, in constant time; only with the right one is the rest of the request parsed.
+        let authorized = match serde_json::from_str::<TokenOnly>(&line) {
+            Ok(t) => crate::http::same_secret(&t.token, token),
+            Err(_) => false,
+        };
+        let request = if authorized { serde_json::from_str::<Request>(&line).map_err(|e| e.to_string()) } else { Err("bad token".to_string()) };
+        let reply = match request {
+            Err(e) => serde_json::json!({ "error": e }),
             Ok(p) if p.ping => serde_json::json!({ "pid": std::process::id(), "modelo": model_name }),
+            Ok(p) if p.db.as_deref().is_some_and(|d| !serves(d)) || p.search.as_ref().is_some_and(|b| !serves(&b.db)) => {
+                serde_json::json!({ "error": "this service does not serve that database" })
+            }
             Ok(p) => {
                 // While serving, indexing waits (`yield_to_queries`).
                 ACTIVE_QUERIES.fetch_add(1, Ordering::Relaxed);
@@ -951,7 +1025,6 @@ fn handle(s: TcpStream, model: &Gemma, token: &str, model_name: &str, last_use: 
                     let mut out = r.to_string();
                     out.push('\n');
                     (&s).write_all(out.as_bytes())?;
-                    line.clear();
                     continue;
                 }
                 let kind = if p.kind.as_deref() == Some("documento") { TextKind::Document } else { TextKind::Query };
@@ -964,8 +1037,23 @@ fn handle(s: TcpStream, model: &Gemma, token: &str, model_name: &str, last_use: 
         let mut out = reply.to_string();
         out.push('\n');
         (&s).write_all(out.as_bytes())?;
-        line.clear();
     }
+    Ok(())
+}
+
+/// Writes a file only its owner can read (on Unix, mode 0600 from the moment it is created): the
+/// registry carries the service's token. On Windows the profile folder's permissions already keep other
+/// accounts out.
+fn write_private(path: &std::path::Path, data: &[u8]) -> Result<()> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(path)?;
+    f.write_all(data)?;
+    // A file left over from before with wider permissions keeps them through `open`: narrow it.
+    #[cfg(unix)]
+    std::fs::set_permissions(path, <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600))?;
     Ok(())
 }
 
@@ -995,9 +1083,10 @@ pub fn serve(db: Option<&std::path::Path>) -> Result<()> {
     };
     // First to a temp file and then rename: a reader never sees a half-written registry.
     let tmp = c.join(format!("{REGISTRY_FILE}.{}", me.pid));
-    std::fs::write(&tmp, serde_json::to_string(&me)?)?;
+    write_private(&tmp, serde_json::to_string(&me)?.as_bytes())?;
     std::fs::rename(&tmp, c.join(REGISTRY_FILE))?;
     let _ = std::fs::remove_file(c.join(STARTING_FILE));
+    let _ = served_dbs().set((db.map(|d| d.to_path_buf()).into_iter().chain([crate::db::default_path()]).collect(), home()));
     if let Some(d) = db {
         requested_dbs().lock().map(|mut b| b.insert(d.to_path_buf())).ok();
     }
@@ -1076,4 +1165,54 @@ pub fn serve(db: Option<&std::path::Path>) -> Result<()> {
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    /// 1.21: the service reads at most `MAX_LINE` per request; a longer line is an error (and the
+    /// connection closes) instead of growing without end.
+    #[test]
+    fn a_request_line_has_a_cap() {
+        let ok = format!("{}\n{}\n", "a".repeat(10), "b".repeat(5));
+        let mut r = std::io::BufReader::new(ok.as_bytes());
+        assert_eq!(super::read_request_line(&mut r).unwrap().as_deref(), Some("aaaaaaaaaa\n"));
+        assert_eq!(super::read_request_line(&mut r).unwrap().as_deref(), Some("bbbbb\n"));
+        assert_eq!(super::read_request_line(&mut r).unwrap(), None);
+        let long = "x".repeat(super::MAX_LINE as usize + 10);
+        let mut r = std::io::BufReader::new(long.as_bytes());
+        assert!(super::read_request_line(&mut r).is_err());
+    }
+
+    /// 1.21: the service only opens the databases it serves (the one that started it, the default one,
+    /// those in Omoikane's folder), never another path a client names: not one that doesn't exist
+    /// (opening would create it and its folders), not one elsewhere, not one that steps out with `..`.
+    #[test]
+    fn the_service_only_serves_its_own_databases() {
+        let dir = crate::common::TempDir::new("significado-bd");
+        let home = dir.join("home");
+        let other = dir.join("other");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        for f in [home.join("omoikane.db"), other.join("started.db"), other.join("elsewhere.db")] {
+            std::fs::write(f, b"").unwrap();
+        }
+        let exact: Vec<PathBuf> = vec![other.join("started.db")];
+        let allowed = |p: PathBuf| super::db_allowed(&p, &exact, Some(&home));
+        assert!(allowed(home.join("omoikane.db")));
+        assert!(allowed(other.join("started.db")));
+        assert!(!allowed(other.join("elsewhere.db")));
+        assert!(!allowed(home.join("new.db")), "one that doesn't exist is never created");
+        assert!(!allowed(home.join("..").join("other").join("elsewhere.db")));
+        assert!(!allowed(dir.join("x").join("y.db")));
+        assert!(!dir.join("x").exists());
+    }
+
+    /// Codex 2: a count that fails is not an empty database: `try_status` says so instead of «0 memories».
+    #[test]
+    fn a_failed_count_is_not_zero_memories() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        assert!(super::try_status(&db).is_err(), "no memory table: the count fails");
+    }
 }
