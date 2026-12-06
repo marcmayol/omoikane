@@ -4,10 +4,12 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
-## 1.22.0 (unreleased)
+## 1.22.0 (2026-12-06)
 
 ### Security
 - Review warns about a memory whose text is clean but whose history still holds something that looks like a secret: an earlier version, the reason of a change, or its data, review reason or evidence (`history_secret`, «Secrets in the history» in the web view). «Redact» now cleans all of those, data and evidence included. It is checked incrementally (only memories whose stamp changed since the last review), so the start of a session stays fast.
+- When «Redact» cleans only the history (the text was already clean), the memory gets a new stamp, so sync carries the clean history to your other machines too. Before, they kept the secret in their copy of the history.
+- `omoi doctor` counts the memories with a secret left only in the history too.
 
 ### Other agents
 - Codex: `omoi setup codex` registers a `PreToolUse` hook for `apply_patch` (5 s timeout). Before a patch, the memories of the files it updates, adds, deletes or moves come in, as Read/Edit/Write bring them in Claude Code: at most 3 per file and 6 per patch, once per session. Shell commands are left out because they don't say which files they read. An existing `hooks.json` gets the hook with `omoi setup codex` or when 1.22 installs; approve it once with `/hooks`.
@@ -18,6 +20,10 @@ How it works is in [docs/](docs/).
 
 ### Development
 - The CI runs the Claude Code plugin's checks on every push and pull request: a new `plugin` job installs the Claude Code CLI at a pinned version (2.1.337) and runs `claude plugin validate --strict .` and `claude plugin test .` (the `hooks/*.test.ts` tests). Neither needs a login, so the job has no secrets.
+
+### Compatibility
+- Database schema (10) unchanged; sync lines and `omoi export` unchanged, so 1.22 and every earlier 1.x sync with each other.
+- `omoi setup codex` adds a `PreToolUse` entry to `~/.codex/hooks.json` (approve it once with `/hooks`); `omoi setup copilot` adds Omoikane's variables to its server's `env`; `omoi setup gemini` adds Omoikane's names to `security.environmentVariableRedaction.allowed`. Nothing else in those files changes.
 
 ## 1.21.0 (2026-12-06)
 

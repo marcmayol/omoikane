@@ -3988,9 +3988,11 @@ fn doctor(c: &Common) -> Result<()> {
             None if omoikane::backup::backups_to_keep() == 0 => println!("{}", tr!("backups    off (OMOIKANE_BACKUPS=0)", "copias     apagadas (OMOIKANE_BACKUPS=0)")),
             None => println!("{}", tr!("backups    none yet (the first one happens at the next session start)", "copias     todavía ninguna (la primera, al empezar la próxima sesión)")),
         }
+        // In the text, or only in the history (earlier versions, change reasons, data): Redact cleans both.
+        let in_history = omoikane::review::history_secrets(&base)?;
         let with_secret = memory::recent(&base, &Scope::All, None, usize::MAX >> 1)?
             .iter()
-            .filter(|m| !omoikane::review::secrets_of(m).is_empty())
+            .filter(|m| !omoikane::review::secrets_of(m).is_empty() || in_history.contains_key(&m.id))
             .count();
         let redaction = if omoikane::secrets::enabled() {
             tr!("on", "activa")

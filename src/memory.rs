@@ -1430,6 +1430,10 @@ pub fn redact(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<Me
         q.query_map([&id], |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?, f.get(3)?)))?.collect::<rusqlite::Result<_>>()?
     };
     let old_kinds = found.len();
+    // Whether the memory already has a new stamp (the live text changed); otherwise a history cleaned
+    // here needs one, or sync never carries the clean history to the other machines.
+    let mut stamped = old_kinds > 0;
+    let mut history_changed = false;
     for (version, v_title, v_content, v_reason) in versions {
         let (t, ft) = crate::secrets::redact(&v_title);
         let (c, fc) = crate::secrets::redact(&v_content);
@@ -1442,6 +1446,7 @@ pub fn redact(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<Me
         };
         if !ft.is_empty() || !fc.is_empty() || !fr.is_empty() {
             tx.execute("UPDATE memory_version SET title = ?3, content = ?4, reason = ?5 WHERE memory_id = ?1 AND version = ?2", params![id, version, t, c, reason])?;
+            history_changed = true;
             // Only what was in the history alone counts as found there: the live secret is already counted.
             if old_kinds == 0 {
                 found.extend(ft.iter().chain(&fc).chain(&fr).map(|h| h.kind));
@@ -1456,10 +1461,15 @@ pub fn redact(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<Me
         if !fe.is_empty() {
             let hlc = crate::clock::stamp_after(&tx, &hlc_of(&tx, &id)?)?;
             tx.execute("UPDATE memory SET extra = ?2, hlc = ?3 WHERE id = ?1", params![id, serde_json::to_string(&o)?, hlc])?;
+            stamped = true;
             if old_kinds == 0 {
                 found.extend(fe.iter().map(|(_, k)| *k));
             }
         }
+    }
+    if history_changed && !stamped {
+        let hlc = crate::clock::stamp_after(&tx, &hlc_of(&tx, &id)?)?;
+        tx.execute("UPDATE memory SET hlc = ?2 WHERE id = ?1", params![id, hlc])?;
     }
     // Nothing is left in its history: the warning goes away now, even if nothing the review fingerprint
     // looks at changed (a secret only in an earlier version).

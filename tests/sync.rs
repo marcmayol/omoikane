@@ -3491,6 +3491,35 @@ fn a_redaction_reaches_the_other_machines_history() {
     assert!(in_history("content LIKE '%[redacted:%'") > 0, "the history is still there, redacted");
 }
 
+/// 1.22: a secret left only in the history (the live text was already rewritten without it) is cleaned on
+/// the other machines too: redacting it gives the memory a new stamp, or sync would never send it again.
+#[test]
+fn a_redaction_of_the_history_alone_reaches_the_other_machines() {
+    let p = Fixture::new("redactar-historial");
+    let a = p.machine("pc-a");
+    let no_redact = [("OMOIKANE_REDACT", "0")];
+    let secret = "ghp_Q1w2E3r4T5y6U7i8O9p0A1s2D3f4G5h6J7k8";
+    let text = format!("Use token {secret} on the build box");
+    let out = a.ok_at(&a.dir, &["--json", "remember", "-k", "fact", "-t", "Build box token note", "--global", &text], &no_redact);
+    let id = serde_json::from_str::<serde_json::Value>(&out).unwrap()["id"].as_str().unwrap().to_string();
+    a.ok_at(&a.dir, &["update", &id, "--content", "The build box token lives in the password manager"], &no_redact);
+    a.ok_at(&a.dir, &["sync", "init", &p.url(), "--yes"], &no_redact);
+    let b = p.machine("pc-b");
+    b.ok(&["sync", "join", a.ok(&["sync", "code"]).trim(), "--yes"]);
+    let in_history = |what: &str| -> i64 {
+        open_db(&b).query_row(&format!("SELECT count(*) FROM memory_version WHERE memory_id = ?1 AND {what}"), [&id], |f| f.get(0)).unwrap()
+    };
+    assert!(in_history("content LIKE '%ghp_%'") > 0, "B received the history in clear");
+    {
+        let mut db = omoikane::db::open(&a.dir.join("o.db")).unwrap();
+        let m = omoikane::memory::redact(&mut db, &id, None).unwrap();
+        assert!(!m.redacted.is_empty(), "the history held a secret");
+    }
+    a.sync();
+    b.sync();
+    assert_eq!(in_history("(content LIKE '%ghp_%' OR title LIKE '%ghp_%')"), 0, "nothing of the secret is left in B's history");
+}
+
 /// A join code is someone else's text: a URL with git's `ext::` transport never runs its command, even
 /// if the user's git configuration allows that transport.
 #[test]
