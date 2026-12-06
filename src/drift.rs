@@ -180,14 +180,20 @@ type Saved = HashMap<String, (String, String)>;
 /// From the diary, per file: (session, last moment, ids saved in it).
 type ByFile = HashMap<String, Vec<(String, String, Vec<String>)>>;
 
+/// Configuration that read-only queries in the user's repositories pass to git, so a repository's own
+/// `.git/config` can't make them run a program: `log.showSignature` runs `gpg.program` for every signed
+/// commit, and `core.fsmonitor` names a program too. They run in the background, with nobody watching.
+pub(crate) const READ_ONLY_GIT: [&str; 4] = ["-c", "log.showSignature=false", "-c", "core.fsmonitor=false"];
+
 /// The changes of `rel` (paths relative to the repository, with `/`) since `since` (seconds), by comparable
 /// path. `None` if git is not there or fails: then those files are looked at as if they were not in git.
 fn git_log(repo: &Path, since: i64, rel: &[String]) -> Option<Log> {
     let mut c = std::process::Command::new("git");
     // One day of margin in `--since` (which interprets dates its own way); the exact cut comes later.
-    c.args(["-c", "core.quotepath=off", "-C"])
+    c.args(READ_ONLY_GIT)
+        .args(["-c", "core.quotepath=off", "-C"])
         .arg(repo)
-        .args(["log", "--no-renames", "--no-merges", "--format=%x00%H %ct", "--numstat"])
+        .args(["log", "--no-show-signature", "--no-renames", "--no-merges", "--format=%x00%H %ct", "--numstat"])
         .arg(format!("--since={}", since - 86400))
         .arg("--");
     let magic = if cfg!(any(windows, target_os = "macos")) { ":(literal,icase)" } else { ":(literal)" };
@@ -635,7 +641,7 @@ fn sessions(db: &Connection) -> Result<ByFile> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -729,5 +735,62 @@ mod tests {
     fn dates_in_seconds() {
         assert_eq!(seconds("1970-01-02T00:00:00Z"), Some(86400));
         assert_eq!(seconds("2026-10-30T18:45:00.570Z").unwrap() - seconds("2026-10-30T12:45:00Z").unwrap(), 6 * 3600);
+    }
+
+    /// A repository whose `.git/config` asks git to check signatures with a program of its own, and one
+    /// commit carrying a `gpgsig` header. Returns the file that program writes to when it runs.
+    pub(crate) fn repo_that_runs_a_program(t: &crate::common::TempDir) -> (std::path::PathBuf, std::path::PathBuf) {
+        let repo = t.join("repo");
+        let marker = t.join("marker");
+        let program = t.join("fake-gpg.sh");
+        std::fs::create_dir_all(&repo).unwrap();
+        // Git for Windows also runs a `#!` script as a program.
+        std::fs::write(&program, format!("#!/bin/sh\necho ran >> '{}'\nexit 1\n", marker.to_string_lossy().replace('\\', "/"))).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let git = |args: &[&str], stdin: Option<&str>| -> String {
+            use std::io::Write;
+            let mut c = std::process::Command::new("git");
+            c.arg("-C").arg(&repo).args(args).stdout(std::process::Stdio::piped()).stdin(std::process::Stdio::piped());
+            let mut child = c.spawn().unwrap();
+            if let Some(i) = stdin {
+                child.stdin.take().unwrap().write_all(i.as_bytes()).unwrap();
+            }
+            drop(child.stdin.take());
+            let o = child.wait_with_output().unwrap();
+            assert!(o.status.success(), "git {args:?}");
+            String::from_utf8_lossy(&o.stdout).trim().to_string()
+        };
+        git(&["init", "-q"], None);
+        std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+        git(&["add", "a.txt"], None);
+        let tree = git(&["write-tree"], None);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let commit = format!(
+            "tree {tree}\nauthor x <x@x> {now} +0000\ncommitter x <x@x> {now} +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n\nsigned\n"
+        );
+        let id = git(&["hash-object", "-t", "commit", "-w", "--stdin"], Some(&commit));
+        git(&["update-ref", "HEAD", &id], None);
+        git(&["config", "gpg.program", &program.to_string_lossy().replace('\\', "/")], None);
+        git(&["config", "log.showSignature", "true"], None);
+        // The fixture works: a plain `git log` runs the program.
+        git(&["log", "--format=%H"], None);
+        assert!(marker.exists(), "the fixture's program did not run with a plain git log");
+        std::fs::remove_file(&marker).unwrap();
+        (repo, marker)
+    }
+
+    /// 1.21 (C10): the background drift query ran the program a repository's config names.
+    #[test]
+    fn git_log_runs_no_program_from_the_repository_config() {
+        let t = crate::common::TempDir::new("drift-gpg");
+        let (repo, marker) = repo_that_runs_a_program(&t);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let log = git_log(&repo, now - 3600, &["a.txt".to_string()]).expect("git log");
+        assert!(!log.is_empty(), "the commit is read");
+        assert!(!marker.exists(), "git log ran the repository's gpg.program");
     }
 }

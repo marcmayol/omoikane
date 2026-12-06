@@ -100,14 +100,28 @@ enum Shell {
     Unknown,
 }
 
-/// The binary at the start of a hook command. Without spaces, as is: valid in any shell.
-/// With spaces it has to be quoted, and in PowerShell a quoted string followed by
-/// arguments isn't run: it needs the `&` operator in front (which isn't valid in bash).
+/// `s` as one word for a POSIX shell: in single quotes, which expand nothing.
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// `s` run as a program by PowerShell: a literal string (single quotes expand nothing) after the
+/// call operator `&`, without which a quoted path followed by arguments isn't run.
+fn ps_call(s: &str) -> String {
+    format!("& '{}'", s.replace('\'', "''"))
+}
+
+/// The binary at the start of a hook command, always quoted for the shell that runs it: PowerShell
+/// on Windows for the agents that document it, `sh` on the others. A Windows agent whose shell isn't
+/// documented (Cursor, Kiro, Antigravity) gets the path as is when it holds nothing a shell reads
+/// (valid in cmd, PowerShell and bash alike), or in double quotes otherwise.
 fn command_prefix(omoi: &str, shell: Shell) -> String {
-    if !omoi.contains(' ') {
+    if !cfg!(windows) {
+        sh_quote(omoi)
+    } else if shell == Shell::Powershell {
+        ps_call(omoi)
+    } else if omoi.bytes().all(|b| b.is_ascii_alphanumeric() || b"/\\:._-".contains(&b)) {
         omoi.to_string()
-    } else if cfg!(windows) && shell == Shell::Powershell {
-        format!("& \"{omoi}\"")
     } else {
         format!("\"{omoi}\"")
     }
@@ -115,7 +129,32 @@ fn command_prefix(omoi: &str, shell: Shell) -> String {
 
 /// For a field only PowerShell uses (Copilot has one for bash and another for PowerShell).
 fn powershell_prefix(omoi: &str) -> String {
-    if omoi.contains(' ') { format!("& \"{omoi}\"") } else { omoi.to_string() }
+    ps_call(omoi)
+}
+
+/// Whether a hook's command line runs `omoi … recall`: its program (the first word, unquoted, after
+/// PowerShell's `&`) is an `omoi` binary and `recall` is one of its arguments. Text that merely
+/// mentions both words (another tool's command, a matcher, a comment) is not Omoikane's hook.
+fn runs_omoi_recall(command: &str) -> bool {
+    let c = command.trim_start();
+    let c = c.strip_prefix('&').map(str::trim_start).unwrap_or(c);
+    let (program, rest) = match c.chars().next() {
+        Some(q @ ('"' | '\'')) => match c[1..].find(q) {
+            Some(end) => (&c[1..1 + end], &c[2 + end..]),
+            None => return false,
+        },
+        _ => c.split_at(c.find(char::is_whitespace).unwrap_or(c.len())),
+    };
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
+    (name == "omoi" || name == "omoi.exe") && rest.split_whitespace().next() == Some("recall")
+}
+
+/// Whether a Claude-style hook entry (`{matcher?, hooks:[{type, command}]}`) holds a command hook that
+/// runs `omoi … recall`.
+fn is_recall_entry(entry: &Value) -> bool {
+    entry["hooks"]
+        .as_array()
+        .is_some_and(|hs| hs.iter().any(|h| h["type"] == "command" && h["command"].as_str().is_some_and(runs_omoi_recall)))
 }
 
 fn read_json(f: &Path) -> Result<Value> {
@@ -150,7 +189,7 @@ fn claude_style_hook(root: &mut Value, event: &str, matcher: Option<&str>, comma
     let hooks = object_at(root, "hooks")?;
     let list = hooks.entry(event).or_insert_with(|| json!([]));
     let Some(list) = list.as_array_mut() else { bail!("hooks.{event} isn't a list") };
-    if list.iter().any(|e| e.to_string().contains("recall") && e.to_string().contains("omoi")) {
+    if list.iter().any(is_recall_entry) {
         return Ok(false);
     }
     let mut entry = json!({ "hooks": [{ "type": "command", "command": command }] });
@@ -257,7 +296,7 @@ pub fn plan(agent: &str) -> Result<Vec<FileChange>> {
                 ] {
                     let list = hooks.entry(event).or_insert_with(|| json!([]));
                     let Some(list) = list.as_array_mut() else { bail!("hooks.{event} isn't a list") };
-                    if !list.iter().any(|e| e.to_string().contains("recall")) {
+                    if !list.iter().any(|e| e["command"].as_str().is_some_and(runs_omoi_recall)) {
                         list.push(json!({ "command": command }));
                         changed = true;
                     }
@@ -345,7 +384,7 @@ pub fn plan(agent: &str) -> Result<Vec<FileChange>> {
             let hook = |args: &str| {
                 json!([{
                     "type": "command",
-                    "bash": format!("{} {args}", command_prefix(&omoi, Shell::Unknown)),
+                    "bash": format!("{} {args}", sh_quote(&omoi)),
                     "powershell": format!("{} {args}", powershell_prefix(&omoi)),
                     "timeoutSec": 30,
                 }])
@@ -492,8 +531,7 @@ fn mcp_toml(v: &mut Vec<FileChange>, toml: PathBuf, omoi: &str) -> Result<()> {
     let current = if toml.exists() { std::fs::read_to_string(&toml)? } else { String::new() };
     // Also if it's already there as an inline table (`omoikane = {…}` inside `[mcp_servers]`):
     // repeating it would leave the file unreadable.
-    let already = current.contains("[mcp_servers.omoikane]") || current.lines().any(|l| l.trim_start().starts_with("omoikane") && l.contains('='));
-    if !already {
+    if !toml_has_server(&current) {
         let sep = if current.is_empty() || current.ends_with('\n') { "" } else { "\n" };
         let content = format!("{current}{sep}\n[mcp_servers.omoikane]\ncommand = {}\nargs = [\"mcp\"]\n", toml_string(omoi));
         v.push(FileChange { file: toml, what: tr!("MCP server", "servidor MCP"), content, delete: false });
@@ -501,6 +539,44 @@ fn mcp_toml(v: &mut Vec<FileChange>, toml: PathBuf, omoi: &str) -> Result<()> {
         v.push(FileChange { file: toml, what: tr!("MCP server (its omoi no longer exists)", "servidor MCP (su omoi ya no existe)"), content, delete: false });
     }
     Ok(())
+}
+
+/// Whether a `config.toml` already defines the `omoikane` MCP server: the table
+/// `[mcp_servers.omoikane]` (or a subtable of it), the key `omoikane` inside `[mcp_servers]`, or the dotted
+/// key `mcp_servers.omoikane` before any table. A key named `omoikane` in any other table isn't it.
+fn toml_has_server(toml: &str) -> bool {
+    // The name with its optional quotes, as TOML allows (`"omoikane"`, `'omoikane'`).
+    let is_name = |k: &str| matches!(k.trim(), "omoikane" | "\"omoikane\"" | "'omoikane'");
+    let key_of = |line: &str| line.split_once('=').map(|(k, _)| k.trim().to_string());
+    let mut table: Option<String> = None;
+    for line in toml.lines() {
+        let t = line.trim();
+        if t.starts_with('#') || t.is_empty() {
+            continue;
+        }
+        if let Some(h) = t.strip_prefix('[') {
+            let h = h.trim_start_matches('[');
+            let name = h.split(']').next().unwrap_or("").trim();
+            let parts: Vec<&str> = name.split('.').map(str::trim).collect();
+            if parts.len() >= 2 && parts[0] == "mcp_servers" && is_name(parts[1]) {
+                return true;
+            }
+            table = Some(parts.join("."));
+            continue;
+        }
+        let Some(key) = key_of(t) else { continue };
+        let parts: Vec<&str> = key.split('.').map(str::trim).collect();
+        let found = match table.as_deref() {
+            // Before any table: `mcp_servers.omoikane = {…}` or `mcp_servers.omoikane.command = …`.
+            None => parts.len() >= 2 && parts[0] == "mcp_servers" && is_name(parts[1]),
+            Some("mcp_servers") => is_name(parts[0]),
+            Some(_) => false,
+        };
+        if found {
+            return true;
+        }
+    }
+    false
 }
 
 /// The `config.toml` with the `command` of `[mcp_servers.omoikane]` pointing to `omoi`, if the one
@@ -653,20 +729,38 @@ fn toml_string(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+/// Where the OpenCode plugin leaves a session's conversation for `omoi recall --session-end`: a folder
+/// of the user's own under Omoikane's (not the shared temporary folder), or `None` without one.
+fn opencode_transcripts() -> Option<PathBuf> {
+    crate::environment::home().map(|h| h.join("opencode-transcripts"))
+}
+
 /// OpenCode plugin: with each prompt, `omoi recall` with the user's text; whatever it returns goes
 /// into that turn's system prompt (`experimental.chat.system.transform`). Tested with
 /// OpenCode 1.19.5: adding it as a new part of the message makes the server fail (its part ids
 /// have their own format) and changing the text in `chat.message` no longer reaches the model.
 fn opencode_plugin(omoi: &str) -> String {
+    let js = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
+    let folder = opencode_transcripts().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+    let (omoi, folder) = (js(omoi), js(&folder));
     format!(
         r#"// Omoikane: automatic recall in OpenCode. Created by `omoi setup opencode`; delete it to remove it.
-const OMOI = {omoi:?}
+import {{ chmod, mkdir, mkdtemp, rm, writeFile }} from "node:fs/promises"
+import {{ tmpdir }} from "node:os"
+import {{ join }} from "node:path"
+
+const OMOI = {omoi}
+// The user's own folder for the conversation while `omoi` reads it (private, 0700); without it, a
+// private folder of the system's temporary one.
+const TRANSCRIPTS = {folder}
 const pending = new Map()
 
 // 7.5: when the session goes idle (at most once every 10 min) and when it is compacted, the conversation
 // goes to `omoi recall --session-end` as neutral JSONL ({{role, text}}), to set aside what is worth it.
+// The file is only readable by the user (0600) and is deleted as soon as `omoi` returns, also on error.
 const setAside = new Map()
 async function setAsideSession($, client, directory, id) {{
+  let folder, file
   try {{
     const r = await client.session.messages({{ path: {{ id }} }})
     const messages = Array.isArray(r) ? r : (r?.data ?? [])
@@ -674,12 +768,22 @@ async function setAsideSession($, client, directory, id) {{
       role: m.info?.role,
       text: (m.parts ?? []).filter((p) => p.type === "text" && !p.synthetic).map((p) => p.text).join("\n"),
     }}))
-    const file = `${{process.env.TEMP || process.env.TMPDIR || "/tmp"}}/omoikane-opencode-${{id}}.jsonl`
-    await Bun.write(file, lines.join("\n"))
+    if (TRANSCRIPTS) {{
+      await mkdir(TRANSCRIPTS, {{ recursive: true, mode: 0o700 }})
+      await chmod(TRANSCRIPTS, 0o700).catch(() => {{}})
+      folder = TRANSCRIPTS
+    }} else {{
+      folder = await mkdtemp(join(tmpdir(), "omoikane-opencode-"))
+    }}
+    file = join(folder, `${{String(id).replace(/[^A-Za-z0-9_-]/g, "_")}}-${{crypto.randomUUID()}}.jsonl`)
+    await writeFile(file, lines.join("\n"), {{ mode: 0o600, flag: "wx" }})
     const event = JSON.stringify({{ session_id: id, cwd: directory, transcript_path: file }})
     await $`${{OMOI}} recall --session-end < ${{new Response(event)}}`.quiet().nothrow()
   }} catch {{
     // The worst case is setting nothing aside this time.
+  }} finally {{
+    if (file) await rm(file, {{ force: true }}).catch(() => {{}})
+    if (folder && folder !== TRANSCRIPTS) await rm(folder, {{ recursive: true, force: true }}).catch(() => {{}})
   }}
 }}
 
@@ -745,17 +849,135 @@ pub fn apply(changes: &[FileChange]) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// 1.21: the binary is always quoted for the shell that runs it, not only when it has spaces.
     #[test]
     fn command_prefix_per_shell() {
-        assert_eq!(command_prefix("C:/x/omoi.exe", Shell::Powershell), "C:/x/omoi.exe");
-        assert_eq!(command_prefix("/usr/bin/omoi", Shell::Unknown), "/usr/bin/omoi");
-        let with_spaces = command_prefix("C:/Mis cosas/omoi.exe", Shell::Powershell);
         if cfg!(windows) {
-            assert_eq!(with_spaces, "& \"C:/Mis cosas/omoi.exe\"");
+            assert_eq!(command_prefix("C:/x/omoi.exe", Shell::Powershell), "& 'C:/x/omoi.exe'");
+            assert_eq!(command_prefix("C:/Mis cosas/omoi.exe", Shell::Powershell), "& 'C:/Mis cosas/omoi.exe'");
+            assert_eq!(command_prefix("C:/O'Brien/omoi.exe", Shell::Powershell), "& 'C:/O''Brien/omoi.exe'");
+            assert_eq!(command_prefix("C:/x/omoi.exe", Shell::Unknown), "C:/x/omoi.exe");
+            assert_eq!(command_prefix("C:/Mis cosas/omoi.exe", Shell::Unknown), "\"C:/Mis cosas/omoi.exe\"");
+            assert_eq!(command_prefix("C:/a$b/omoi.exe", Shell::Unknown), "\"C:/a$b/omoi.exe\"");
         } else {
-            assert_eq!(with_spaces, "\"C:/Mis cosas/omoi.exe\"");
+            for shell in [Shell::Powershell, Shell::Unknown] {
+                assert_eq!(command_prefix("/usr/bin/omoi", shell), "'/usr/bin/omoi'");
+                assert_eq!(command_prefix("/home/a b/$x/omoi", shell), "'/home/a b/$x/omoi'");
+                assert_eq!(command_prefix("/home/o'b/omoi", shell), "'/home/o'\\''b/omoi'");
+            }
         }
-        assert_eq!(command_prefix("C:/Mis cosas/omoi.exe", Shell::Unknown), "\"C:/Mis cosas/omoi.exe\"");
+        assert_eq!(powershell_prefix("C:/x/omoi.exe"), "& 'C:/x/omoi.exe'");
+        assert_eq!(sh_quote("C:/x/omoi.exe"), "'C:/x/omoi.exe'");
+        // What it writes is recognised as Omoikane's hook again.
+        for shell in [Shell::Powershell, Shell::Unknown] {
+            assert!(runs_omoi_recall(&format!("{} recall --session-end", command_prefix("C:/Mis cosas/omoi.exe", shell))));
+        }
+    }
+
+    /// 1.21 (Codex 19): only a command hook whose program is `omoi` and whose first argument is
+    /// `recall` counts as installed; another entry that merely mentions both words doesn't.
+    #[test]
+    fn a_decoy_hook_does_not_count_as_installed() {
+        for ok in ["omoi recall", "C:/x/omoi.exe recall --session-start", "\"C:/Mis cosas/omoi.exe\" recall", "& 'C:/a b/omoi.exe' recall --format gemini", "'/usr/bin/omoi' recall", "/usr/bin/omoi recall"] {
+            assert!(runs_omoi_recall(ok), "{ok}");
+        }
+        for bad in ["echo omoi recall", "notify-send 'recall omoi'", "omoikane recall", "omoi search recall", "\"omoi recall", "/opt/omoi-helper recall"] {
+            assert!(!runs_omoi_recall(bad), "{bad}");
+        }
+        let mut root = json!({ "hooks": { "UserPromptSubmit": [
+            { "matcher": "omoi recall", "hooks": [{ "type": "command", "command": "echo hi" }] },
+            { "hooks": [{ "type": "command", "command": "logger 'omoi did a recall'" }] },
+            { "hooks": [{ "type": "prompt", "command": "omoi recall" }] },
+        ]}});
+        assert!(claude_style_hook(&mut root, "UserPromptSubmit", None, "omoi recall").unwrap(), "the decoys don't stop it");
+        assert!(!claude_style_hook(&mut root, "UserPromptSubmit", None, "omoi recall").unwrap(), "once added, it isn't repeated");
+        assert_eq!(root["hooks"]["UserPromptSubmit"].as_array().unwrap().len(), 4);
+    }
+
+    /// 1.21 (Codex 15): only `[mcp_servers.omoikane]`, `omoikane = ...` inside `[mcp_servers]` or the
+    /// dotted key before any table count; an `omoikane` key in another table doesn't.
+    #[test]
+    fn the_toml_server_is_looked_for_in_its_table() {
+        for yes in [
+            "[mcp_servers.omoikane]\ncommand = \"omoi\"\n",
+            "[mcp_servers.\"omoikane\"]\ncommand = \"omoi\"\n",
+            "[mcp_servers.omoikane.env]\nX = \"1\"\n",
+            "[mcp_servers]\nomoikane = { command = \"omoi\", args = [\"mcp\"] }\n",
+            "[mcp_servers]\n  omoikane={ command = \"omoi\" }\n",
+            "mcp_servers.omoikane = { command = \"omoi\" }\n[other]\n",
+        ] {
+            assert!(toml_has_server(yes), "{yes}");
+        }
+        for no in [
+            "[other]\nomoikane = \"x\"\n",
+            "[mcp_servers.other]\nomoikane = true\n",
+            "[profiles.omoikane]\nmodel = \"o3\"\n",
+            "# [mcp_servers.omoikane]\nomoikane_x = 1\n",
+            "[mcp_servers]\nomoikane_old = { command = \"x\" }\n",
+            "[[mcp_servers_list]]\nomoikane = 1\n",
+        ] {
+            assert!(!toml_has_server(no), "{no}");
+        }
+        let t = crate::common::TempDir::new("agents-toml-decoy");
+        let f = t.join("config.toml");
+        std::fs::write(&f, "[other]\nomoikane = \"x\"\n").unwrap();
+        let mut v = Vec::new();
+        mcp_toml(&mut v, f, "omoi").unwrap();
+        assert_eq!(v.len(), 1);
+        assert!(v[0].content.contains("[mcp_servers.omoikane]"), "{}", v[0].content);
+    }
+
+    /// 1.21 (N01, Codex 12): the OpenCode plugin no longer writes the conversation to the shared
+    /// temporary folder; it uses a private file and deletes it once `omoi` returns, also when running it
+    /// fails. Run with Node when it is there (the plugin only uses `node:` modules, which Bun also has).
+    #[test]
+    fn the_opencode_plugin_deletes_the_conversation() {
+        let plugin = opencode_plugin("omoi");
+        assert!(!plugin.contains("TMPDIR") && !plugin.contains("process.env.TEMP") && !plugin.contains("\"/tmp\""));
+        assert!(plugin.contains("mode: 0o600") && plugin.contains("finally"));
+        assert!(plugin.starts_with("// Omoikane: automatic recall in OpenCode"), "setup still recognises and updates it");
+        if std::process::Command::new("node").arg("--version").output().is_err() {
+            eprintln!("node isn't installed: the plugin isn't run");
+            return;
+        }
+        let t = crate::common::TempDir::new("agents-opencode");
+        let folder = t.join("transcripts");
+        let baked = serde_json::to_string(&opencode_transcripts().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()).unwrap();
+        let plugin = plugin.replacen(&format!("const TRANSCRIPTS = {baked}"), &format!("const TRANSCRIPTS = {}", serde_json::to_string(&folder.to_string_lossy()).unwrap()), 1);
+        std::fs::write(t.join("plugin.mjs"), plugin).unwrap();
+        // A fake `$` that, when `omoi` runs, records what the file held and its mode; the second time it fails.
+        let driver = r#"
+import { Omoikane } from "./plugin.mjs"
+import { readFileSync, statSync, existsSync, readdirSync } from "node:fs"
+const seen = []
+let calls = 0
+const $ = (strings, ...values) => ({
+  quiet() { return this },
+  async nothrow() {
+    calls++
+    const e = JSON.parse(await values[1].text())
+    seen.push({ text: readFileSync(e.transcript_path, "utf8"), mode: statSync(e.transcript_path).mode & 0o777, path: e.transcript_path })
+    if (calls === 2) throw new Error("omoi failed")
+  },
+})
+const client = { session: { messages: async () => [{ info: { role: "user" }, parts: [{ type: "text", text: "secret" }] }] } }
+const p = await Omoikane({ $, client, directory: "/x" })
+await p.event({ event: { type: "session.compacted", properties: { sessionID: "ses/../1" } } })
+await p.event({ event: { type: "session.compacted", properties: { sessionID: "ses2" } } })
+console.log(JSON.stringify({ seen, left: readdirSync(process.argv[2]), gone: seen.every((s) => !existsSync(s.path)) }))
+"#;
+        std::fs::write(t.join("driver.mjs"), driver).unwrap();
+        let o = std::process::Command::new("node").arg(t.join("driver.mjs")).arg(&folder).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let r: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(r["seen"].as_array().unwrap().len(), 2, "{r}");
+        assert!(r["seen"][0]["text"].as_str().unwrap().contains("secret"));
+        assert!(r["seen"][0]["path"].as_str().unwrap().starts_with(&*folder.to_string_lossy()), "{r}");
+        if cfg!(unix) {
+            assert_eq!(r["seen"][0]["mode"], 0o600);
+        }
+        assert_eq!(r["gone"], true, "{r}");
+        assert_eq!(r["left"], json!([]), "nothing is left, also after a failure");
     }
 
     /// 1.20.6: an MCP entry whose `omoi` was moved is repaired; one that works, or a bare name

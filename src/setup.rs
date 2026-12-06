@@ -4,22 +4,61 @@
 
 use crate::tr;
 use anyhow::{Context, Result, bail};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 pub const MARKETPLACE_REPO: &str = "marcmayol/drac-plugins";
 pub const MARKETPLACE: &str = "drac";
 pub const PLUGIN: &str = "omoikane";
 
-/// `claude` can be an .exe or, installed with npm on Windows, a .cmd that can't be launched directly.
+/// The names `claude` can have in a PATH folder: on Windows an .exe or, installed with npm, a .cmd
+/// (or .bat) shim.
+const CLAUDE_NAMES: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd", "claude.bat"] } else { &["claude"] };
+
+/// The absolute path of Claude Code's `claude` in `path` (a PATH value), never one in `cwd`: empty,
+/// `.` and other relative entries are skipped, and so is an absolute entry that is the current folder.
+/// `cmd /C claude` looked in the current folder first, so a `claude.bat` shipped by a repository ran
+/// as the user when `omoi setup claude` was run there.
+fn find_claude_in(path: &std::ffi::OsStr, cwd: Option<&Path>) -> Option<PathBuf> {
+    let cwd = cwd.and_then(|c| c.canonicalize().ok());
+    for dir in std::env::split_paths(path) {
+        if !dir.is_absolute() {
+            continue;
+        }
+        if cwd.is_some() && dir.canonicalize().ok() == cwd {
+            continue;
+        }
+        for name in CLAUDE_NAMES {
+            let f = dir.join(name);
+            if f.is_file() {
+                return Some(f);
+            }
+        }
+    }
+    None
+}
+
+/// `claude` from the PATH, never from the current folder.
+fn find_claude() -> Option<PathBuf> {
+    find_claude_in(&std::env::var_os("PATH")?, std::env::current_dir().ok().as_deref())
+}
+
+/// The command that runs `exe` (found by `find_claude`) with `args`: by its absolute path (Rust runs
+/// a .cmd/.bat through System32's cmd.exe with its arguments escaped), from the home folder, and with
+/// `NoDefaultCurrentDirectoryInExePath` so what the shim starts in turn (`node`) isn't taken from a folder
+/// either.
+fn claude_command(exe: &Path, args: &[&str]) -> Command {
+    let mut c = Command::new(exe);
+    c.args(args).env("NoDefaultCurrentDirectoryInExePath", "1");
+    if let Some(h) = std::env::home_dir().filter(|h| h.is_dir()) {
+        c.current_dir(h);
+    }
+    c
+}
+
 fn claude(args: &[&str]) -> Result<Output> {
-    let mut c = if cfg!(windows) {
-        let mut c = Command::new("cmd");
-        c.arg("/C").arg("claude");
-        c
-    } else {
-        Command::new("claude")
-    };
-    c.args(args).output().context(tr!("can't run `claude`", "no se puede ejecutar `claude`"))
+    let exe = find_claude().with_context(|| tr!("`claude` isn't on the PATH", "`claude` no está en el PATH"))?;
+    claude_command(&exe, args).output().context(tr!("can't run `claude`", "no se puede ejecutar `claude`"))
 }
 
 fn output_text(o: &Output) -> String {
@@ -162,5 +201,50 @@ mod tests {
         assert!(disabled_in(&list.replace("✔ enabled", "✘ disabled")));
         assert!(!disabled_in("Installed plugins:
 "));
+    }
+
+    /// 1.21 (C04): a `claude.bat` in the current folder is never run, even with `.` or a relative entry
+    /// in the PATH; the real one is found by its absolute path and runs from the home folder.
+    #[cfg(windows)]
+    #[test]
+    fn a_claude_planted_in_the_current_folder_is_never_run() {
+        let t = crate::common::TempDir::new("setup-claude-plant");
+        let repo = t.join("repo");
+        let bin = t.join("bin");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let marker = t.join("planted-ran");
+        std::fs::write(repo.join("claude.bat"), format!("@echo off\r\necho ran> \"{}\"\r\n", marker.display())).unwrap();
+
+        // Only the planted one around: `.`, a relative entry and the current folder by its absolute path.
+        let path = std::env::join_paths([PathBuf::from("."), PathBuf::from("repo"), repo.clone()]).unwrap();
+        assert_eq!(find_claude_in(&path, Some(&repo)), None);
+
+        // The real one in another PATH folder wins, and runs from the home folder.
+        std::fs::write(bin.join("claude.cmd"), "@echo off\r\necho cwd=%CD%\r\necho nodefault=%NoDefaultCurrentDirectoryInExePath%\r\necho args=%*\r\n").unwrap();
+        let path = std::env::join_paths([PathBuf::from("."), repo.clone(), bin.clone()]).unwrap();
+        let found = find_claude_in(&path, Some(&repo)).expect("the real one");
+        assert_eq!(found, bin.join("claude.cmd"));
+        let o = claude_command(&found, &["plugin", "list"]).output().unwrap();
+        let out = String::from_utf8_lossy(&o.stdout);
+        let home = std::env::home_dir().unwrap();
+        assert!(out.contains(&format!("cwd={}", home.display())), "{out}");
+        assert!(out.contains("nodefault=1"), "{out}");
+        assert!(out.contains("args=plugin list"), "{out}");
+        assert!(!marker.exists(), "the planted claude.bat ran");
+    }
+
+    #[test]
+    fn claude_is_only_found_in_absolute_path_entries() {
+        let t = crate::common::TempDir::new("setup-claude-find");
+        let bin = t.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let name = CLAUDE_NAMES[0];
+        std::fs::write(bin.join(name), "").unwrap();
+        let path = std::env::join_paths([bin.clone()]).unwrap();
+        assert_eq!(find_claude_in(&path, None), Some(bin.join(name)));
+        // The same folder as the current one, or written relatively: skipped.
+        assert_eq!(find_claude_in(&path, Some(&bin)), None);
+        assert_eq!(find_claude_in(std::ffi::OsStr::new(""), None), None);
     }
 }

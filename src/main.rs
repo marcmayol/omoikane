@@ -2700,11 +2700,15 @@ fn model(c: &Common, action: ModelAction) -> Result<()> {
             Ok(())
         }
         ModelAction::Clean => {
-            let removed = models::clean();
+            let r = models::clean();
             if c.json {
-                return json(&removed);
+                // Still the list of deleted folders, as before 1.21.
+                return json(&r.deleted);
             }
-            println!("{}", tr!("{} models deleted", "{} modelos borrados", removed.len()));
+            println!("{}", tr!("{} models deleted", "{} modelos borrados", r.deleted.len()));
+            for n in &r.untouched {
+                println!("{}", tr!("left untouched (not an Omoikane model): {n}", "sin tocar (no es un modelo de Omoikane): {n}"));
+            }
             Ok(())
         }
     }

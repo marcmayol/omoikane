@@ -162,7 +162,16 @@ pub fn latest() -> Result<String> {
         None => format!("https://api.github.com/repos/{REPO}/releases/latest"),
     };
     let v: serde_json::Value = serde_json::from_slice(&download(&url)?)?;
-    v["tag_name"].as_str().map(|t| t.trim_start_matches('v').to_string()).context("tag_name")
+    let tag = v["tag_name"].as_str().context("tag_name")?;
+    release_tag(tag).with_context(|| tr!("the latest Release has an unexpected tag: {tag:?}", "la última Release tiene una etiqueta inesperada: {tag:?}"))
+}
+
+/// `X.Y.Z` from a Release tag that is exactly `vX.Y.Z` or `X.Y.Z` (digits only). It goes into the
+/// download URLs, so anything else (a path, a query, a fourth part) is refused before building them.
+pub fn release_tag(tag: &str) -> Option<String> {
+    let t = tag.strip_prefix('v').unwrap_or(tag);
+    let parts: Vec<&str> = t.split('.').collect();
+    (parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.len() <= 9 && p.bytes().all(|b| b.is_ascii_digit()))).then(|| t.to_string())
 }
 
 fn url_for(tag: &str, name: &str) -> String {
@@ -208,6 +217,7 @@ fn install(exe: &Path, new: &str) -> Result<()> {
 /// which says it is that version. Used by the update and by the performance guard (`examples/performance.rs`).
 pub fn download_version(new: &str, dir: &Path) -> Result<PathBuf> {
     let name = package().context(tr!("no prebuilt binary for this system", "no hay binario para este sistema"))?;
+    let new = &release_tag(new).with_context(|| tr!("not a release version: {new:?}", "no es una versión de Release: {new:?}"))?;
     let sums = download(&url_for(new, "SHA256SUMS"))?;
     let signature = download(&url_for(new, "SHA256SUMS.sig")).context(tr!("the release isn't signed", "la Release no está firmada"))?;
     let data = download(&url_for(new, name))?;
@@ -393,6 +403,17 @@ mod tests {
         assert!(!should_upgrade("0.14.0", "0.13.9"));
         assert!(!should_upgrade("0.13.0", "1.0.0"), "another major version, by hand");
         assert!(!should_upgrade("0.13.0", "basura"));
+    }
+
+    /// 1.21: the tag from GitHub goes into the download URLs, so only `vX.Y.Z` / `X.Y.Z` is accepted.
+    #[test]
+    fn release_tags_are_strict() {
+        assert_eq!(release_tag("v1.21.0").as_deref(), Some("1.21.0"));
+        assert_eq!(release_tag("1.2.3").as_deref(), Some("1.2.3"));
+        for bad in ["v1.2.3./../../x", "1.2.3.4", "1.2", "v1.2.3-rc1", "vv1.2.3", "1.2.3/", "1..3", "1.2.3?x", " 1.2.3", "1.+2.3", "v1.2.3
+", ""] {
+            assert_eq!(release_tag(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
