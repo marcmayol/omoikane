@@ -2519,7 +2519,7 @@ fn meaning_report(path: &std::path::Path) -> Result<(serde_json::Value, Vec<Stri
     use omoikane::meaning::{self as s, Reason};
     let db = if path.exists() { Some(db::open(path)?) } else { None };
     let e = match &db {
-        Some(db) => s::status(db),
+        Some(db) => s::try_status(db)?,
         // No database yet: the environment and the choice count the same; if there is neither, 0 memories.
         None => match (std::env::var("OMOIKANE_SEMANTIC"), s::preference()) {
             (Ok(v), _) if !v.is_empty() => s::Status { on: v != "0", reason: Reason::Env, memories: 0, threshold: s::threshold() },

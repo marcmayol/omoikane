@@ -923,8 +923,12 @@ fn http_server() {
         panic!("the server did not start");
     };
     let h = format!("Host: 127.0.0.1:{port}");
-    let without = request(&format!("GET /health HTTP/1.1\r\n{h}\r\nConnection: close\r\n\r\n"));
+    let without = request(&format!("GET /tools HTTP/1.1\r\n{h}\r\nConnection: close\r\n\r\n"));
     assert!(without.starts_with("HTTP/1.1 401"), "{without}");
+    // 1.21: `/health` answers without the token (`serve --open` asks it whether the port is its own
+    // server before sending anything secret), and carries no data.
+    let open = request(&format!("GET /health HTTP/1.1\r\n{h}\r\nConnection: close\r\n\r\n"));
+    assert!(open.starts_with("HTTP/1.1 200") && !open.contains("secreto"), "{open}");
     let with = request(&format!("GET /health HTTP/1.1\r\n{h}\r\nAuthorization: Bearer secreto\r\nConnection: close\r\n\r\n"));
     assert!(with.starts_with("HTTP/1.1 200") && with.contains("\"ok\":true"), "{with}");
     let body = r#"{"query":"puerto servidor"}"#;

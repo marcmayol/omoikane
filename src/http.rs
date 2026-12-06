@@ -22,13 +22,17 @@
 //! - `POST /api/run` with `{command}` → Review's «Run» button: one of the commands the view itself
 //!   proposes (merge or separate projects, pause one where it is…), from a closed list
 //!   (`allowed_command`). Runs the same binary on the same database, never a shell; asks for the view
-//!   token, like «Verify»
+//!   token, like «Verify». Its projects and space must be visible from the panel, and `--force` only goes
+//!   from the user's folder (`scoped_command`)
+//! - `POST /api/cleanup` → what fixes itself (`review::cleanup_quietly`): the page asks for it on loading;
+//!   it also runs when the server starts
 //! - `POST /api/split` with `{id, parts: [{title, content}], reason}` → Review's «Split» button:
 //!   the first part stays in the memory and the rest are new memories in its same project or
 //!   space (`memory::split`)
 //! - `POST /api/redact` with `{id}` → the memory without whatever looks like a secret (`memory::redact`), with
 //!   the reason «redacted» in its history
-//! - `GET /health` → `{"ok": true, "version": …}`
+//! - `GET /health` → `{"ok": true, "version": …}`, without the bearer token; with `?challenge=…` and
+//!   `OMOIKANE_HTTP_TOKEN`, also `proof` (`health_proof`), so `serve --open` knows the server on its port is its own
 //! - `GET /tools` → names, descriptions and schemas of the tools
 //! - `POST /tools/<name>` with the arguments as JSON → the tool's response (400 if it is an error)
 //! - `GET /search?q=…&limit=…` → shortcut for the `search` tool; its numbers (`X-Omoikane-Tokens`,
@@ -37,10 +41,12 @@
 //! It only listens on `127.0.0.1`, and only serves requests addressed to `127.0.0.1` or `localhost` (so
 //! that an arbitrary website can't reach it by changing its DNS) and, if they write, made from the view
 //! itself (a foreign website can't send a POST that forgets memories). With `OMOIKANE_HTTP_TOKEN`, every
-//! request (except the page, which carries no data) must carry `Authorization: Bearer <token>`.
+//! request (except the page, which carries no data, and `/health`) must carry `Authorization: Bearer <token>`.
 //! `POST /api/verify` and `POST /api/skill` (the view's «Verify» and «Make skill» buttons) also ask for the view token, a new one on
 //! each `omoi serve` that only lives inside the page (`X-Omoikane-View`): it stops a `curl` with a
 //! made-up `Origin`, not an agent with a shell set on loading the page to extract it.
+//! A request without `Host`, or that the browser marks `Sec-Fetch-Site: cross-site`, is refused, and
+//! every response forbids framing (`harden`).
 //!
 //! **Who sees what** (1.7.0), the same rule as the CLI and MCP: it is decided by the folder the server
 //! started in. From a project in a space, that whole space (its projects, the space's memories) and the
@@ -116,44 +122,120 @@ fn new_view_token() -> Result<String> {
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
-fn html(view_token: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+/// Where the page's `<script>` carries the nonce its Content-Security-Policy allows (see [`html`]).
+const NONCE_MARKER: &str = "__OMOIKANE_NONCE__";
+
+/// The page, with this run's view token and a new script nonce on every load. Its policy only runs
+/// the page's own `<script>` (the nonce), never one injected into what it shows; styles stay
+/// `'unsafe-inline'` because the page builds `style="…"` attributes, which a nonce doesn't cover.
+fn html(view_token: &str) -> Result<Response<std::io::Cursor<Vec<u8>>>> {
+    let nonce = new_view_token()?;
     let header = Header::from_bytes("Content-Type", "text/html; charset=utf-8").expect("header");
     // The page must not be stored in any cache: it carries this run's token.
     let no_cache = Header::from_bytes("Cache-Control", "no-store").expect("header");
-    Response::from_string(PAGE.replace(VIEW_MARKER, view_token)).with_header(header).with_header(no_cache)
+    let csp = format!(
+        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; \
+         connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    );
+    Ok(Response::from_string(PAGE.replace(VIEW_MARKER, view_token).replace(NONCE_MARKER, &nonce))
+        .with_header(header)
+        .with_header(no_cache)
+        .with_header(Header::from_bytes("Content-Security-Policy", csp).expect("header")))
+}
+
+/// What every response carries, the page, the API and the assets alike: nobody may frame the panel
+/// (a foreign page could put it under a transparent layer and make a click land on «Verify» or
+/// «Forget»), the browser doesn't guess types, and no address leaks in a `Referer`. A response
+/// without its own policy (all but the page) gets one that allows nothing.
+fn harden(mut r: Response<std::io::Cursor<Vec<u8>>>) -> Response<std::io::Cursor<Vec<u8>>> {
+    let has_csp = r.headers().iter().any(|h| h.field.equiv("Content-Security-Policy"));
+    if !has_csp {
+        r.add_header(Header::from_bytes("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'").expect("header"));
+    }
+    for (k, v) in [("X-Frame-Options", "DENY"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer")] {
+        r.add_header(Header::from_bytes(k, v).expect("header"));
+    }
+    r
 }
 
 /// Opens the view in the system browser.
 pub fn open_browser(url: &str) {
     #[cfg(windows)]
-    let r = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    let r = shell_open(url);
     #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("open").arg(url).spawn();
+    let r = std::process::Command::new("open").arg(url).spawn().map(drop);
     #[cfg(all(unix, not(target_os = "macos")))]
-    let r = std::process::Command::new("xdg-open").arg(url).spawn();
+    let r = std::process::Command::new("xdg-open").arg(url).spawn().map(drop);
     if r.is_err() {
         eprintln!("{}", tr!("open {url} in your browser", "abre {url} en el navegador"));
     }
 }
 
-/// Whether there is already an `omoi serve` on that port.
-fn already_serving(port: u16) -> bool {
+/// The URL straight to Windows' `ShellExecuteW`, which hands it to the default browser as is. Through
+/// `cmd /C start` the shell split it at each `&` (`#token=…&to=…`) and ran what came after as a command.
+#[cfg(windows)]
+fn shell_open(url: &str) -> std::io::Result<()> {
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(hwnd: *mut std::ffi::c_void, op: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> isize;
+    }
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (op, file) = (wide("open"), wide(url));
+    // SAFETY: both strings are NUL-terminated UTF-16 that live until the call returns; the rest are null.
+    let r = unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+    // Above 32 is success (the Win32 contract for this call).
+    if r > 32 { Ok(()) } else { Err(std::io::Error::other(format!("ShellExecuteW: {r}"))) }
+}
+
+/// What answers on a port that `omoi serve` couldn't take.
+#[derive(Debug, PartialEq, Eq)]
+enum Existing {
+    /// Nothing, or not an `omoi serve`.
+    Nothing,
+    /// An `omoi serve` that proved it knows this `OMOIKANE_HTTP_TOKEN` (or, without a token, one that
+    /// says it is Omoikane: then there is no secret to give away).
+    Ours,
+    /// Something that says it is Omoikane but couldn't prove it holds the token: it may be another
+    /// program that took the port first, and the browser must not take it the token.
+    Unverified,
+}
+
+/// The proof that a server holds the `OMOIKANE_HTTP_TOKEN`: an HMAC of the caller's challenge with it.
+/// A program that took the port first can't compute it, and the token itself never travels.
+fn health_proof(token: &str, challenge: &str) -> String {
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, token.as_bytes());
+    ring::hmac::sign(&key, format!("omoikane-health:{challenge}").as_bytes()).as_ref().iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Whether there is already an `omoi serve` on that port, and whether it is this one's (see [`Existing`]).
+fn existing_server(port: u16, token: Option<&str>) -> Existing {
     use std::io::{Read, Write};
     let Ok(mut s) = std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), std::time::Duration::from_millis(500)) else {
-        return false;
+        return Existing::Nothing;
     };
+    let Ok(challenge) = new_view_token() else { return Existing::Nothing };
     let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-    if s.write_all(format!("GET /health HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes()).is_err() {
-        return false;
+    if s.write_all(format!("GET /health?challenge={challenge} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes()).is_err() {
+        return Existing::Nothing;
     }
-    let mut r = String::new();
-    let _ = s.read_to_string(&mut r);
-    r.contains("\"ok\"")
+    let mut r = Vec::new();
+    let _ = s.take(64 * 1024).read_to_end(&mut r);
+    let r = String::from_utf8_lossy(&r);
+    let body = r.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or_default();
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(body) else { return Existing::Nothing };
+    if v["ok"] != true {
+        return Existing::Nothing;
+    }
+    match token {
+        None => Existing::Ours,
+        Some(t) if v["proof"].as_str().is_some_and(|p| same_secret(p, &health_proof(t, &challenge))) => Existing::Ours,
+        Some(_) => Existing::Unverified,
+    }
 }
 
 /// Whether two secrets (the view token, the `OMOIKANE_HTTP_TOKEN` one) are equal, in constant
 /// time: comparing byte by byte and stopping at the first difference lets one measure how much was guessed.
-fn same_secret(a: &str, b: &str) -> bool {
+pub(crate) fn same_secret(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
@@ -320,6 +402,15 @@ fn out_of_scope() -> Response<std::io::Cursor<Vec<u8>>> {
     error(403, "that memory is not in this scope: it belongs to another space; start `omoi serve` in that project, or in the home folder, to change it")
 }
 
+/// `review::cleanup_quietly` on the database, scheduling a sync if it changed something.
+fn cleanup(path: &std::path::Path) {
+    if let Ok(mut db) = db::open(path)
+        && crate::review::cleanup_quietly(&mut db)
+    {
+        crate::sync::schedule(path);
+    }
+}
+
 /// While serving, what other machines push arrives as in a session: every `pull_interval` (2
 /// minutes) at most, with the same marker as the messages (so two don't pile up). It checks every
 /// quarter of the interval; without sync the database isn't even opened.
@@ -388,17 +479,30 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
     }
     let server = match Server::http(("127.0.0.1", port)) {
         Ok(s) => s,
-        Err(_) if open && already_serving(port) => {
-            open_browser(&url);
-            eprintln!("{}", tr!("omoikane: already running on http://127.0.0.1:{port}", "omoikane: ya está en marcha en http://127.0.0.1:{port}"));
-            return Ok(());
-        }
+        Err(e) if open => match existing_server(port, token.as_deref()) {
+            Existing::Ours => {
+                open_browser(&url);
+                eprintln!("{}", tr!("omoikane: already running on http://127.0.0.1:{port}", "omoikane: ya está en marcha en http://127.0.0.1:{port}"));
+                return Ok(());
+            }
+            // The token only goes in a URL for a server that proved it already has it.
+            Existing::Unverified => {
+                return Err(anyhow!(tr!(
+                    "127.0.0.1:{port} is taken by a server that says it is Omoikane but doesn't know OMOIKANE_HTTP_TOKEN: the browser was not opened (it would have taken it the token); use another --port",
+                    "127.0.0.1:{port} lo ocupa un servidor que dice ser Omoikane pero no conoce OMOIKANE_HTTP_TOKEN: no se ha abierto el navegador (le habría llevado el token); usa otro --port"
+                )));
+            }
+            Existing::Nothing => return Err(anyhow!("127.0.0.1:{port}: {e}")),
+        },
         Err(e) => return Err(anyhow!("127.0.0.1:{port}: {e}")),
     };
     eprintln!("{}", tr!("omoikane: listening on http://127.0.0.1:{port}", "omoikane: escuchando en http://127.0.0.1:{port}"));
     if open {
         open_browser(&url);
     }
+    // What fixes itself, once on start and then when the page asks for it (`POST /api/cleanup`): never on a
+    // `GET`, which any website can trigger with an `<img>`.
+    cleanup(&db);
     spawn_periodic_pull(db.clone());
     // The project it started in: what each request sees depends on it (see «Who sees what»).
     let server_project = match &dir {
@@ -412,8 +516,9 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
         let response = (|| -> Result<Response<std::io::Cursor<Vec<u8>>>> {
             let header = |k: &'static str| request.headers().iter().find(|h| h.field.equiv(k)).map(|h| h.value.as_str().to_string());
             // Against «DNS rebinding»: a website that points its domain at 127.0.0.1 arrives with its own Host.
-            if header("Host").is_some_and(|h| !hosts.contains(&h)) {
-                return Ok(error(403, "wrong Host"));
+            // Without a Host there is nothing to check it against: no browser sends that.
+            if !header("Host").is_some_and(|h| hosts.contains(&h)) {
+                return Ok(error(403, "wrong or missing Host"));
             }
             // Against foreign websites sending a POST (a form needs no CORS permission to be submitted).
             if *request.method() != Method::Get && header("Origin").is_some_and(|o| !origins.contains(&o)) {
@@ -421,12 +526,28 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
             }
             let (path, _) = request.url().split_once('?').unwrap_or((request.url(), ""));
             if *request.method() == Method::Get && path == "/" {
-                return Ok(html(&view_token));
+                return html(&view_token);
             }
             if *request.method() == Method::Get
                 && let Some((_, content_type, data)) = ASSETS.iter().find(|(r, _, _)| *r == path)
             {
                 return Ok(asset(content_type, data));
+            }
+            // Data and actions are for the panel itself: a browser says when a request comes from another
+            // site (an `<img>`, a `fetch` with no CORS), and that never gets past here.
+            if header("Sec-Fetch-Site").is_some_and(|s| s.eq_ignore_ascii_case("cross-site")) {
+                return Ok(error(403, "requests from other sites are not allowed"));
+            }
+            // Before the bearer token: `omoi serve --open` asks it, with a challenge, whether the server on
+            // its port is this one, without sending the token to whatever took the port (`existing_server`).
+            if *request.method() == Method::Get && path == "/health" {
+                let query = request.url().split_once('?').map(|(_, q)| q).unwrap_or_default();
+                let challenge = parse_params(query).into_iter().find(|(k, _)| k == "challenge").map(|(_, v)| v);
+                let mut v = serde_json::json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") });
+                if let (Some(t), Some(c)) = (&token, challenge.filter(|c| !c.is_empty() && c.len() <= 128)) {
+                    v["proof"] = health_proof(t, &c).into();
+                }
+                return Ok(json(200, v.to_string()));
             }
             if let Some(t) = &token {
                 let expected = format!("Bearer {t}");
@@ -440,9 +561,6 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
             let params = parse_params(query);
             let param = |k: &str| params.iter().find(|(c, _)| c == k).map(|(_, v)| v.clone());
             let method = request.method().clone();
-            if method == Method::Get && path == "/health" {
-                return Ok(json(200, serde_json::json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") }).to_string()));
-            }
             // Where it looks from: computed on every request, because a project can change
             // space while the server is running.
             let db_path = db.clone();
@@ -453,17 +571,18 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
                 Err(r) => return Ok(r),
             };
             match (method, path) {
+                // The page asks for this first, before showing anything: what fixes itself.
+                (Method::Post, "/api/cleanup") => {
+                    drop(base);
+                    cleanup(&db_path);
+                    Ok(json(200, serde_json::json!({ "ok": true }).to_string()))
+                }
                 (Method::Get, "/api/memories") => {
-                    // The view asks for this first: what fixes itself, before showing anything.
-                    if crate::review::cleanup_quietly(&mut base) {
-                        crate::sync::schedule(&db_path);
-                    }
                     let v = memory::recent(&base, &m.view, None, usize::MAX >> 1)?;
                     // How many previous versions each one has, for the view's timeline.
                     let mut q = base.prepare("SELECT memory_id, count(*) FROM memory_version GROUP BY memory_id")?;
                     let versions: std::collections::HashMap<String, i64> =
                         q.query_map([], |f| Ok((f.get(0)?, f.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-                    crate::review::refresh(&base)?;
                     let all_links = crate::links::all(&base)?;
                     // Links only to the ones also visible: the id of another client's one doesn't come out either.
                     let visible_ids: std::collections::HashSet<&str> = v.iter().map(|m| m.id.as_str()).collect();
@@ -671,16 +790,26 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
                         Ok(a) => a,
                         Err(e) => return Ok(error(400, &e)),
                     };
+                    let args = match scoped_command(&base, &m, &args)? {
+                        Ok(a) => a,
+                        Err(e) => return Ok(error(403, &e)),
+                    };
                     let output = std::process::Command::new(std::env::current_exe()?)
-                        .args(&args)
                         .arg("--db")
                         .arg(&db_path)
+                        .args(&args)
                         .stdin(std::process::Stdio::null())
                         .output()?;
                     let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
                     let (out, err) = (text(&output.stdout), text(&output.stderr));
                     if !output.status.success() {
-                        return Ok(error(400, if err.is_empty() { &out } else { &err }));
+                        let why = if err.is_empty() { &out } else { &err };
+                        // The child's words may name what this panel doesn't show (another space's
+                        // project, the list of spaces): then only that it failed.
+                        if mentions_hidden(&base, &m, why)? {
+                            return Ok(error(400, "the command failed: run it in a terminal to see why"));
+                        }
+                        return Ok(error(400, why));
                     }
                     crate::sync::schedule(&db_path);
                     Ok(json(200, serde_json::json!({ "ok": true, "output": if out.is_empty() { err } else { out } }).to_string()))
@@ -825,7 +954,7 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
             }
         })()
         .unwrap_or_else(|e| error(500, &format!("{e:#}")));
-        let _ = request.respond(response);
+        let _ = request.respond(harden(response));
     }
     Ok(())
 }
@@ -876,6 +1005,96 @@ pub(crate) fn allowed_command(command: &str) -> std::result::Result<Vec<String>,
         return no();
     }
     Ok(args)
+}
+
+/// An [`allowed_command`] checked against what the panel sees (`m`), as the arguments for the child.
+/// Each project is looked up among the visible ones (`project::find_in`), the space must be the panel's
+/// own (or any, from the user's folder) and `--force` (which moves things between spaces) only goes from
+/// the user's folder. The child gets what was checked, not the text: the project's folder or name that
+/// the child's own lookup (over every space) takes to that very project, and the space's key; with `--`
+/// before them, so nothing reads as an option. `Err` with why not.
+fn scoped_command(db: &rusqlite::Connection, m: &Viewpoint, args: &[String]) -> Result<std::result::Result<Vec<String>, String>> {
+    let (Some(command), Some(action)) = (args.first(), args.get(1)) else { return Ok(Err("incomplete command".into())) };
+    let (mut force, mut space, mut projects) = (false, None::<String>, Vec::<&str>::new());
+    let mut rest = args[2..].iter();
+    while let Some(a) = rest.next() {
+        match a.as_str() {
+            "--force" => force = true,
+            "--space" => match rest.next() {
+                Some(s) if space.is_none() => space = Some(s.clone()),
+                _ => return Ok(Err("--space needs one space".into())),
+            },
+            a if a.starts_with('-') => return Ok(Err(format!("option not allowed from the web view: {a}"))),
+            a => projects.push(a),
+        }
+    }
+    let shape_ok = match (command.as_str(), action.as_str()) {
+        ("projects", "merge") => projects.len() == 2 && space.is_none(),
+        ("projects", "distinct") => (1..=2).contains(&projects.len()) && space.is_none() && !force,
+        ("projects", "keep") => projects.len() == 1 && space.is_none() && !force,
+        ("projects", "move") => projects.len() == 1 && space.is_some(),
+        ("space", "unassign") => projects.len() == 1 && space.is_none(),
+        _ => false,
+    };
+    if !shape_ok {
+        return Ok(Err(format!("not one of the commands the web view can run: omoi {}", args.join(" "))));
+    }
+    if force && !m.sees_all {
+        return Ok(Err(
+            "--force moves memories between spaces: from this panel, only within its space; start `omoi serve` in the home folder to do it".into(),
+        ));
+    }
+    let mut out = vec![command.clone(), action.clone()];
+    if let Some(s) = space {
+        let key = crate::project::find_space(db, &s).ok().map(|id| crate::project::space_key(db, Some(id))).transpose()?;
+        match key {
+            Some(k) if m.sees_all || (!m.space.is_empty() && k == m.space) => out.extend(["--space".to_string(), k]),
+            _ => return Ok(Err(format!("the space «{s}» is not the one this panel shows"))),
+        }
+    }
+    if force {
+        out.push("--force".into());
+    }
+    out.push("--".into());
+    for p in projects {
+        let id = match crate::project::find_in(db, p, &m.base) {
+            Ok(id) => id,
+            Err(e) => return Ok(Err(format!("{p}: {e:#}"))),
+        };
+        // The child looks over every space: give it the first name for this project that leads it there.
+        let path: String = db.query_row("SELECT path FROM project WHERE id = ?1", [id], |f| f.get(0)).unwrap_or_default();
+        let local = !path.is_empty() && crate::project::is_local_path(std::path::Path::new(&path)) && path.contains(['/', '\\']);
+        let named = [local.then_some(path.as_str()), Some(p)].into_iter().flatten().find(|t| crate::project::find(db, t).ok() == Some(id));
+        match named {
+            Some(t) => out.push(t.to_string()),
+            None => return Ok(Err(format!("«{p}» could also be another project: name it by its folder"))),
+        }
+    }
+    Ok(Ok(out))
+}
+
+/// Whether `text` names a space or a project this panel doesn't show (from the user's folder,
+/// everything is shown: never).
+fn mentions_hidden(db: &rusqlite::Connection, m: &Viewpoint, text: &str) -> Result<bool> {
+    if m.sees_all {
+        return Ok(false);
+    }
+    let mut names: Vec<String> = Vec::new();
+    for s in crate::project::spaces(db)? {
+        if !m.sees_space(&s.key, false) {
+            names.extend([s.key, s.name]);
+        }
+    }
+    let visible = m.base.space();
+    let mut q = db.prepare("SELECT name, path, space_id FROM project WHERE id != 0")?;
+    for row in q.query_map([], |f| Ok((f.get::<_, String>(0)?, f.get::<_, String>(1)?, f.get::<_, Option<i64>>(2)?)))? {
+        let (name, path, space) = row?;
+        if space != visible {
+            names.extend([name, path]);
+        }
+    }
+    let lower = text.to_lowercase();
+    Ok(names.iter().filter(|n| !n.trim().is_empty()).any(|n| lower.contains(&n.to_lowercase())))
 }
 
 #[cfg(test)]
@@ -937,5 +1156,69 @@ mod tests {
             rest = &after[close_start..];
         }
         assert!(n > 0, "web.html without <script>");
+    }
+
+    /// A stub on a free port that answers every request with `body`.
+    fn stub(body: &'static str) -> u16 {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let mut b = [0u8; 4096];
+                let _ = c.read(&mut b);
+                let _ = c.write_all(format!("HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{body}").as_bytes());
+            }
+        });
+        port
+    }
+
+    /// 1.21: a program that took the port first and answers `{"ok":true}` is not taken for this server
+    /// when there is a token (it can't prove it holds it); before, `serve --open` opened the browser on it
+    /// with `#token=…`. Without a token there is no secret to give away.
+    #[test]
+    fn a_squatter_is_not_taken_for_this_server() {
+        use super::{Existing, existing_server};
+        let port = stub(r#"{"ok":true}"#);
+        assert_eq!(existing_server(port, Some("dummy")), Existing::Unverified);
+        assert_eq!(existing_server(port, None), Existing::Ours);
+        let port = stub(r#"{"ok":true,"proof":"00"}"#);
+        assert_eq!(existing_server(port, Some("dummy")), Existing::Unverified);
+        let port = stub("not json");
+        assert_eq!(existing_server(port, Some("dummy")), Existing::Nothing);
+    }
+
+    /// 1.21: only `http(s)` addresses become links in the panel (an evidence URL that arrived by sync
+    /// could say `javascript:`). The page's own check, run in node; without node it is skipped.
+    #[test]
+    fn panel_links_only_web_urls() {
+        if std::process::Command::new("node").arg("--version").output().is_err() {
+            eprintln!("no node: the view's URL check is not run");
+            return;
+        }
+        let line = super::PAGE.lines().find(|l| l.starts_with("const isWebUrl")).expect("isWebUrl in web.html");
+        // The evidence link goes through it.
+        assert!(super::PAGE.contains("isWebUrl(e.url) ? ` <a href=\"${esc(e.url)}\""), "the evidence link is not guarded");
+        let script = format!(
+            "{line}\nconst r = ['https://a.b/c', 'HTTP://x', 'javascript:alert(1)', ' javascript:x', 'data:text/html,x', 'JaVaScRiPt:x', '//evil', 'http:/x', null].map(isWebUrl);\nconsole.log(JSON.stringify(r));"
+        );
+        let out = std::process::Command::new("node").arg("-e").arg(script).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "[true,true,false,false,false,false,false,false,false]");
+    }
+
+    /// 1.21: the parts of `/api/run` that don't need a database: a command the view proposes, but with
+    /// an option it never writes, or with a name that could read as an option, is not run.
+    #[test]
+    fn run_checks_the_shape_before_the_scope() {
+        let dir = crate::common::TempDir::new("run-forma");
+        let db = crate::db::open(&dir.join("o.db")).unwrap();
+        let m = super::Viewpoint::new(&db, None, String::new()).unwrap();
+        let shaped = |c: &str| super::scoped_command(&db, &m, &super::allowed_command(c).unwrap()).unwrap();
+        assert!(shaped("omoi projects merge a b --dry-run").is_err());
+        assert!(shaped("omoi projects merge a -h").is_err());
+        assert!(shaped("omoi projects move a /some/folder --space x").is_err());
+        assert!(shaped("omoi projects keep a b").is_err());
+        assert!(shaped("omoi projects move a --space x --space y").is_err());
     }
 }

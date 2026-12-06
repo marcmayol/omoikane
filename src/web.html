@@ -401,7 +401,7 @@ a.fl:hover, button.fl:hover { background: var(--panel2); }
 </header>
 <main id="view"></main>
 <div id="toast" hidden></div>
-<script>
+<script nonce="__OMOIKANE_NONCE__">
 const ES = (navigator.language || '').toLowerCase().startsWith('es');
 const T = ES ? {
   memories: 'Memorias', projects: 'Proyectos', searchPlaceholder: 'Buscar como lo haría el agente…', searchIn: p => `Buscar en ${p}…`,
@@ -561,6 +561,9 @@ const authHeaders = authToken ? { Authorization: 'Bearer ' + authToken } : {};
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Only http(s) addresses become links: a stored URL (evidence that came from another computer through sync) could
+// carry `javascript:` or `data:`, which a click would run; anything else is shown as text.
+const isWebUrl = u => /^https?:\/\//i.test(String(u ?? ''));
 // A memory's scope: its project's folder, its space (`@espacio:<key>`) or global ('').
 const SPACE_PREFIX = '@espacio:';
 const isSpace = a => typeof a === 'string' && a.startsWith(SPACE_PREFIX);
@@ -764,6 +767,8 @@ const passes = m => inSpace(m) && (filters.project === '*' || scopeOf(m) === fil
 
 async function load() {
   loadSync();
+  // What fixes itself, before showing anything (a POST: a GET with effects could be fired by any website).
+  try { await fetch('/api/cleanup', { method: 'POST', headers: authHeaders }); } catch (e) { /* the view still loads */ }
   const r = await fetch('/api/memories', { headers: authHeaders });
   if (!r.ok) { $('view').innerHTML = `<p class="empty" style="padding:24px">${esc(T.error)}: ${r.status}</p>`; return; }
   memories = await r.json();
@@ -972,10 +977,10 @@ function dayLabel(s) {
 function rowHTML(e) {
   const m = e.m, k = eventKey(e), open = openKey === k;
   const st = m.tags.includes(STATUS_TAG) ? ` <span class="stl">status</span>` : '';
-  return `<div class="row ${m.kind}${open ? ' open' : ''}" data-ev="${esc(k)}" data-id="${m.id}">
+  return `<div class="row ${esc(m.kind)}${open ? ' open' : ''}" data-ev="${esc(k)}" data-id="${esc(m.id)}">
     <div class="t">${m.pinned ? '◆ ' : ''}${esc(m.title)}${m.verified ? ' <span class="vf" title="' + esc(T.byWhom(m.verified.by, shortWhen(m.verified.at))) + '">✓</span>' : isInferred(m) ? ' <span class="inf" title="' + esc(T.inferred) + '">?</span>' : ''}${onHold.has(m.id) ? ' <span class="on-hold" title="' + esc(T.contra.onHoldT) + '">' + esc(T.contra.onHold) + '</span>' : ''}${validNote(m) ? ' <span class="on-hold" title="' + esc(T.validT) + '">' + esc(validNote(m)) + '</span>' : ''}</div>
     <div class="r">${scopePill(scopeOf(m))}<span class="what ${e.what.cls}">${esc(e.what.txt)} · ${esc(shortWhen(e.at))}</span></div>
-    <div class="x">${open ? `<span class="kt ${m.kind}">${m.kind}</span>${st} · ${esc(T.recalled.toLowerCase())} ${esc(T.times(m.recall_count))}${m.tags.filter(t => t !== STATUS_TAG).map(t => ` <button class="chip" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}` : esc(excerpt(m.content)) + st}</div>
+    <div class="x">${open ? `<span class="kt ${esc(m.kind)}">${esc(m.kind)}</span>${st} · ${esc(T.recalled.toLowerCase())} ${esc(T.times(m.recall_count))}${m.tags.filter(t => t !== STATUS_TAG).map(t => ` <button class="chip" data-tag="${esc(t)}">#${esc(t)}</button>`).join('')}` : esc(excerpt(m.content)) + st}</div>
     ${open ? detailHTML(m, false) : ''}
   </div>`;
 }
@@ -989,7 +994,7 @@ function toggleRow(k) {
 /* ---------- Shared detail (open row and project panel) ---------- */
 const linkedFrom = m => memories.filter(x => (x.links || []).includes(m.id));
 function linksHTML(m) {
-  const button = x => `<button class="chip" data-go="${x.id}" title="${esc(displayName(scopeOf(x)))}">${esc(x.title.slice(0, 60))}</button>`;
+  const button = x => `<button class="chip" data-go="${esc(x.id)}" title="${esc(displayName(scopeOf(x)))}">${esc(x.title.slice(0, 60))}</button>`;
   const outgoing = (m.links || []).map(id => memories.find(x => x.id === id)).filter(Boolean), incoming = linkedFrom(m);
   return (outgoing.length ? `<span>${T.linksTo}</span><b>${outgoing.map(button).join(' ')}</b>` : '') + (incoming.length ? `<span>${T.linkedFrom}</span><b>${incoming.map(button).join(' ')}</b>` : '');
 }
@@ -1146,11 +1151,11 @@ function detailHTML(m, vertical) {
         <span>${T.verified}</span><b>${m.verified ? '✓ ' + esc(T.byWhom(m.verified.by, shortWhen(m.verified.at))) : esc(T.notVerified)}</b>
         <span>${T.source}</span><b class="mono">${esc(m.source)}</b>
         ${m.provenance ? `<span>${T.writtenIn}</span><b class="mono">${[m.provenance.session ? 'session ' + esc(m.provenance.session) : '', m.provenance.commit ? 'commit ' + esc(m.provenance.commit.slice(0, 12)) + (m.provenance.branch ? ' (' + esc(m.provenance.branch) + ')' : '') : '', m.provenance.trace_id ? 'trace ' + esc(m.provenance.trace_id) + '/' + esc(m.provenance.span_id || '') : ''].filter(Boolean).join('<br>')}</b>` : ''}
-        ${(m.evidence || []).length ? `<span>${T.basedOn}</span><b>${m.evidence.map(e => `<em class="evid">${esc(T.evidenceKinds[e.kind] || e.kind)}</em> · ${esc(e.detail)}${e.url ? ` <a href="${esc(e.url)}" target="_blank" rel="noopener noreferrer">↗</a>` : ''}`).join('<br>')}</b>` : ''}
+        ${(m.evidence || []).length ? `<span>${T.basedOn}</span><b>${m.evidence.map(e => `<em class="evid">${esc(T.evidenceKinds[e.kind] || e.kind)}</em> · ${esc(e.detail)}${e.url ? (isWebUrl(e.url) ? ` <a href="${esc(e.url)}" target="_blank" rel="noopener noreferrer">↗</a>` : ` <span class="mono">${esc(e.url)}</span>`) : ''}`).join('<br>')}</b>` : ''}
         ${m.valid ? `<span title="${esc(T.validT)}">${T.validL}</span><b>${esc(T.validDesc(m.valid.from, m.valid.until))}${validNote(m) ? ` · <em class="evid">${esc(validNote(m))}</em>` : ''}</b>` : ''}
         ${reviewDate(m) ? `<span>${T.reviewOn}</span><b>${esc(reviewDate(m))} · ${esc(m.review_reason || T.noReviewReason)}</b>` : ''}
         ${onHold.has(m.id) ? `<span>${T.contra.onHold}</span><b><a href="#/contradicciones">${esc(T.contra.onHoldT)}</a></b>` : ''}
-        <span>${T.id}</span><b class="mono">${m.id}</b>
+        <span>${T.id}</span><b class="mono">${esc(m.id)}</b>
         ${linksHTML(m)}
         ${relatedHTML(m)}
       </div>
@@ -1245,7 +1250,7 @@ function renderReview() {
   const sessionsHTML = !candidates.length ? '' : `
     <div class="group"><h2>${esc(T.sessions)}</h2><span class="n">${candidates.length}</span></div>
     <p class="empty" style="padding:0 0 10px">${esc(T.sessionsSub)}</p>
-    ${candidates.map(c => `<div class="warn cand" data-c="${c.id}">
+    ${candidates.map(c => `<div class="warn cand" data-c="${esc(c.id)}">
       <div class="hdr"><span class="kt ${c.kind === 'preference' ? 'preference' : c.kind === 'decision' ? 'decision' : 'fact'}">${esc(T.candidateKinds[c.kind] || c.kind)}</span><a class="proj" href="${projectLink(c.project)}">${esc(displayName(c.project))}</a><span class="what">${esc(shortWhen(c.created_at))}</span></div>
       <div class="t">${esc(c.text)}</div>
       <div class="acts"><button class="btn" data-r="save">${esc(T.saveAs)}</button><button class="btn" data-r="drop">${esc(T.drop)}</button></div>
@@ -1441,7 +1446,7 @@ function brokenLinks(a, m) {
 function warningHTML(a) {
   const m = memories.find(x => x.id === a.memory_id), o = a.other_id && memories.find(x => x.id === a.other_id), isOpen = reviewOpen[warningKey(a)];
   if (!m) return '';
-  const row = x => `${scopePill(scopeOf(x))} <span class="kt ${x.kind}">${x.kind}</span> <span class="what">${esc(shortWhen(x.updated_at))}</span>`;
+  const row = x => `${scopePill(scopeOf(x))} <span class="kt ${esc(x.kind)}">${esc(x.kind)}</span> <span class="what">${esc(shortWhen(x.updated_at))}</span>`;
   // Merge (0.19.0): in a pair, the newer one absorbs the older; in «they disagree» the date decides.
   const mergeable = o && ['outdated', 'trade_duplicate', 'superseded', 'contradicts'].includes(a.kind);
   const [newer, older] = !o ? [null, null] : a.kind === 'contradicts' && m.updated_at > o.updated_at ? [m, o] : [o, m];
@@ -1499,7 +1504,7 @@ function renderContradictions() {
     const m = memories.find(x => x.id === a.memory_id), o = memories.find(x => x.id === a.other_id), k = warningKey(a);
     if (!m || !o) return '';
     const side = (x, lb, className) => `<div><span class="lb ${className}">${esc(lb)}</span><span class="t">${esc(x.title)}</span>
-        <div class="hdr">${scopePill(scopeOf(x))} <span class="kt ${x.kind}">${x.kind}</span> <span class="what">${esc(shortWhen(x.updated_at))}</span></div>
+        <div class="hdr">${scopePill(scopeOf(x))} <span class="kt ${esc(x.kind)}">${esc(x.kind)}</span> <span class="what">${esc(shortWhen(x.updated_at))}</span></div>
         <div class="md">${md(x.content)}</div>
         <button class="btn pri choose" data-r="holds" data-id="${esc(x.id)}">${esc(T.contra.holds)}</button></div>`;
     return `<div class="warn contra" data-k="${esc(k)}">
@@ -1536,7 +1541,7 @@ function renderContradictions() {
 function renderTrash() {
   const rows = trash.map(o => `<div class="warn trash" data-t="${esc(o.id)}">
       <div class="hdr"><span class="t">${esc(o.title)}</span></div>
-      <div class="hdr">${scopePill(o.project || (o.space ? SPACE_PREFIX + o.space : ''))} <span class="kt ${o.kind}">${o.kind}</span> <span class="what">${esc(T.forgottenBy(o.by, shortWhen(o.deleted_at)))}</span></div>
+      <div class="hdr">${scopePill(o.project || (o.space ? SPACE_PREFIX + o.space : ''))} <span class="kt ${esc(o.kind)}">${esc(o.kind)}</span> <span class="what">${esc(T.forgottenBy(o.by, shortWhen(o.deleted_at)))}</span></div>
       <div class="acts"><button class="btn pri" data-r="restore">${esc(T.restore)}</button></div>
     </div>`).join('');
   $('view').innerHTML = `<div class="rev">
@@ -1639,7 +1644,7 @@ function renderOverview() {
         ${more(x.open_decisions.count, x.open_decisions.items)}
         <div><a class="btn" href="#/proyectos">${esc(P.decideIn)}</a></div>` : ''}
       ${x.pinned.count ? `<div class="sub">${esc(P.pinned)}<span>${x.pinned.count}</span></div>
-        <div class="lst">${x.pinned.items.map(m => row({ ...m, title: '◆ ' + m.title }, `${where(m, x)} · <span class="kt ${m.kind}">${m.kind}</span>`)).join('')}</div>
+        <div class="lst">${x.pinned.items.map(m => row({ ...m, title: '◆ ' + m.title }, `${where(m, x)} · <span class="kt ${esc(m.kind)}">${esc(m.kind)}</span>`)).join('')}</div>
         ${more(x.pinned.count, x.pinned.items)}` : ''}
     </div>`;
   };
@@ -1786,7 +1791,7 @@ function graphHTML(ms, p) {
   ring(insideNodes, r1 * 1.6, r1 * 0.8);
   ring(externalNodes, Math.min(W / 2 - 40, r1 * 1.6 + 120), Math.min(H / 2 - 24, r1 * 0.8 + 70));
   const lines = edges.filter(([a, b]) => pos.has(a) && pos.has(b)).map(([a, b]) => { const [x1, y1] = pos.get(a), [x2, y2] = pos.get(b); return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"></line>`; }).join('');
-  const node = (m, isInside) => { const [x, y] = pos.get(m.id); return `<circle class="${m.kind}${isInside ? '' : ' outside'}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${isInside ? 8 : 6}" data-go="${m.id}"><title>${esc(m.title)}</title></circle>` + (showLabels ? `<text x="${(x + 11).toFixed(1)}" y="${(y + 4).toFixed(1)}">${esc(m.title.slice(0, 28))}</text>` : ''); };
+  const node = (m, isInside) => { const [x, y] = pos.get(m.id); return `<circle class="${esc(m.kind)}${isInside ? '' : ' outside'}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${isInside ? 8 : 6}" data-go="${esc(m.id)}"><title>${esc(m.title)}</title></circle>` + (showLabels ? `<text x="${(x + 11).toFixed(1)}" y="${(y + 4).toFixed(1)}">${esc(m.title.slice(0, 28))}</text>` : ''); };
   return `<div class="conns"><div class="lb">${T.connections} · ${insideNodes.length + externalNodes.length}<a class="ga" href="#/grafo/${encodeURIComponent(p || '@global')}">${esc(T.graph.openInGraph)} →</a></div><svg viewBox="0 0 ${W} ${H}" role="img">${lines}${insideNodes.map(m => node(m, true)).join('')}${externalNodes.map(m => node(m, false)).join('')}</svg></div>`;
 }
 
@@ -1799,7 +1804,7 @@ function renderProject(p) {
     const v = sorted.filter(x => x.kind === t), showAll = openColumns[p + t], vis = showAll ? v : v.slice(0, PER_COLUMN);
     return `<div class="col">
       <div class="ch"><i class="k ${t}"></i><span class="kt ${t}">${t}</span><span class="n">${v.length}</span></div>
-      ${vis.map(x => `<button class="mc" data-id="${x.id}" aria-current="${m && m.id === x.id}"><span class="t">${x.pinned ? '◆ ' : ''}${esc(x.title)}</span><span class="m">${esc(shortWhen(x.updated_at))}${x.tags.includes(STATUS_TAG) ? ' <span class="stl">status</span>' : ''}</span></button>`).join('')}
+      ${vis.map(x => `<button class="mc" data-id="${esc(x.id)}" aria-current="${m && m.id === x.id}"><span class="t">${x.pinned ? '◆ ' : ''}${esc(x.title)}</span><span class="m">${esc(shortWhen(x.updated_at))}${x.tags.includes(STATUS_TAG) ? ' <span class="stl">status</span>' : ''}</span></button>`).join('')}
       ${v.length > PER_COLUMN ? `<button class="see-more" data-col="${t}">${showAll ? T.less : T.moreN(v.length - PER_COLUMN)}</button>` : ''}
     </div>`;
   }).join('');
@@ -1818,7 +1823,7 @@ function renderProject(p) {
       ${ms.length ? `<div class="cols">${cols}</div>` : `<p class="empty">${T.nothing}</p>`}
     </div>
     ${m ? `<aside class="panel" id="panel">
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="kt ${m.kind}">${m.kind}</span>${m.tags.map(t => `<span class="chip">#${esc(t)}</span>`).join('')}<button class="close" id="close">Esc ✕</button></div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="kt ${esc(m.kind)}">${esc(m.kind)}</span>${m.tags.map(t => `<span class="chip">#${esc(t)}</span>`).join('')}<button class="close" id="close">Esc ✕</button></div>
       <h2>${m.pinned ? '◆ ' : ''}${esc(m.title)}</h2>
       ${detailHTML(m, true)}
     </aside>` : ''}
@@ -1908,7 +1913,7 @@ function relatedByEntity(m, max) {
 function relatedHTML(m) {
   const r = relatedByEntity(m, 8);
   if (!r.length) return '';
-  return `<span>${T.shareFiles}</span><b>${r.map(x => `<button class="chip" data-go="${x.m.id}" title="${esc(x.why.join(' · ') + ' — ' + displayName(scopeOf(x.m)))}">${esc(x.m.title.slice(0, 60))}</button>`).join(' ')}</b>`;
+  return `<span>${T.shareFiles}</span><b>${r.map(x => `<button class="chip" data-go="${esc(x.m.id)}" title="${esc(x.why.join(' · ') + ' — ' + displayName(scopeOf(x.m)))}">${esc(x.m.title.slice(0, 60))}</button>`).join(' ')}</b>`;
 }
 
 /* ---------- Graph: #/grafo (1.16) ---------- */
@@ -2257,7 +2262,7 @@ function graphTip(g, n, px, py) {
   if (!n) { tip.hidden = true; return; }
   const G = T.graph;
   tip.innerHTML = n.type === 'memory'
-    ? `<b>${esc(n.m.title)}</b><span><i class="k ${n.m.kind}"></i>${esc(n.m.kind)} · ${esc(displayName(scopeOf(n.m)))} · ${esc(shortWhen(n.m.created_at))}</span>`
+    ? `<b>${esc(n.m.title)}</b><span><i class="k ${esc(n.m.kind)}"></i>${esc(n.m.kind)} · ${esc(displayName(scopeOf(n.m)))} · ${esc(shortWhen(n.m.created_at))}</span>`
     : `<b>${esc(n.type === 'file' ? n.full : n.label)}</b><span>${esc(G.nodeKinds[n.type])} · ${esc(G.ofN(n.n || n.deg))}</span>`;
   tip.hidden = false;
   const W = g.cv.clientWidth;
@@ -2286,9 +2291,9 @@ function graphPanelHTML() {
   const n = graph.byId.get(graphSel) || null;
   const mid = graphSel.startsWith('m:') ? graphSel.slice(2) : null, m = mid && memories.find(x => x.id === mid);
   if (m) return `<aside class="panel" id="panel">
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="kt ${m.kind}">${m.kind}</span>${scopePill(scopeOf(m))}<button class="close" id="close">Esc ✕</button></div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="kt ${esc(m.kind)}">${esc(m.kind)}</span>${scopePill(scopeOf(m))}<button class="close" id="close">Esc ✕</button></div>
       <h2>${m.pinned ? '◆ ' : ''}${esc(m.title)}</h2>
-      <p><button class="btn" data-goproj="${m.id}">${esc(G.openInProject)}</button></p>
+      <p><button class="btn" data-goproj="${esc(m.id)}">${esc(G.openInProject)}</button></p>
       ${detailHTML(m, true)}
     </aside>`;
   if (!n) return '';
@@ -2302,7 +2307,7 @@ function graphPanelHTML() {
       <h2>${esc(n.type === 'file' ? fileLabel(n.full) : n.label)}</h2>
       ${n.type === 'file' ? `<p class="mono gfull">${esc(n.full)}</p>` : ''}
       <p class="gsub">${esc(G.ofN(ms.length))}${go ? ` &nbsp; ${go}` : ''}</p>
-      <div class="glist">${ms.map(x => `<button class="mc" data-gsel="m:${x.id}"><span class="t"><i class="k ${x.kind}"></i> ${x.pinned ? '◆ ' : ''}${esc(x.title)}</span><span class="m">${esc(shortWhen(x.updated_at))}</span></button>`).join('')}</div>
+      <div class="glist">${ms.map(x => `<button class="mc" data-gsel="m:${esc(x.id)}"><span class="t"><i class="k ${esc(x.kind)}"></i> ${x.pinned ? '◆ ' : ''}${esc(x.title)}</span><span class="m">${esc(shortWhen(x.updated_at))}</span></button>`).join('')}</div>
     </aside>`;
 }
 

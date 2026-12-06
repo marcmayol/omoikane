@@ -89,6 +89,40 @@ impl Server {
         panic!("the server didn't start");
     }
 
+    /// The whole response (status line, headers and body) to a request written by hand.
+    fn raw(&self, request: &str) -> String {
+        for _ in 0..100 {
+            if let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", self.1)) {
+                s.write_all(request.as_bytes()).unwrap();
+                let mut v = Vec::new();
+                s.read_to_end(&mut v).unwrap();
+                return String::from_utf8_lossy(&v).into_owned();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("the server didn't start");
+    }
+
+    /// The view token the page carries (`<meta name="omoikane-view">`).
+    fn view_token(&self) -> String {
+        let page = self.get("/");
+        let i = page.find("name=\"omoikane-view\" content=\"").expect("view meta") + "name=\"omoikane-view\" content=\"".len();
+        page[i..i + page[i..].find('"').unwrap()].to_string()
+    }
+
+    /// The view's «Run» button: the command, with the page's Origin and view token.
+    fn run(&self, command: &str) -> (u16, String) {
+        let body = serde_json::json!({ "command": command }).to_string();
+        let r = self.raw(&format!(
+            "POST /api/run HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\nOrigin: http://127.0.0.1:{p}\r\nX-Omoikane-View: {}\r\nAuthorization: Bearer secreto\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            self.view_token(),
+            body.len(),
+            p = self.1
+        ));
+        let status = r.get(9..12).and_then(|e| e.parse().ok()).unwrap_or(0);
+        (status, r.find("\r\n\r\n").map(|i| r[i + 4..].to_string()).unwrap_or_default())
+    }
+
     fn get(&self, path: &str) -> String {
         let (e, c) = self.request("GET", path, "");
         assert_eq!(e, 200, "GET {path}: {c}
@@ -397,4 +431,183 @@ fn the_panel_asks_whether_a_draft_holds_a_secret() {
     };
     assert!(!ask("Texto normal sin nada raro."));
     assert!(ask("export GH_TOKEN=ghp_4f9KzR2mXq8LwT6vN1bJ7cY3sH5dA0pE9uQ2"));
+}
+
+/// The space of a project, by its name (empty: none).
+fn space_of(p: &Fixture, name: &str) -> String {
+    p.db()
+        .query_row("SELECT coalesce((SELECT key FROM space WHERE id = project.space_id), '') FROM project WHERE name = ?1", [name], |f| f.get(0))
+        .unwrap()
+}
+
+/// 1.21: the «Run» button stays inside the panel's space, like every other route. From acme, a
+/// command naming globex's project, putting a project into another space or carrying `--force` is
+/// refused before anything runs; one about acme's own projects still runs. The child gets the
+/// checked project, not the text (it looks over every space). Before, `projects move globex --space
+/// acme --force` moved globex into acme.
+#[test]
+fn run_button_stays_in_the_panels_space() {
+    let p = Fixture { dir: common::TempDir::new("run-espacio") };
+    for n in ["acme-api", "acme-web", "globex", "notas"] {
+        std::fs::create_dir_all(p.project(n).join(".git")).unwrap();
+    }
+    let home = p.home();
+    p.ok(&home, &["space", "add", "Acme"]);
+    p.ok(&home, &["space", "add", "globex"]);
+    for n in ["acme-api", "acme-web", "globex", "notas"] {
+        p.ok(&p.project(n), &["remember", "-f", "-k", "fact", "-t", &format!("Nota de {n}"), "Algo."]);
+    }
+    for (e, n) in [("acme", "acme-api"), ("acme", "acme-web"), ("globex", "globex")] {
+        p.ok(&home, &["space", "assign", e, p.project(n).to_str().unwrap()]);
+    }
+    let s = serve(&p, &p.project("acme-api"));
+    for command in [
+        "omoi projects move globex --space acme --force",
+        "omoi projects move globex --space acme",
+        "omoi projects move acme-web --space globex",
+        "omoi projects move notas --space acme",
+        "omoi projects merge globex acme-api",
+        "omoi projects merge acme-web acme-api --force",
+        "omoi space unassign globex --force",
+        "omoi space unassign acme-web --force",
+        "omoi projects distinct globex",
+        "omoi projects keep globex",
+    ] {
+        let (code, body) = s.run(command);
+        assert_eq!(code, 403, "{command}: {body}");
+        assert!(!body.contains("notas") || command.contains("notas"), "{command} names notas: {body}");
+    }
+    // The folder of globex, as text, doesn't get through either.
+    let globex_dir = p.project("globex");
+    let (code, body) = s.run(&format!("omoi projects keep \"{}\"", globex_dir.display()));
+    assert_eq!(code, 403, "{body}");
+    assert_eq!(space_of(&p, "globex"), "globex");
+    assert_eq!(space_of(&p, "acme-web"), "acme");
+    assert_eq!(space_of(&p, "notas"), "");
+    // Inside its space, yes.
+    let (code, body) = s.run("omoi projects distinct acme-api acme-web");
+    assert_eq!(code, 200, "{body}");
+    let (code, body) = s.run("omoi projects keep acme-web");
+    assert_eq!(code, 200, "{body}");
+    drop(s);
+
+    // From the user's folder everything is visible: the same command moves it.
+    let s = serve(&p, &home);
+    let (code, body) = s.run("omoi projects move notas --space acme");
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(space_of(&p, "notas"), "acme");
+}
+
+/// 1.21: no response of the panel can be framed by another site (a transparent iframe over «Verify» or
+/// «Forget»), types aren't guessed and no Referer leaves. The page only runs its own script: the
+/// nonce in its policy is the one on its `<script>`, new on every load.
+#[test]
+fn every_response_forbids_framing() {
+    let p = Fixture { dir: common::TempDir::new("marcos") };
+    let home = p.home();
+    std::fs::create_dir_all(&home).unwrap();
+    p.ok(&home, &["remember", "-k", "fact", "-t", "Algo", "--global", "Para que haya base."]);
+    let s = serve(&p, &home);
+    let get = |path: &str, auth: bool| {
+        s.raw(&format!(
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{}Connection: close\r\n\r\n",
+            s.1,
+            if auth { "Authorization: Bearer secreto\r\n" } else { "" }
+        ))
+    };
+    let header = |r: &str, k: &str| -> Option<String> {
+        let head = &r[..r.find("\r\n\r\n").unwrap_or(r.len())];
+        head.lines().find_map(|l| l.split_once(':').filter(|(n, _)| n.trim().eq_ignore_ascii_case(k)).map(|(_, v)| v.trim().to_string()))
+    };
+    for (path, auth) in [("/", false), ("/icono.png", false), ("/health", false), ("/api/memories", true), ("/api/memories", false), ("/nada", true)] {
+        let r = get(path, auth);
+        assert_eq!(header(&r, "X-Frame-Options").as_deref(), Some("DENY"), "{path}: {r}");
+        assert!(header(&r, "Content-Security-Policy").is_some_and(|c| c.contains("frame-ancestors 'none'")), "{path}: {r}");
+        assert_eq!(header(&r, "X-Content-Type-Options").as_deref(), Some("nosniff"), "{path}");
+        assert_eq!(header(&r, "Referrer-Policy").as_deref(), Some("no-referrer"), "{path}");
+    }
+    let nonce = |r: &str| {
+        let csp = header(r, "Content-Security-Policy").unwrap();
+        let i = csp.find("'nonce-").expect("script nonce") + "'nonce-".len();
+        csp[i..i + csp[i..].find('\'').unwrap()].to_string()
+    };
+    let (a, b) = (get("/", false), get("/", false));
+    let n = nonce(&a);
+    assert!(n.len() >= 32, "{n}");
+    assert!(a.contains(&format!("<script nonce=\"{n}\">")), "the page's script carries the nonce");
+    assert!(!a.contains("__OMOIKANE_NONCE__"));
+    assert_ne!(n, nonce(&b), "a new nonce on every load");
+}
+
+/// 1.21: what a browser marks as coming from another site never reaches the data or the actions, a
+/// request without `Host` is refused, and the cleanup the page asks for is a POST.
+#[test]
+fn cross_site_and_hostless_requests_are_refused() {
+    let p = Fixture { dir: common::TempDir::new("otros-sitios") };
+    let home = p.home();
+    std::fs::create_dir_all(&home).unwrap();
+    p.ok(&home, &["remember", "-k", "fact", "-t", "Algo", "--global", "Para que haya base."]);
+    let s = serve(&p, &home);
+    let status = |r: String| r.get(9..12).and_then(|e| e.parse::<u16>().ok()).unwrap_or(0);
+    for path in ["/api/memories", "/api/trash", "/tools", "/search?q=algo"] {
+        let r = s.raw(&format!(
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nSec-Fetch-Site: cross-site\r\nAuthorization: Bearer secreto\r\nConnection: close\r\n\r\n",
+            s.1
+        ));
+        assert_eq!(status(r), 403, "{path}");
+        let r = s.raw(&format!(
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nSec-Fetch-Site: same-origin\r\nAuthorization: Bearer secreto\r\nConnection: close\r\n\r\n",
+            s.1
+        ));
+        assert_eq!(status(r), 200, "{path} from the page itself");
+    }
+    let r = s.raw("GET /api/memories HTTP/1.0\r\nAuthorization: Bearer secreto\r\n\r\n");
+    assert_eq!(status(r), 403, "no Host");
+    let (code, body) = s.post("/api/cleanup", serde_json::json!({}));
+    assert_eq!(code, 200, "{body}");
+}
+
+/// 1.21: `/health` answers without the bearer token, and with a challenge it proves the server holds
+/// `OMOIKANE_HTTP_TOKEN` (an HMAC of the challenge) without ever sending it: what `serve --open` checks
+/// before opening a URL with the token for a server already on its port. Something else on the port
+/// that just says «ok» doesn't get the browser (nor the token).
+#[test]
+fn health_proves_the_token_without_sending_it() {
+    let p = Fixture { dir: common::TempDir::new("salud") };
+    let home = p.home();
+    std::fs::create_dir_all(&home).unwrap();
+    let s = serve(&p, &home);
+    let r = s.raw(&format!("GET /health?challenge=abc123 HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n", s.1));
+    assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+    let body: serde_json::Value = serde_json::from_str(&r[r.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"secreto");
+    let expected: String = ring::hmac::sign(&key, b"omoikane-health:abc123").as_ref().iter().map(|x| format!("{x:02x}")).collect();
+    assert_eq!(body["proof"], expected, "{body}");
+    assert!(!r.contains("secreto"), "{r}");
+
+    let squatter = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = squatter.local_addr().unwrap().port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    {
+        let seen = seen.clone();
+        std::thread::spawn(move || {
+            for mut c in squatter.incoming().flatten() {
+                let mut b = [0u8; 4096];
+                let n = c.read(&mut b).unwrap_or(0);
+                seen.lock().unwrap().push_str(&String::from_utf8_lossy(&b[..n]));
+                let _ = c.write_all(b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true}");
+            }
+        });
+    }
+    let o = p
+        .command(&home)
+        .args(["serve", "--open", "--port", &port.to_string()])
+        .env("OMOIKANE_HTTP_TOKEN", "secreto")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success(), "it must not take the squatter for itself: {err}");
+    assert!(err.contains("OMOIKANE_HTTP_TOKEN"), "{err}");
+    assert!(!seen.lock().unwrap().contains("secreto"), "the token went to the squatter");
 }
