@@ -1197,6 +1197,12 @@ fn update_in(tx: &Transaction, id: &str, c: Changes, origin: Option<&Origin>, mo
         (before.project_id, before_space)
     };
     let moved = project_id != before.project_id || space_id != before_space;
+    // A client's memory made global (only the person can: `mcp` refuses it to an agent in a project) keeps
+    // its id, and its history is client text: it stays on this machine and is shown only from a general
+    // folder, and promoting it to a trade later creates a new memory (`trades::history_local_only`).
+    if origin.is_none() && moved && project_id == 0 && space_id.is_none() && !before.space.is_empty() {
+        tx.execute("INSERT OR IGNORE INTO meta(k, v) VALUES ('historial_local:' || ?1, '')", [id])?;
+    }
     // What expires verdicts: title, content or kind (pinning, tagging or moving don't).
     let judged_changed = after.title != before.title || after.content != before.content || after.kind_str() != before.kind_str();
     let text_changed = judged_changed || after.paths != before.paths || after.tags != before.tags;

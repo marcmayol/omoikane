@@ -1113,10 +1113,10 @@ pub fn leaks(db: &Connection, text: &str) -> Result<Vec<Leak>> {
     Ok(v)
 }
 
-/// The memories whose history doesn't travel: those a pre-1.8.0 version (unreleased) promoted
-/// from a client to a trade with the same id and recorded in `meta('historial_local:<id>')`. Since
-/// promoting a client's memory creates a new memory ([`create_trade_memory`]) none is recorded any more; those
-/// that exist still don't travel and their history is only shown from a general folder
+/// The memories whose history doesn't travel, recorded in `meta('historial_local:<id>')`: those a
+/// pre-1.8.0 version (unreleased) promoted from a client to a trade with the same id and, since 1.21,
+/// those the person made global from a client's space (`memory::update`; an agent in a project can't).
+/// Their history was client text: it doesn't travel and is only shown from a general folder
 /// (`memory::history_in`).
 pub(crate) fn local_only_histories(db: &Connection) -> Result<HashSet<String>> {
     let mut q = db.prepare("SELECT substr(k, 17) FROM meta WHERE k LIKE 'historial_local:%'")?;
@@ -1162,7 +1162,8 @@ pub struct Plan {
 ///
 /// Promoting a personal memory (of a project without a space) moves it with its id, its history and its
 /// verdicts: all of that belongs to the person. Promoting a client's creates a new memory (`create_new`):
-/// its history and verdicts belong to the client and must not reach the others.
+/// its history and verdicts belong to the client and must not reach the others. So does promoting a global
+/// one that was a client's (moved with its id, see [`history_local_only`]).
 pub fn on_update(db: &Connection, current: &Memory, p: ChangeRequest) -> Result<std::result::Result<Plan, Vec<Leak>>> {
     let normalize = |v: &[String]| -> Vec<String> {
         let mut v: Vec<String> = v.iter().map(|t| t.trim().trim_start_matches('#').to_lowercase()).filter(|t| !t.is_empty()).collect();
@@ -1210,7 +1211,9 @@ pub fn on_update(db: &Connection, current: &Memory, p: ChangeRequest) -> Result<
             Some(d) => d.cloned(),
             None => crate::memory::data_of(db, &[current.id.as_str()])?.remove(&current.id),
         };
-        leak_fields(&[("title", &title), ("content", &content), ("paths", &paths.join(" "))], &base, None, data.as_ref())
+        // The reason stays in its history (and in the verdicts it carries), which every client of the trade reads.
+        let reason = c.reason.clone().unwrap_or_default();
+        leak_fields(&[("title", &title), ("content", &content), ("paths", &paths.join(" ")), ("reason", &reason)], &base, None, data.as_ref())
     } else {
         // It was already of this trade: what's new (what `replace` and `append` put, the title, the content and
         // the paths that come, the tags it didn't have and the new data).
@@ -1219,6 +1222,7 @@ pub fn on_update(db: &Connection, current: &Memory, p: ChangeRequest) -> Result<
         parts.extend(c.title.clone().map(|t| ("title", t)));
         parts.extend(c.content.clone().map(|t| ("content", t)));
         parts.extend(c.paths.iter().flatten().cloned().map(|r| ("paths", r)));
+        parts.extend(c.reason.clone().map(|r| ("reason", r)));
         let had = normalize(&current.tags);
         let new_tags: Vec<String> = base.iter().filter(|t| !had.contains(t)).cloned().collect();
         leak_fields(&parts.iter().map(|(c, t)| (*c, t.as_str())).collect::<Vec<_>>(), &new_tags, None, p.data.flatten())
@@ -1230,7 +1234,9 @@ pub fn on_update(db: &Connection, current: &Memory, p: ChangeRequest) -> Result<
     Ok(Ok(Plan {
         tags: changed(trade_tags(base, &trades, final_for.as_deref())),
         make_global: !current.global(),
-        create_new: !current.global() && !current.space.is_empty(),
+        // A client's memory, or one that was a client's and was made global with its id (its history is
+        // still client text, `history_local_only`): a new memory, not this one with that history.
+        create_new: (!current.global() && !current.space.is_empty()) || (was.is_empty() && history_local_only(db, &current.id)?),
     }))
 }
 
