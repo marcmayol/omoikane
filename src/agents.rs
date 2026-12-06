@@ -8,7 +8,14 @@
 //!   (they have to be approved once with `/hooks`), instructions in `~/.codex/AGENTS.md`. Codex
 //!   starts MCP servers with a short list of system variables, so the server entry names Omoikane's in
 //!   `env_vars` (checked with Codex 0.174: without it, `OMOIKANE_DB` reached the hooks but not the
-//!   `remember` tool). The other agents checked (OpenCode) pass on the whole environment.
+//!   `remember` tool). Its `PreToolUse` hook for `apply_patch` brings the memories of the files the
+//!   patch touches (1.22; shell commands don't say which files they read, so they are left out).
+//! - Which agents filter the MCP server's environment (1.22, December 2026): Codex and Copilot CLI pass on
+//!   only a few system variables (`env_vars` in Codex, `${NAME:-}` references in Copilot's `env`); Gemini
+//!   CLI drops names that look secret (`OMOIKANE_AUTHOR`) and, on GitHub Actions, every name not in
+//!   `security.environmentVariableRedaction.allowed`, where setup adds Omoikane's. OpenCode (tested,
+//!   1.14.41), Qwen Code, Kimi Code, Pi, Kilo Code and Grok Build pass on the whole environment (their
+//!   source code). Cursor, Kiro, Windsurf, Antigravity and Amp don't document it (docs/agents.md).
 //! - Gemini CLI: MCP and hooks (`SessionStart`, `BeforeAgent`) in `~/.gemini/settings.json`,
 //!   instructions in `~/.gemini/GEMINI.md`.
 //! - Cursor: MCP in `~/.cursor/mcp.json`; its `sessionStart` hook can add context, the per-prompt
@@ -50,6 +57,7 @@
 //! skills) and Antigravity (its workflows stopped working). In all of them it is a text for the model,
 //! which starts `omoi serve --open` with its terminal.
 
+use crate::recall;
 use crate::tr;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -247,7 +255,10 @@ pub fn plan(agent: &str) -> Result<Vec<FileChange>> {
                 let on_close = format!("{} recall --session-end", command_prefix(&omoi, Shell::Powershell));
                 let c = timed_hook(j, "SessionEnd", None, &on_close, 3)?;
                 let e = timed_hook(j, "PreCompact", None, &on_close, 10)?;
-                Ok(a || b || c || e)
+                // Before a patch (1.22): the memories of the files it changes. Codex sends the patch
+                // in `tool_input.command`; shell commands are left out (see `recall::files_of`).
+                let f = timed_hook(j, "PreToolUse", Some(recall::CODEX_PATCH_TOOL), &format!("{} recall --file-open", command_prefix(&omoi, Shell::Powershell)), 5)?;
+                Ok(a || b || c || e || f)
             })? {
                 v.push(c);
             }
@@ -270,7 +281,10 @@ pub fn plan(agent: &str) -> Result<Vec<FileChange>> {
                 let on_close = format!("{} recall --session-end", command_prefix(&omoi, Shell::Powershell));
                 let e = claude_style_hook(j, "SessionEnd", Some("*"), &on_close)?;
                 let f = claude_style_hook(j, "PreCompress", Some("*"), &on_close)?;
-                Ok(a || b || c || e || f)
+                // Gemini starts MCP servers with its secret redaction always on: a name with `AUTH`
+                // (`OMOIKANE_AUTHOR`) is dropped, and on GitHub Actions every name not allowed (1.22).
+                let g = gemini_allowed_vars(j, crate::environment::FORWARDED_VARS)?;
+                Ok(a || b || c || e || f || g)
             })? {
                 v.push(c);
             }
@@ -384,7 +398,17 @@ pub fn plan(agent: &str) -> Result<Vec<FileChange>> {
         }
         "copilot" => {
             let d = h.join(".copilot");
-            mcp_in(&mut v, d.join("mcp-config.json"), "mcpServers", json!({ "type": "local", "command": omoi, "args": ["mcp"], "tools": ["*"] }))?;
+            // Copilot passes on to MCP servers only `PATH` and a few system variables: Omoikane's
+            // are referenced in `env` so they keep the session's value (1.22).
+            let entry = json!({ "type": "local", "command": omoi, "args": ["mcp"], "tools": ["*"] });
+            if let Some(c) = json_change(d.join("mcp-config.json"), tr!("MCP server, with the OMOIKANE_* variables the hooks see", "servidor MCP, con las variables OMOIKANE_* que ven los hooks"), &|j| {
+                let servers = object_at(j, "mcpServers")?;
+                let a = put_server(servers, entry.clone());
+                let b = servers.get_mut("omoikane").is_some_and(|e| with_env_references(e, crate::environment::FORWARDED_VARS));
+                Ok(a || b)
+            })? {
+                v.push(c);
+            }
             instructions_in(&mut v, d.join("copilot-instructions.md"))?;
             let hook = |args: &str| {
                 json!([{
@@ -526,6 +550,46 @@ pub fn configured() -> Vec<&'static str> {
         .filter(|(_, fs)| fs.iter().any(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains("omoikane"))))
         .map(|(a, _)| a)
         .collect()
+}
+
+/// Adds to an MCP entry's `env` a reference to each variable of `forward` that it doesn't set already,
+/// as `${NAME:-}` (Copilot and VS Code expand it from their own environment, and to nothing if it isn't
+/// set; `omoi` takes an empty value, or one left unexpanded, as not set). Nothing if `env` isn't an object.
+fn with_env_references(entry: &mut Value, forward: &[&str]) -> bool {
+    if !entry.is_object() || entry.get("env").is_some_and(|e| !e.is_object()) {
+        return false;
+    }
+    let env = entry.as_object_mut().and_then(|o| o.entry("env").or_insert_with(|| json!({})).as_object_mut());
+    let Some(env) = env else { return false };
+    let mut changed = false;
+    for n in forward {
+        if !env.contains_key(*n) {
+            env.insert((*n).to_string(), json!(format!("${{{n}:-}}")));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Adds the names of `forward` that are missing to Gemini's `security.environmentVariableRedaction.allowed`
+/// (compared without case, as Gemini does). The rest of `security` is left as it is; if some level
+/// isn't an object, nothing is touched.
+fn gemini_allowed_vars(j: &mut Value, forward: &[&str]) -> Result<bool> {
+    let mut at = &mut *j;
+    for key in ["security", "environmentVariableRedaction"] {
+        let Some(o) = at.as_object_mut() else { return Ok(false) };
+        at = o.entry(key).or_insert_with(|| json!({}));
+    }
+    let Some(o) = at.as_object_mut() else { return Ok(false) };
+    let Some(list) = o.entry("allowed").or_insert_with(|| json!([])).as_array_mut() else { return Ok(false) };
+    let mut changed = false;
+    for n in forward {
+        if !list.iter().any(|x| x.as_str().is_some_and(|x| x.eq_ignore_ascii_case(n))) {
+            list.push(json!(n));
+            changed = true;
+        }
+    }
+    Ok(changed)
 }
 
 /// Grok Build's folder: `GROK_HOME` or `~/.grok`.

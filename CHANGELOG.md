@@ -4,6 +4,15 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.22.0 (unreleased)
+
+### Other agents
+- Codex: `omoi setup codex` registers a `PreToolUse` hook for `apply_patch` (5 s timeout). Before a patch, the memories of the files it updates, adds, deletes or moves come in, as Read/Edit/Write bring them in Claude Code: at most 3 per file and 6 per patch, once per session. Shell commands are left out because they don't say which files they read. An existing `hooks.json` gets the hook with `omoi setup codex` or when 1.22 installs; approve it once with `/hooks`.
+- Copilot CLI passes only `PATH` and a few system variables to MCP servers, like Codex. `omoi setup copilot` now writes Omoikane's variables in the server's `env` as `${NAME:-}`, so `remember` uses the same database as the hooks. Values you already set stay as they are.
+- Gemini CLI drops variables whose names look secret from the MCP server's environment (`OMOIKANE_AUTHOR`, because of `AUTH`), and on GitHub Actions it drops every one not allowed. `omoi setup gemini` adds Omoikane's to `security.environmentVariableRedaction.allowed`.
+- An `OMOIKANE_DB`, `OMOIKANE_HOME` or `OMOIKANE_MODELS` that arrives as an unexpanded reference (`${OMOIKANE_DB}`, `${OMOIKANE_DB:-}`, `$OMOIKANE_DB`) counts as not set. Before, `omoi` created a database with that name in the current folder.
+- Which agents pass these variables to the MCP server, and how that was checked: [docs/agents.md](docs/agents.md).
+
 ## 1.21.0 (2026-12-06)
 
 ### Security: what a security audit and a second code review found

@@ -35,7 +35,7 @@ const CURRENT_FILE: &str = "actual";
 
 /// `OMOIKANE_MODELS`, or `models` in Omoikane's folder (`OMOIKANE_HOME` or `~/.omoikane`).
 pub fn dir() -> PathBuf {
-    if let Some(r) = std::env::var_os("OMOIKANE_MODELS").filter(|r| !r.is_empty()) {
+    if let Some(r) = crate::environment::var_os("OMOIKANE_MODELS") {
         return PathBuf::from(r);
     }
     crate::environment::home().unwrap_or_else(|| PathBuf::from(".omoikane")).join("models")

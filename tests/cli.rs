@@ -721,6 +721,111 @@ fn setup_codex_forwards_omoikane_variables_to_the_mcp_server() {
     assert!(String::from_utf8_lossy(&o.stdout).contains("nothing to do"), "{}", String::from_utf8_lossy(&o.stdout));
 }
 
+/// 1.22: `setup codex` registers `PreToolUse` for `apply_patch` (`omoi recall --file-open`, short
+/// timeout), also in the `hooks.json` an earlier version left, next to the user's own hooks and without
+/// touching anything else; once.
+#[test]
+fn setup_codex_brings_memories_before_a_patch() {
+    let e = TestEnv::new("setup-codex-pretool");
+    let home = e.dir.join("casa");
+    let h = home.to_str().unwrap();
+    let hooks = home.join(".codex/hooks.json");
+    let read = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&hooks).unwrap()).unwrap();
+    let is_ours = |x: &serde_json::Value| x["matcher"] == "apply_patch" && x["hooks"][0]["command"].as_str().is_some_and(|c| c.ends_with("recall --file-open"));
+    // A new installation.
+    let o = e.omoi_with(&["setup", "codex", "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let j = read();
+    let pre = j["hooks"]["PreToolUse"].as_array().expect("PreToolUse");
+    assert_eq!(pre.len(), 1, "{j}");
+    assert!(is_ours(&pre[0]), "{j}");
+    assert_eq!(pre[0]["hooks"][0]["timeout"], 5);
+    // What 1.21 left, with a hook of the user's for the shell: only the entry is added.
+    let old = serde_json::json!({ "hooks": {
+        "SessionStart": [{ "matcher": "startup|resume|clear|compact", "hooks": [{ "type": "command", "command": "omoi recall --session-start" }] }],
+        "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "omoi recall" }] }],
+        "SessionEnd": [{ "hooks": [{ "type": "command", "command": "omoi recall --session-end", "timeout": 3 }] }],
+        "PreCompact": [{ "hooks": [{ "type": "command", "command": "omoi recall --session-end", "timeout": 10 }] }],
+        "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "my-guard" }] }],
+    }, "mine": true });
+    std::fs::write(&hooks, serde_json::to_string_pretty(&old).unwrap()).unwrap();
+    let o = e.omoi_with(&["setup", "codex", "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let mut j = read();
+    let pre = j["hooks"]["PreToolUse"].as_array_mut().unwrap();
+    assert_eq!(pre.len(), 2, "the user's stays: {pre:?}");
+    assert!(is_ours(&pre[1]), "{pre:?}");
+    pre.pop();
+    assert_eq!(j, old, "nothing else changes");
+    let o = e.omoi_with(&["setup", "codex", "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("nothing to do"), "{}", String::from_utf8_lossy(&o.stdout));
+}
+
+/// 1.22: Copilot CLI passes on to MCP servers only `PATH` and a few system variables (its
+/// documentation), so `setup copilot` references Omoikane's in the server's `env` as `${NAME:-}`, also
+/// in the entry an earlier version left, keeping the user's values; once. Gemini CLI drops from the MCP
+/// server's environment the names with `AUTH` (`OMOIKANE_AUTHOR`) and, on GitHub Actions, every name not
+/// allowed: `setup gemini` adds Omoikane's to `security.environmentVariableRedaction.allowed`.
+#[test]
+fn setup_passes_omoikane_variables_to_copilot_and_gemini_servers() {
+    let e = TestEnv::new("setup-env-agentes");
+    let home = e.dir.join("casa");
+    let h = home.to_str().unwrap();
+    let read = |f: &str| serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(home.join(f)).unwrap()).unwrap();
+    // Copilot, new.
+    let o = e.omoi_with(&["setup", "copilot", "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let env = read(".copilot/mcp-config.json")["mcpServers"]["omoikane"]["env"].clone();
+    assert_eq!(env["OMOIKANE_DB"], "${OMOIKANE_DB:-}", "{env}");
+    assert_eq!(env["OMOIKANE_HOME"], "${OMOIKANE_HOME:-}", "{env}");
+    assert!(env.get("OMOIKANE_SYNC_CODE").is_none(), "no secrets: {env}");
+    // What 1.21 left, with a variable of the user's: the rest are added, the user's value stays.
+    let bin = env!("CARGO_BIN_EXE_omoi").replace('\\', "/");
+    let old = serde_json::json!({ "mcpServers": {
+        "omoikane": { "type": "local", "command": bin, "args": ["mcp"], "tools": ["*"], "env": { "OMOIKANE_LANG": "es" } },
+        "other": { "type": "local", "command": "x" },
+    }});
+    std::fs::write(home.join(".copilot/mcp-config.json"), old.to_string()).unwrap();
+    let o = e.omoi_with(&["setup", "copilot", "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let j = read(".copilot/mcp-config.json");
+    assert_eq!(j["mcpServers"]["omoikane"]["env"]["OMOIKANE_LANG"], "es");
+    assert_eq!(j["mcpServers"]["omoikane"]["env"]["OMOIKANE_DB"], "${OMOIKANE_DB:-}");
+    assert_eq!(j["mcpServers"]["other"], old["mcpServers"]["other"]);
+    let o = e.omoi_with(&["setup", "copilot", "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("nothing to do"), "{}", String::from_utf8_lossy(&o.stdout));
+    // Gemini, over the user's settings: the names are added to their list, once.
+    std::fs::create_dir_all(home.join(".gemini")).unwrap();
+    let mine = serde_json::json!({ "security": { "folderTrust": { "enabled": true }, "environmentVariableRedaction": { "allowed": ["MY_VAR", "omoikane_db"] } } });
+    std::fs::write(home.join(".gemini/settings.json"), mine.to_string()).unwrap();
+    let o = e.omoi_with(&["setup", "gemini", "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let j = read(".gemini/settings.json");
+    assert_eq!(j["security"]["folderTrust"], mine["security"]["folderTrust"]);
+    let allowed: Vec<&str> = j["security"]["environmentVariableRedaction"]["allowed"].as_array().unwrap().iter().filter_map(|x| x.as_str()).collect();
+    assert_eq!(&allowed[..2], ["MY_VAR", "omoikane_db"], "{allowed:?}");
+    assert!(allowed.contains(&"OMOIKANE_AUTHOR") && allowed.contains(&"OMOIKANE_HOME"), "{allowed:?}");
+    assert!(!allowed.contains(&"OMOIKANE_DB"), "already there, in another case: {allowed:?}");
+    let o = e.omoi_with(&["setup", "gemini", "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("nothing to do"), "{}", String::from_utf8_lossy(&o.stdout));
+}
+
+/// 1.22: an agent that doesn't expand the `${OMOIKANE_DB:-}` of its configuration passes it on as
+/// text. `omoi` takes it as not set (the database of `OMOIKANE_HOME`) instead of creating a database
+/// with that name in the current folder.
+#[test]
+fn an_unexpanded_variable_reference_counts_as_unset() {
+    let e = TestEnv::new("env-sin-expandir");
+    let omoi_home = e.dir.join("home-omoikane");
+    for reference in ["${OMOIKANE_DB:-}", "${OMOIKANE_DB}", "$OMOIKANE_DB", "${env:OMOIKANE_DB}"] {
+        let o = e.omoi_with(&["remember", "-k", "fact", "-t", "Nota de prueba", "Una nota cualquiera para la prueba."], None, &[("OMOIKANE_DB", reference)]);
+        assert!(o.status.success(), "{reference}: {}", String::from_utf8_lossy(&o.stderr));
+        assert!(omoi_home.join("omoikane.db").exists(), "{reference}: the database of OMOIKANE_HOME");
+        let stray: Vec<_> = std::fs::read_dir(e.dir.join("repo").join("src")).unwrap().filter_map(|x| x.ok()).map(|x| x.file_name()).collect();
+        assert!(stray.is_empty(), "{reference}: {stray:?}");
+    }
+}
+
 /// 7.5: each agent's closing hooks, also over what a previous `setup` left.
 #[test]
 fn setup_sets_aside_on_close_in_other_agents() {

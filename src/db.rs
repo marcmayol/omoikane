@@ -25,7 +25,7 @@ pub const MIN_READER: i64 = 10;
 /// `OMOIKANE_DB`, or `omoikane.db` in Omoikane's folder (`OMOIKANE_HOME` or `~/.omoikane`). Without
 /// either, relative as before: the CLI has already refused earlier (`environment::no_home_error`).
 pub fn default_path() -> PathBuf {
-    if let Some(r) = std::env::var_os("OMOIKANE_DB").filter(|r| !r.is_empty()) {
+    if let Some(r) = crate::environment::var_os("OMOIKANE_DB") {
         // Absolute, like `--db`: sync uses it from other folders.
         let r = PathBuf::from(r);
         return std::path::absolute(&r).unwrap_or(r);
