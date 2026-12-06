@@ -362,26 +362,57 @@ pub fn installed() -> Vec<(String, bool)> {
     v
 }
 
-/// Deletes the models that aren't the current one and the leftovers of interrupted installs. Whatever
-/// is still open by another session (Windows doesn't let you delete it) stays for next time.
-pub fn clean() -> Vec<String> {
-    let current = current().and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()));
-    let mut deleted = Vec::new();
-    for e in std::fs::read_dir(dir()).into_iter().flatten().flatten() {
+/// Whether a folder under `dir()` is a light-model install of Omoikane: named `<NAME>-<hex>` (as
+/// `install` names it) and holding the compiled model's `meta.json`. `OMOIKANE_MODELS` can point to a
+/// folder the user shares with other things; only what Omoikane made there may be deleted.
+fn is_own_install(name: &str, path: &Path) -> bool {
+    name.strip_prefix(NAME)
+        .and_then(|r| r.strip_prefix('-'))
+        .is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        && path.join("meta.json").is_file()
+}
+
+/// What `clean` did: the folders it deleted and the ones it left because they aren't Omoikane's.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct Cleaned {
+    pub deleted: Vec<String>,
+    pub untouched: Vec<String>,
+}
+
+/// Deletes the light models that aren't the current one. Whatever is still open by another session
+/// (Windows doesn't let you delete it) stays for next time. Folders it doesn't recognise as its own
+/// installs (the meaning model, interrupted installs, anything else in a shared `OMOIKANE_MODELS`)
+/// are left untouched and reported.
+pub fn clean() -> Cleaned {
+    clean_in(&dir())
+}
+
+/// `clean` over the models folder `base`.
+fn clean_in(base: &Path) -> Cleaned {
+    let current = std::fs::read_to_string(base.join(CURRENT_FILE)).ok().map(|n| n.trim().to_string());
+    let mut out = Cleaned::default();
+    for e in std::fs::read_dir(base).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if !e.path().is_dir() || Some(&name) == current.as_ref() {
+        let path = e.path();
+        if !path.is_dir() || Some(&name) == current.as_ref() {
             continue;
         }
-        // It may be another process's install in progress: left alone (each install deletes its own
-        // when it finishes, also if it fails).
-        if name.starts_with(".instalando-") {
+        // Another process's install in progress (each install deletes its own when it finishes, also
+        // if it fails) and the meaning model are Omoikane's but not this command's to delete.
+        if name.starts_with(".instalando-") || name == crate::meaning::MODEL_NAME {
             continue;
         }
-        if std::fs::remove_dir_all(e.path()).is_ok() {
-            deleted.push(name);
+        if !is_own_install(&name, &path) {
+            out.untouched.push(name);
+            continue;
+        }
+        if std::fs::remove_dir_all(&path).is_ok() {
+            out.deleted.push(name);
         }
     }
-    deleted
+    out.deleted.sort();
+    out.untouched.sort();
+    out
 }
 
 #[cfg(test)]
@@ -496,6 +527,39 @@ mod tests {
         std::fs::write(d.join("abc"), b"abc").unwrap();
         check_sums(&d, &[("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")]).unwrap();
         assert!(CHECKSUMS.iter().all(|(f, s)| FILES.contains(f) && s.len() == 64));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 1.21 (Codex 18): `model clean` deleted every folder under the models path but the current one,
+    /// also someone else's in a shared `OMOIKANE_MODELS` and the meaning model.
+    #[test]
+    fn clean_only_deletes_its_own_installs() {
+        let d = test_folder("clean");
+        let make = |name: &str, meta: bool| {
+            let f = d.join(name);
+            std::fs::create_dir_all(&f).unwrap();
+            std::fs::write(f.join("keep.txt"), b"x").unwrap();
+            if meta {
+                std::fs::write(f.join("meta.json"), b"{}").unwrap();
+            }
+        };
+        let old = format!("{NAME}-0123abcd");
+        let cur = format!("{NAME}-89abcdef");
+        make(&old, true);
+        make(&cur, true);
+        make(&format!("{NAME}-notahash"), true);
+        make(&format!("{NAME}-fedcba98"), false);
+        make("photos", true);
+        make(crate::meaning::MODEL_NAME, false);
+        make(".instalando-1", false);
+        std::fs::write(d.join(CURRENT_FILE), &cur).unwrap();
+        let r = clean_in(&d);
+        assert_eq!(r.deleted, vec![old.clone()]);
+        assert_eq!(r.untouched, vec!["photos".to_string(), format!("{NAME}-fedcba98"), format!("{NAME}-notahash")]);
+        assert!(!d.join(&old).exists());
+        for kept in [cur.as_str(), "photos", crate::meaning::MODEL_NAME, ".instalando-1"] {
+            assert!(d.join(kept).join("keep.txt").exists(), "{kept}");
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 }
