@@ -39,6 +39,10 @@ pub const CONTRADICTS: &str = crate::verdicts::CONTRADICTS;
 pub const DUE: &str = "due";
 /// Contains something that looks like a secret (`secrets`): saved before 0.19.0 or with `OMOIKANE_REDACT=0`.
 pub const SECRET: &str = "secret";
+/// Its text is clean but something that looks like a secret is left where it isn't shown: an earlier
+/// version (title, content or the reason of the change) or its data, review reason or evidence. Saved
+/// before 0.19.0 / 1.21.0 or with `OMOIKANE_REDACT=0`. «Redact» (`memory::redact`) cleans all of it.
+pub const HISTORY_SECRET: &str = "history_secret";
 /// The date someone set when saving it has arrived (`review:YYYY-MM-DD`): a token that expires,
 /// an offer, a plan with a day. Always warns at session start, like a secret.
 pub const REVIEW_DATE: &str = "review_date";
@@ -50,7 +54,7 @@ pub const CODE_DRIFT: &str = crate::drift::CODE_DRIFT;
 /// or saved with `force`): to be merged. Computed on read, with the stored vectors
 /// ([`trade_duplicates`]).
 pub const TRADE_DUPLICATE: &str = "trade_duplicate";
-const KINDS: [&str; 13] = [SECRET, REVIEW_DATE, SUPERSEDED, CONTRADICTS, OUTDATED, TRADE_DUPLICATE, BROKEN_LINK, STALE_STATUS, CODE_DRIFT, DUE, BROKEN_PATH, UNUSED, TOO_LONG];
+const KINDS: [&str; 14] = [SECRET, HISTORY_SECRET, REVIEW_DATE, SUPERSEDED, CONTRADICTS, OUTDATED, TRADE_DUPLICATE, BROKEN_LINK, STALE_STATUS, CODE_DRIFT, DUE, BROKEN_PATH, UNUSED, TOO_LONG];
 
 /// Days untouched after which a `status` memory with later changes is flagged.
 pub const STATUS_DAYS: f64 = 7.0;
@@ -1136,6 +1140,8 @@ fn notices_with(db: &Connection, scope: &Scope, wait: bool) -> Result<Vec<Notice
     let today = Today::load(db)?;
     // Optional, like the warning: if git or the disk fail, only this one is lost.
     let drift = if wait { crate::drift::for_memories(db, &all) } else { crate::drift::for_memories_no_wait(db, &all) }.unwrap_or_default();
+    // Secrets left in the history or the data: incremental, from what was checked last time.
+    let in_history = history_secrets(db)?;
     // What concerns each memory doesn't depend on the others (except reading them, in `stale_status`):
     // it is split into contiguous chunks across the cores and joined in the same order, so the result is
     // the same as one by one. With 50,000 memories, the secrets alone took half a second.
@@ -1171,6 +1177,11 @@ fn notices_with(db: &Connection, scope: &Scope, wait: bool) -> Result<Vec<Notice
             let hs = secrets_of(m);
             if !hs.is_empty() {
                 r.push(make_notice(m, SECRET, None, format!("looks like a secret: {}; redact it", crate::secrets::summary(&hs))));
+            } else if let Some(found) = in_history.get(&m.id)
+                && !is_dismissed(HISTORY_SECRET)
+            {
+                // Only when the text is clean: «Redact» on a live secret already cleans the history too.
+                r.push(make_notice(m, HISTORY_SECRET, None, history_detail(found)));
             }
         }
         let len = m.content.chars().count();
@@ -1470,6 +1481,155 @@ fn filter_duplicates(db: &Connection, scope: &Scope, pairs: Vec<ComputedPair>) -
         })
         .map(|p| (p.newer, p.older, p.detail))
         .collect())
+}
+
+/// Where the history of a memory can keep a secret, as the warning names them (with those of
+/// `memory::redact_extra`).
+const IN_VERSIONS: &str = "earlier versions";
+const IN_REASONS: &str = "change reasons";
+/// What [`history_secrets`] saves (JSON of [`HistoryChecks`]). Local: it doesn't travel.
+const HISTORY_SECRETS_KEY: &str = "revision_secretos_historial";
+/// From how many memories to check, the whole history is read in one query instead of one per memory.
+const HISTORY_IN_BULK_FROM: usize = 200;
+
+/// A finding in the history: (place, kind).
+type HistoryFinding = (String, String);
+
+#[derive(Default, Serialize, serde::Deserialize)]
+struct HistoryChecks {
+    /// The version that checked: with another one (the detector may have changed), everything again.
+    version: String,
+    /// The stamp (`hlc`) each memory had when its history was checked. A new version, new data or new
+    /// evidence always comes with a new stamp, so only the memories whose stamp changed are read again.
+    checked: HashMap<String, String>,
+    /// The memories with something, and what.
+    found: BTreeMap<String, Vec<HistoryFinding>>,
+}
+
+fn read_history_checks(db: &Connection) -> HistoryChecks {
+    let saved: Option<String> = db.query_row("SELECT v FROM meta WHERE k = ?1", [HISTORY_SECRETS_KEY], |row| row.get(0)).optional().ok().flatten();
+    saved
+        .and_then(|v| serde_json::from_str::<HistoryChecks>(&v).ok())
+        .filter(|c| c.version == env!("CARGO_PKG_VERSION"))
+        .unwrap_or_else(|| HistoryChecks { version: env!("CARGO_PKG_VERSION").into(), ..Default::default() })
+}
+
+/// The memories whose earlier versions (title, content, reason of the change) or `extra` (data, review
+/// reason, evidence) hold something that looks like a secret: id → (place, kind) per finding. Its own
+/// text doesn't count (that is [`SECRET`]). Read whole only the first time; then only the memories whose
+/// stamp changed since the last check, and what was checked is kept in `meta` (if it can't be written, the
+/// next read checks them again). With nothing changed, it reads only `id` and `hlc`.
+pub fn history_secrets(db: &Connection) -> Result<BTreeMap<String, Vec<HistoryFinding>>> {
+    let mut c = read_history_checks(db);
+    let stamps: HashMap<String, String> = {
+        let mut q = db.prepare("SELECT id, hlc FROM memory")?;
+        q.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+    };
+    let changed: BTreeSet<&str> = stamps.iter().filter(|(id, h)| c.checked.get(*id) != Some(*h)).map(|(id, _)| id.as_str()).collect();
+    let gone = c.checked.keys().any(|id| !stamps.contains_key(id));
+    if changed.is_empty() && !gone {
+        return Ok(c.found);
+    }
+    let mut found: BTreeMap<String, Vec<HistoryFinding>> = BTreeMap::new();
+    let mut extra_of = |id: &str, extra: &str| {
+        if let Ok(serde_json::Value::Object(mut o)) = serde_json::from_str::<serde_json::Value>(extra) {
+            for (place, kind) in crate::memory::redact_extra(&mut o) {
+                found.entry(id.to_string()).or_default().push((place.into(), kind.into()));
+            }
+        }
+    };
+    type VersionRow = (String, String, String, Option<String>);
+    let version_row = |row: &rusqlite::Row| -> rusqlite::Result<VersionRow> { Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)) };
+    let mut versions: Vec<VersionRow> = Vec::new();
+    if changed.len() >= HISTORY_IN_BULK_FROM {
+        let mut q = db.prepare("SELECT memory_id, title, content, reason FROM memory_version")?;
+        for v in q.query_map([], version_row)? {
+            let v = v?;
+            if changed.contains(v.0.as_str()) {
+                versions.push(v);
+            }
+        }
+        let mut q = db.prepare("SELECT id, extra FROM memory WHERE extra != '{}'")?;
+        for x in q.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))? {
+            let (id, extra) = x?;
+            if changed.contains(id.as_str()) {
+                extra_of(&id, &extra);
+            }
+        }
+    } else {
+        let mut qv = db.prepare("SELECT memory_id, title, content, reason FROM memory_version WHERE memory_id = ?1")?;
+        let mut qe = db.prepare("SELECT extra FROM memory WHERE id = ?1 AND extra != '{}'")?;
+        for id in &changed {
+            versions.extend(qv.query_map([id], version_row)?.collect::<rusqlite::Result<Vec<_>>>()?);
+            if let Some(extra) = qe.query_row([id], |row| row.get::<_, String>(0)).optional()? {
+                extra_of(id, &extra);
+            }
+        }
+    }
+    // The texts to look in: (id, place, text).
+    let mut texts: Vec<(String, &'static str, String)> = Vec::with_capacity(versions.len() * 2);
+    for (id, title, content, reason) in versions {
+        texts.push((id.clone(), IN_VERSIONS, title));
+        if let Some(r) = reason {
+            texts.push((id.clone(), IN_REASONS, r));
+        }
+        texts.push((id, IN_VERSIONS, content));
+    }
+    // Looking for secrets is what costs (the first time, the whole history): across the cores, like `notices`.
+    let look = |part: &[(String, &'static str, String)]| -> Vec<(String, HistoryFinding)> {
+        part.iter()
+            .flat_map(|(id, place, t)| crate::secrets::findings(t).into_iter().map(move |h| (id.clone(), (place.to_string(), h.kind.to_string()))))
+            .collect()
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAX_THREADS);
+    let chunk = texts.len().div_ceil(threads).max(MIN_PER_THREAD);
+    let hits: Vec<(String, HistoryFinding)> = if texts.len() <= chunk {
+        look(&texts)
+    } else {
+        std::thread::scope(|s| {
+            let handles: Vec<_> = texts.chunks(chunk).map(|part| s.spawn(move || look(part))).collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+        })
+    };
+    for (id, f) in hits {
+        found.entry(id).or_default().push(f);
+    }
+    c.found.retain(|id, _| stamps.contains_key(id) && !changed.contains(id.as_str()));
+    c.found.extend(found);
+    c.checked = stamps;
+    // Saving is only so the next read is quick: if the database is busy, they are checked again then.
+    if let Ok(v) = serde_json::to_string(&c) {
+        let _ = db.execute("INSERT OR REPLACE INTO meta(k, v) VALUES (?1, ?2)", [HISTORY_SECRETS_KEY, &v]);
+    }
+    Ok(c.found)
+}
+
+/// After `memory::redact` cleaned the history and the data of `id`: its warning goes away at once, and
+/// it is checked again on the next read (its stamp may not have changed: a secret only in an earlier version).
+pub(crate) fn history_cleaned(db: &Connection, id: &str) -> Result<()> {
+    let mut c = read_history_checks(db);
+    let had = c.found.remove(id).is_some();
+    if c.checked.remove(id).is_none() && !had {
+        return Ok(());
+    }
+    db.execute("INSERT OR REPLACE INTO meta(k, v) VALUES (?1, ?2)", [HISTORY_SECRETS_KEY, &serde_json::to_string(&c)?])?;
+    Ok(())
+}
+
+/// The warning's detail: where and what kind, never the secret.
+/// "looks like a secret in its earlier versions, data: 2 (password, token); redact it".
+fn history_detail(found: &[HistoryFinding]) -> String {
+    let mut places: Vec<&str> = Vec::new();
+    let mut kinds: Vec<&str> = Vec::new();
+    for (p, k) in found {
+        if !places.contains(&p.as_str()) {
+            places.push(p);
+        }
+        if !kinds.contains(&k.as_str()) {
+            kinds.push(k);
+        }
+    }
+    format!("looks like a secret in its {}: {} ({}); redact it", places.join(", "), found.len(), kinds.join(", "))
 }
 
 /// The kinds of what looks like a secret in a memory's title and content, one per finding.
@@ -1864,9 +2024,9 @@ pub fn notice(db: &Connection, counts: &BTreeMap<&'static str, usize>, memories:
     // Possible secrets don't count in the total that is compared and saved: session start doesn't count
     // them, and `context` would warn again in the same session. But one always warns: it travels with
     // sync and backups.
-    let total: usize = counts.iter().filter(|(k, _)| **k != SECRET).map(|(_, n)| n).sum();
+    let total: usize = counts.iter().filter(|(k, _)| **k != SECRET && **k != HISTORY_SECRET).map(|(_, n)| n).sum();
     // A review date that arrives also always warns: someone set it to find out that day.
-    let always = [SECRET, REVIEW_DATE].iter().any(|k| counts.get(k).is_some_and(|n| *n > 0));
+    let always = [SECRET, HISTORY_SECRET, REVIEW_DATE].iter().any(|k| counts.get(k).is_some_and(|n| *n > 0));
     if total < notice_threshold(memories) && !always {
         return Ok(None);
     }
@@ -1885,6 +2045,7 @@ pub fn notice(db: &Connection, counts: &BTreeMap<&'static str, usize>, memories:
 fn notice_name(kind: &str) -> &'static str {
     match kind {
         SECRET => "possible secrets",
+        HISTORY_SECRET => "possible secrets in the history or data",
         REVIEW_DATE => "review dates reached",
         SUPERSEDED => "superseded",
         CONTRADICTS => "contradictions",

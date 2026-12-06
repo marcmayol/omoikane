@@ -6,6 +6,9 @@ How it works is in [docs/](docs/).
 
 ## 1.22.0 (unreleased)
 
+### Security
+- Review warns about a memory whose text is clean but whose history still holds something that looks like a secret: an earlier version, the reason of a change, or its data, review reason or evidence (`history_secret`, «Secrets in the history» in the web view). «Redact» now cleans all of those, data and evidence included. It is checked incrementally (only memories whose stamp changed since the last review), so the start of a session stays fast.
+
 ### Development
 - The CI runs the Claude Code plugin's checks on every push and pull request: a new `plugin` job installs the Claude Code CLI at a pinned version (2.1.337) and runs `claude plugin validate --strict .` and `claude plugin test .` (the `hooks/*.test.ts` tests). Neither needs a login, so the job has no secrets.
 

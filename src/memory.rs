@@ -1400,9 +1400,9 @@ pub fn absorb(db: &mut Connection, id: &str, ids: &[String], mut c: Changes, mod
 }
 
 /// Redacts a memory that is already stored (the «Redactar» / Redact button in Review): title and content without
-/// their secrets, with the reason «redacted» on the previous version, and its history too (otherwise the
-/// secret would remain in the earlier version). The person asks for it, so it is done even with
-/// `OMOIKANE_REDACT=0`. The history is cleaned even when the live text is already clean (a secret left
+/// their secrets, with the reason «redacted» on the previous version, its history too (otherwise the
+/// secret would remain in the earlier version) and, since 1.22.0, its data, review reason and evidence
+/// (`history_secret` in Review). The person asks for it, so it is done even with `OMOIKANE_REDACT=0`. The history is cleaned even when the live text is already clean (a secret left
 /// only in an earlier version, saved with redaction off), and both go in one transaction: a failure
 /// halfway can't leave the secret in the history with the live memory already clean. With nothing to
 /// remove, it leaves it as it is (`redacted` empty).
@@ -1448,6 +1448,23 @@ pub fn redact(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<Me
             }
         }
     }
+    // Its data, review reason and evidence (`extra`), which no version keeps: cleaned in place, with a
+    // new stamp so sync carries the clean copy (like `set_data`).
+    let extra: String = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [&id], |f| f.get(0))?;
+    if let Ok(serde_json::Value::Object(mut o)) = serde_json::from_str::<serde_json::Value>(&extra) {
+        let fe = redact_extra(&mut o);
+        if !fe.is_empty() {
+            let hlc = crate::clock::stamp_after(&tx, &hlc_of(&tx, &id)?)?;
+            tx.execute("UPDATE memory SET extra = ?2, hlc = ?3 WHERE id = ?1", params![id, serde_json::to_string(&o)?, hlc])?;
+            if old_kinds == 0 {
+                found.extend(fe.iter().map(|(_, k)| *k));
+            }
+        }
+    }
+    // Nothing is left in its history: the warning goes away now, even if nothing the review fingerprint
+    // looks at changed (a secret only in an earlier version).
+    crate::review::history_cleaned(&tx, &id)?;
+    let r = if found.is_empty() { r } else { read(&tx, &id)? };
     tx.commit()?;
     Ok(Memory { redacted: found, ..r })
 }
@@ -2248,16 +2265,53 @@ pub fn add_evidence(db: &mut Connection, id: &str, new_ones: &[crate::evidence::
 
 /// The texts of a JSON without whatever looks like a secret.
 pub(crate) fn redact_json(v: serde_json::Value, redacted_kinds: &mut Vec<&'static str>) -> serde_json::Value {
-    redact_json_under(v, None, redacted_kinds)
+    redact_json_under(v, None, crate::secrets::enabled(), redacted_kinds)
+}
+
+/// The places of a memory's `extra` that hold text someone wrote, as [`redact_extra`] names them.
+pub const EXTRA_DATA: &str = "data";
+pub const EXTRA_REVIEW_REASON: &str = "review reason";
+pub const EXTRA_EVIDENCE: &str = "evidence";
+
+/// Redacts, always (also with `OMOIKANE_REDACT=0`: whoever calls it asked for it), what looks like a
+/// secret in the parts of a memory's `extra` that carry text: its data (`data`), the reason of its review
+/// date and the detail and URL of its evidence. The same parts sync cleans before sending (`sync`). Returns
+/// (place, kind) for each finding; with none, `extra` is left as it was.
+pub(crate) fn redact_extra(extra: &mut serde_json::Map<String, serde_json::Value>) -> Vec<(&'static str, &'static str)> {
+    let mut r = Vec::new();
+    for (key, place) in [(DATA, EXTRA_DATA), (REVIEW_REASON_KEY, EXTRA_REVIEW_REASON)] {
+        if let Some(d) = extra.get(key) {
+            let mut found = Vec::new();
+            let clean = redact_json_under(d.clone(), None, true, &mut found);
+            if !found.is_empty() {
+                extra.insert(key.into(), clean);
+                r.extend(found.into_iter().map(|k| (place, k)));
+            }
+        }
+    }
+    if let Some(serde_json::Value::Array(items)) = extra.get_mut("evidence") {
+        for o in items.iter_mut().filter_map(|e| e.as_object_mut()) {
+            for field in ["detail", "url"] {
+                if let Some(t) = o.get(field).and_then(|x| x.as_str()) {
+                    let (clean, found) = crate::secrets::redact(t);
+                    if !found.is_empty() {
+                        o.insert(field.into(), clean.into());
+                        r.extend(found.iter().map(|h| (EXTRA_EVIDENCE, h.kind)));
+                    }
+                }
+            }
+        }
+    }
+    r
 }
 
 /// [`redact_json`] knowing the key the value is under (`None` at the top): `{"password": "Fake#Pass99"}`
 /// has the word that makes it a password in the key, not in the text (`secrets::redact_keyed`). An
 /// array's items keep their key: `{"tokens": […]}` no, `{"token": [...]}` yes.
-fn redact_json_under(v: serde_json::Value, key: Option<&str>, redacted_kinds: &mut Vec<&'static str>) -> serde_json::Value {
+fn redact_json_under(v: serde_json::Value, key: Option<&str>, on: bool, redacted_kinds: &mut Vec<&'static str>) -> serde_json::Value {
     use serde_json::Value;
     let keyed = |s: &str, found: &mut Vec<&'static str>| -> String {
-        if !crate::secrets::enabled() {
+        if !on {
             return s.to_string();
         }
         let (r, hs) = match key {
@@ -2274,9 +2328,9 @@ fn redact_json_under(v: serde_json::Value, key: Option<&str>, redacted_kinds: &m
             let r = keyed(&n.to_string(), redacted_kinds);
             if r.starts_with("[redacted:") { Value::String(r) } else { Value::Number(n) }
         }
-        Value::Array(a) => Value::Array(a.into_iter().map(|x| redact_json_under(x, key, redacted_kinds)).collect()),
+        Value::Array(a) => Value::Array(a.into_iter().map(|x| redact_json_under(x, key, on, redacted_kinds)).collect()),
         Value::Object(o) => Value::Object(o.into_iter().map(|(k, x)| {
-            let x = redact_json_under(x, Some(&k), redacted_kinds);
+            let x = redact_json_under(x, Some(&k), on, redacted_kinds);
             (k, x)
         }).collect()),
         other => other,
