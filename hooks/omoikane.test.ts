@@ -15,7 +15,7 @@ function b64(text: string): string {
 function machine(on: any, files: Record<string, string>, onPath: string[] = []) {
   const ran: string[][] = []
   const toasts: string[] = []
-  mock.env(on, { OS: 'Windows_NT', USERPROFILE: 'C:/u', SystemRoot: 'C:\\Windows', Path: '.;tools;C:\\proj' })
+  mock.env(on, { OS: 'Windows_NT', USERPROFILE: 'C:/u', SystemRoot: 'C:\\Windows', PATH: '.;tools;C:\\proj' })
   const file = (path: string) => Object.entries(files).find(([name]) => path.endsWith(name))?.[1]
   on('fs.read', (_: any, e: any) => {
     if (e.path.endsWith('plugin.json')) return { value: JSON.stringify({ version: '9.9.9' }) }
