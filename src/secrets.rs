@@ -1,5 +1,6 @@
 //! Secrets: what must not get into memory (Phase 8.2, item 4). Tokens with a known prefix
-//! (GitHub, OpenAI, Anthropic, AWS, Slack, GitLab, Google, Stripe), PEM private keys, JWT, URLs with
+//! (GitHub, OpenAI, Anthropic, AWS, Slack, GitLab, Google, Stripe, Hugging Face), PEM private keys, JWT,
+//! the value after a key that names a secret (`aws_secret_access_key = …`, `api_key: …`), URLs with
 //! `user:password@`, anything marked `<private>…</private>` (like engram, for those coming from there),
 //! passwords typed by hand («password: hunter2», «la contraseña del wifi es Xy7#k2») and long
 //! strings that look random. Each finding is replaced by `[redacted:<type>]`.
@@ -25,7 +26,8 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Finding {
     /// `github-token`, `openai-key`, `anthropic-key`, `aws-key`, `slack-token`, `gitlab-token`,
-    /// `google-key`, `stripe-key`, `slack-webhook`, `private-key`, `jwt`, `omoikane-sync-code`, `url-credentials`, `private`,
+    /// `google-key`, `stripe-key`, `hf-token`, `slack-webhook`, `private-key`, `jwt`, `omoikane-sync-code`, `url-credentials`, `private`,
+    /// `aws-secret` / `secret` (the value of a key named like a secret: `aws_secret_access_key = …`, `api_key: …`),
     /// `password` (a password typed by hand: «password: hunter2», «la contraseña es Xy7#…») or
     /// `token` (a long string that looks random).
     #[serde(rename = "type")]
@@ -94,6 +96,8 @@ pub fn findings(text: &str) -> Vec<Finding> {
     slack_webhook(text, &mut v);
     passwords(text, &mut v);
     words(text, &mut v);
+    // After `words`: with the same span, the known prefix (`ghp_…` after `GITHUB_TOKEN=`) gives the kind.
+    key_values(text, &mut v);
     v.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
     let mut r: Vec<Finding> = Vec::with_capacity(v.len());
     for h in v {
@@ -489,7 +493,104 @@ const PREFIXES: &[Prefix] = &[
     ("xoxr-", "slack-token", is_alnum_or_dash, 10),
     ("glpat-", "gitlab-token", is_b64url, 20),
     ("AIza", "google-key", is_b64url, 30),
+    // Hugging Face: `hf_` and 34 letters (often no digit, so the random rule misses it).
+    ("hf_", "hf-token", is_alnum, 30),
 ];
+
+fn is_alnum(c: u8) -> bool {
+    c.is_ascii_alphanumeric()
+}
+
+/// Key names whose value is a secret whatever it looks like (lowercase, the whole name or its end after
+/// `_`, `-` or `.`): `token`, `GITHUB_TOKEN`, `client_secret`, `aws_secret_access_key`.
+const SECRET_KEYS: &[&str] = &["secret", "token", "api_key", "apikey", "api-key", "secret_key", "secret-key", "secret_access_key", "access_token", "auth_token", "private_key"];
+
+/// What a key name says its value is: `password` for the names of [`PASSWORD_NAMES`] (`DB_PASSWORD`,
+/// `contraseña`, `pass`), `aws-secret` / `secret` for those of [`SECRET_KEYS`], or nothing.
+pub fn key_kind(key: &str) -> Option<&'static str> {
+    let k = key.trim().trim_matches(['"', '\'', '`']).to_lowercase();
+    let ends_with_name = |name: &str| k == name || k.strip_suffix(name).is_some_and(|before| before.ends_with(['_', '-', '.']));
+    if PASSWORD_NAMES.iter().any(|(n, _)| ends_with_name(&n.to_lowercase())) || k.ends_with("password") || k.ends_with("passwd") {
+        return Some("password");
+    }
+    if SECRET_KEYS.iter().any(|n| ends_with_name(n)) {
+        return Some(if k.contains("aws") { "aws-secret" } else { "secret" });
+    }
+    None
+}
+
+/// What may be in a key's value: base64 (with `+`, `/` and `=`), base64url, hex, and `.` and `~`.
+fn is_key_value_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=' | b'_' | b'-' | b'.' | b'~')
+}
+
+/// Whether the value after a secret's name looks like a key and not a word, a number or a
+/// placeholder: 16 to 512 bytes, with letters and digits.
+fn looks_like_key_value(w: &str) -> bool {
+    let b = w.as_bytes();
+    (16..=512).contains(&b.len()) && b.iter().any(u8::is_ascii_alphabetic) && b.iter().any(u8::is_ascii_digit) && !b.iter().all(|&c| c == b[0])
+}
+
+/// The value of a key named like a secret ([`key_kind`] other than a password, which `passwords` does):
+/// `aws_secret_access_key = wJalr…/K7MDENG/bPxR…`, `"api_key": "…"`, `HF_TOKEN: …`. The value is
+/// taken whole, `/` and `+` included: inside it, what follows a `/` is not a path segment, and no
+/// chunk of it is left in the clear.
+fn key_values(t: &str, v: &mut Vec<Finding>) {
+    let b = t.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if !is_word_byte(b[i]) && b[i] != b'.' {
+            i += 1;
+            continue;
+        }
+        let end = run_end(b, i, |c| is_word_byte(c) || c == b'.');
+        let name = &t[i..end];
+        i = end;
+        let Some(kind) = key_kind(name).filter(|k| *k != "password") else { continue };
+        let mut j = end;
+        if matches!(b.get(j), Some(b'"' | b'\'')) {
+            j += 1;
+        }
+        j = run_end(b, j, |c| c == b' ' || c == b'\t');
+        match (b.get(j), b.get(j + 1)) {
+            (Some(b':'), Some(b':')) | (Some(b'='), Some(b'=')) => continue,
+            (Some(b':'), Some(b'=')) | (Some(b'='), Some(b'>')) => j += 2,
+            (Some(b':' | b'='), _) => j += 1,
+            _ => continue,
+        }
+        j = run_end(b, j, |c| c == b' ' || c == b'\t');
+        if matches!(b.get(j), Some(b'"' | b'\'' | b'`')) {
+            j += 1;
+        }
+        let mut value_end = run_end(b, j, is_key_value_byte);
+        // The full stop of a sentence is not part of the value.
+        while value_end > j && b[value_end - 1] == b'.' {
+            value_end -= 1;
+        }
+        if looks_like_key_value(&t[j..value_end]) {
+            v.push(finding(kind, j, value_end));
+            i = value_end;
+        }
+    }
+}
+
+/// A value stored under a key (`data` of a memory: `{"db": {"password": "…"}}`): redacted like any
+/// text and, when the key names a password or a secret ([`key_kind`]), masked whole, since the name
+/// that says what it is was in the key and not in the text. A placeholder (`$DB_PASSWORD`, `<yours>`,
+/// `****`) or an empty value is left as it is; under `pass` or `pwd` (which are other things too:
+/// «tests pass») only a value that looks like a password.
+pub fn redact_keyed(key: &str, value: &str) -> (String, Vec<Finding>) {
+    let (s, found) = redact(value);
+    let Some(kind) = key_kind(key) else { return (s, found) };
+    let w = value.trim();
+    let b = w.as_bytes();
+    let placeholder = b.is_empty() || matches!(b[0], b'$' | b'%' | b'<' | b'{') || w.starts_with("[redacted:") || b.iter().all(|&c| c == b'*') || w.chars().all(|c| c == '•');
+    let short_name = matches!(key.trim().to_lowercase().as_str(), "pass" | "pwd");
+    if placeholder || (short_name && !looks_like_password(w, false)) {
+        return (s, found);
+    }
+    (format!("[redacted:{kind}]"), vec![finding(kind, 0, value.len())])
+}
 
 /// Word by word (runs of letters, digits, `_` and `-`): known prefixes at the start of the
 /// word, AWS keys, and the general rule of the string that looks random.

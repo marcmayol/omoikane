@@ -1266,3 +1266,20 @@ fn diff_lists_what_came_in_changed_and_left() {
     let list: serde_json::Value = serde_json::from_str(&e.ok(&["tool"])).unwrap();
     assert_eq!(list["tools"].as_array().map(Vec::len), Some(10));
 }
+
+/// 1.21: control characters in what is stored (an escape sequence from a peer, an import or a
+/// careless agent) never reach the terminal: the title and paths are cleaned when stored and the
+/// printers replace whatever is left (the content keeps its line breaks).
+#[test]
+fn control_characters_never_reach_the_terminal() {
+    let e = TestEnv::new("caracteres-de-control");
+    let m = e.json(&["remember", "-k", "fact", "-t", "Hola\u{1b}]0;pwned\u{7} mundo", "--path", "src/a\u{1b}[31m.rs", "Primera línea\u{1b}[2J\nsegunda línea"]);
+    let id = m["id"].as_str().unwrap().to_string();
+    assert_eq!(m["title"], "Hola ]0;pwned mundo", "{m}");
+    for args in [vec!["get", id.as_str()], vec!["search", "mundo"], vec!["recent"], vec!["history", id.as_str()]] {
+        let out = e.ok(&args);
+        assert!(!out.contains('\u{1b}') && !out.contains('\u{7}'), "omoi {args:?}: {out:?}");
+    }
+    let full = e.ok(&["get", &id]);
+    assert!(full.contains("Primera línea\u{fffd}[2J\nsegunda línea"), "{full:?}");
+}

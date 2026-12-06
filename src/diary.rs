@@ -320,15 +320,19 @@ fn time_of(line: &str) -> Option<String> {
 /// What the conversation says: the files touched and the memories saved or changed. `root` is
 /// the project folder: files inside it are made relative to it.
 pub fn read(path: &Path, root: &str) -> Result<Reading> {
-    // Without requiring UTF-8: a conversation cut in the middle of a character (the agent is still writing) is read anyway.
-    let bytes = std::fs::read(path)?;
-    let text = String::from_utf8_lossy(&bytes);
+    // Without requiring UTF-8: a conversation cut in the middle of a character (the agent is still writing) is
+    // read anyway. Capped like every transcript read on close (`candidates::read_transcript`).
+    Ok(read_text(&crate::candidates::read_transcript(path)?, root))
+}
+
+/// [`read`] from the conversation's text, already read.
+pub fn read_text(text: &str, root: &str) -> Reading {
     let mut reader = Reader { l: Reading::default(), pending: HashMap::new() };
     // Gemini CLI before June 2026: a whole JSON with `messages`.
-    if let Ok(whole) = serde_json::from_str::<serde_json::Value>(&text)
+    if let Ok(whole) = serde_json::from_str::<serde_json::Value>(text)
         && whole["messages"].is_array()
     {
-        reader.l.first_at = time_of(&text);
+        reader.l.first_at = time_of(text);
         reader.visit(&whole["messages"]);
     } else {
         // Claude Code (and Cursor) only call with `"tool_use"`: one pass per line instead of all of them.
@@ -353,7 +357,7 @@ pub fn read(path: &Path, root: &str) -> Result<Reading> {
     l.requested.extend(reader.pending.into_values().filter_map(|(_, requested)| requested));
     let mut seen = BTreeSet::new();
     l.files = l.files.iter().map(|f| relative(f, root)).filter(|f| seen.insert(f.clone())).take(MAX_FILES).collect();
-    Ok(l)
+    l
 }
 
 /// `f` relative to `root` if it falls inside, with `/`; otherwise as is (with `/`). First comparing the
@@ -437,6 +441,17 @@ pub fn session_name(session: &str, conversation: Option<&Path>) -> String {
 /// the conversation's path, if the agent gives it; without it, only what the database knows (the memories
 /// received). Without a session id, the conversation file's name.
 pub fn record(db: &Connection, project: &str, session: &str, conversation: Option<&Path>) -> Result<bool> {
+    let text = match conversation {
+        Some(c) => Some(crate::candidates::read_transcript(c)?),
+        None => None,
+    };
+    record_text(db, project, session, conversation, text.as_deref())
+}
+
+/// [`record`] with the conversation's text already read (`text`; the close hook reads it once for the
+/// diary, the candidates and the recipes). With `conversation` but no `text` (it could not be read),
+/// the line is written with what the database knows, as without a conversation.
+pub fn record_text(db: &Connection, project: &str, session: &str, conversation: Option<&Path>, text: Option<&str>) -> Result<bool> {
     let session_key = session_name(session, conversation);
     if session_key.is_empty() {
         return Ok(false);
@@ -445,10 +460,7 @@ pub fn record(db: &Connection, project: &str, session: &str, conversation: Optio
     let general = crate::project::is_general(project);
     let project_id = if general || project.is_empty() { 0 } else { crate::project::resolve(db, project)?.map(|(id, _)| id).unwrap_or(0) };
     let root = if general { "" } else { project };
-    let mut reading = match conversation {
-        Some(c) => read(c, root)?,
-        None => Reading::default(),
-    };
+    let mut reading = text.map(|t| read_text(t, root)).unwrap_or_default();
     // What its subagents did (Claude Code keeps them separately): their files and memories belong to
     // the session. One that cannot be read does not spoil the line.
     let mut read_bytes = 0u64;
@@ -561,7 +573,9 @@ pub fn parse_date(db: &Connection, text: &str) -> Result<String> {
 fn where_clause(scope: &Scope) -> String {
     match scope {
         Scope::All => "1".into(),
-        // Those with `project_id` 0, only if they belong to one of its folders (checked later, in `entries`).
+        // Those with `project_id` 0, only if they belong to one of its folders (checked later, in `entries`):
+        // a session in a general folder (the home folder) sees every space, and what it recalled is not
+        // for the projects of one space, nor for those without one.
         Scope::Project { id, .. } => format!("d.project_id IN ({id}, 0)"),
         Scope::Space(Some(s)) => format!("d.project_id IN (SELECT id FROM project WHERE space_id = {s})"),
         Scope::Space(None) => "(d.project_id = 0 OR d.project_id IN (SELECT id FROM project WHERE space_id IS NULL))".into(),
@@ -580,9 +594,16 @@ pub fn entries(db: &Connection, scope: &Scope, f: &Filter) -> Result<Vec<Session
     }
     // From a project, the lines without a project that belong to its folders (or to the folder it is
     // looked at from, if it is not a project yet).
+    // From "all projects" without a space, those of the folders of the projects without a space.
     let folders: Option<BTreeSet<String>> = match scope {
         Scope::Project { id, .. } if *id != 0 => {
             let mut c: BTreeSet<String> = column_list(db, "SELECT path FROM project_path WHERE project_id = ?1", [id])?.iter().map(|p| folder_cmp(p)).collect();
+            c.extend(f.folder.as_deref().filter(|x| !x.is_empty()).map(folder_cmp));
+            Some(c)
+        }
+        Scope::Space(None) => {
+            let sql = "SELECT pp.path FROM project_path pp JOIN project p ON p.id = pp.project_id WHERE p.id <> 0 AND p.space_id IS NULL";
+            let mut c: BTreeSet<String> = column_list(db, sql, [])?.iter().map(|p| folder_cmp(p)).collect();
             c.extend(f.folder.as_deref().filter(|x| !x.is_empty()).map(folder_cmp));
             Some(c)
         }
@@ -612,10 +633,22 @@ pub fn entries(db: &Connection, scope: &Scope, f: &Filter) -> Result<Vec<Session
     let limit = f.limit.max(1);
     let mut q = db.prepare(&sql)?;
     let mut rows = q.query(rusqlite::params_from_iter(values.iter()))?;
-    let mut title = db.prepare("SELECT title FROM memory WHERE id = ?1")?;
+    // A memory cited in a line is named only if the reader sees it (a line of its own project may cite a
+    // global memory moved since into another space): one it doesn't see is left out, id included.
+    let mut title = db.prepare(&format!("SELECT m.title FROM memory m WHERE m.id = ?1 AND {}", scope.sql()))?;
+    let mut exists = db.prepare("SELECT 1 FROM memory WHERE id = ?1")?;
     let mut name_all = |text: &str| -> Result<Vec<NamedMemory>> {
         let ids: Vec<String> = serde_json::from_str(text).unwrap_or_default();
-        ids.into_iter().map(|id| Ok(NamedMemory { title: title.query_row([&id], |r| r.get(0)).optional()?, id })).collect()
+        let mut named = Vec::new();
+        for id in ids {
+            match title.query_row([&id], |r| r.get(0)).optional()? {
+                Some(t) => named.push(NamedMemory { title: Some(t), id }),
+                // Forgotten since (no row at all): the id, as before, with no title.
+                None if !exists.exists([&id])? => named.push(NamedMemory { title: None, id }),
+                None => {}
+            }
+        }
+        Ok(named)
     };
     let mut r = Vec::new();
     while r.len() < limit

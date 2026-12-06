@@ -432,9 +432,27 @@ pub(crate) fn write_tx(db: &mut Connection) -> Result<Transaction<'_>> {
 
 // --- Normalizing what comes in ---------------------------------------------------------------------
 
+/// `t` on one line: control characters (an escape sequence from a peer or an imported file, a line
+/// break) become spaces and runs of whitespace one space. For what is shown on one line: title,
+/// author, tags and paths.
+pub(crate) fn single_line(t: &str) -> String {
+    t.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Longest author kept: a name or a machine, never a paragraph.
+const MAX_AUTHOR: usize = 100;
+/// Longest path kept: longer is not a path from a real repository.
+const MAX_PATH: usize = 1024;
+
+/// The author as stored: one line, no control characters, at most [`MAX_AUTHOR`] characters. It
+/// comes from this machine's config or from whatever a peer or a file says.
+pub(crate) fn clean_author(a: &str) -> String {
+    single_line(a).chars().take(MAX_AUTHOR).collect()
+}
+
 fn clean_title(t: &str) -> Result<String> {
-    // One line: line breaks become spaces.
-    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    // One line: line breaks and control characters become spaces.
+    let t = single_line(t);
     ensure!(!t.is_empty(), tr!("the title can't be empty", "el título no puede estar vacío"));
     ensure!(t.chars().count() <= 200, tr!("the title is over 200 characters: put the details in the content", "el título pasa de 200 caracteres: lo largo va en el contenido"));
     Ok(t)
@@ -449,6 +467,12 @@ fn strip_secrets(text: &str, found: &mut Vec<&'static str>) -> String {
     let (s, hs) = crate::secrets::redact(text);
     found.extend(hs.iter().map(|h| h.kind));
     s
+}
+
+/// A reason written here (for a change, for a verdict) without its secrets, unless `OMOIKANE_REDACT=0`.
+/// It travels with the memory's history and in sync, like the text.
+pub(crate) fn redacted_reason(r: &str) -> String {
+    strip_secrets(r, &mut Vec::new())
 }
 
 fn clean_content(c: &str) -> Result<String> {
@@ -470,8 +494,8 @@ pub(crate) fn as_stored(title: &str, content: &str, paths: &[String], tags: &[St
 fn norm_paths(ps: &[String]) -> Vec<String> {
     let mut v: Vec<String> = ps
         .iter()
-        .map(|p| p.trim().replace('\\', "/"))
-        .map(|p| p.trim_start_matches("./").trim_end_matches('/').to_string())
+        .map(|p| single_line(p).replace('\\', "/"))
+        .map(|p| p.trim_start_matches("./").trim_end_matches('/').chars().take(MAX_PATH).collect::<String>())
         .filter(|p| !p.is_empty())
         .collect();
     v.sort();
@@ -482,7 +506,7 @@ fn norm_paths(ps: &[String]) -> Vec<String> {
 fn norm_tags(ts: &[String]) -> Vec<String> {
     let mut v: Vec<String> = ts
         .iter()
-        .map(|t| t.trim().trim_start_matches('#').to_lowercase())
+        .map(|t| single_line(t).trim_start_matches('#').to_lowercase())
         .filter(|t| !t.is_empty())
         .collect();
     v.sort();
@@ -970,9 +994,9 @@ fn insert_in(tx: &Transaction, id: &str, new: NewMemory, origin: Option<&Origin>
     let (hlc, author) = match origin {
         Some(o) => {
             crate::clock::receive(tx, o.hlc)?;
-            (o.hlc.to_string(), o.author.to_string())
+            (o.hlc.to_string(), clean_author(o.author))
         }
-        None => (crate::clock::stamp(tx)?, author_of(tx, project_id, space_id)?),
+        None => (crate::clock::stamp(tx)?, clean_author(&author_of(tx, project_id, space_id)?)),
     };
     let content_hlc = match origin {
         Some(o) if !o.content_hlc.is_empty() => o.content_hlc.to_string(),
@@ -1220,7 +1244,7 @@ fn update_in(tx: &Transaction, id: &str, c: Changes, origin: Option<&Origin>, mo
                 params![id, after.pinned, project_id, space_id, hlc],
             )?;
             if let Some(o) = origin {
-                tx.execute("UPDATE memory SET updated_at = ?2, author = ?3 WHERE id = ?1", params![id, o.updated_at, o.author])?;
+                tx.execute("UPDATE memory SET updated_at = ?2, author = ?3 WHERE id = ?1", params![id, o.updated_at, clean_author(o.author)])?;
             }
         }
         if origin.is_none() && moved {
@@ -1228,8 +1252,10 @@ fn update_in(tx: &Transaction, id: &str, c: Changes, origin: Option<&Origin>, mo
         }
         return Ok((Memory { redacted, ..read(tx, id)? }, changed));
     }
-    // The previous snapshot goes to the history.
-    save_version(tx, id, &before, None, c.reason.as_deref())?;
+    // The previous snapshot goes to the history, with the reason for the change: written here, it
+    // goes through redaction like the text (an agent may paste the secret it is rotating).
+    let reason = c.reason.as_deref().map(|r| if origin.is_none() { redacted_reason(r) } else { r.to_string() });
+    save_version(tx, id, &before, None, reason.as_deref())?;
     // The person verified the previous text, not this one: changing it from here removes the verification
     // (see `verified`). What comes from another computer brings its own in `extra`.
     let unverified = if origin.is_none() && judged_changed { crate::verified::remove_on_change(tx, id, &before)? } else { None };
@@ -1249,13 +1275,13 @@ fn update_in(tx: &Transaction, id: &str, c: Changes, origin: Option<&Origin>, mo
             after.pinned,
             project_id,
             hlc,
-            author_of(tx, project_id, space_id)?,
+            clean_author(&author_of(tx, project_id, space_id)?),
             space_id,
             content_hlc,
         ],
     )?;
     if let Some(o) = origin {
-        tx.execute("UPDATE memory SET updated_at = ?2, author = ?3 WHERE id = ?1", params![id, o.updated_at, o.author])?;
+        tx.execute("UPDATE memory SET updated_at = ?2, author = ?3 WHERE id = ?1", params![id, o.updated_at, clean_author(o.author)])?;
     }
     if origin.is_none() && (moved || after.tags != before.tags) {
         trim_provenance(tx, id)?;
@@ -1376,34 +1402,54 @@ pub fn absorb(db: &mut Connection, id: &str, ids: &[String], mut c: Changes, mod
 /// Redacts a memory that is already stored (the «Redactar» / Redact button in Review): title and content without
 /// their secrets, with the reason «redacted» on the previous version, and its history too (otherwise the
 /// secret would remain in the earlier version). The person asks for it, so it is done even with
-/// `OMOIKANE_REDACT=0`. With nothing to remove, it leaves it as it is (`redacted` empty).
+/// `OMOIKANE_REDACT=0`. The history is cleaned even when the live text is already clean (a secret left
+/// only in an earlier version, saved with redaction off), and both go in one transaction: a failure
+/// halfway can't leave the secret in the history with the live memory already clean. With nothing to
+/// remove, it leaves it as it is (`redacted` empty).
 pub fn redact(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<Memory> {
-    let m = get(db, id)?;
+    let id = resolve_id(db, id)?;
+    let tx = write_tx(db)?;
+    let m = read(&tx, &id)?;
     let (title, ht) = crate::secrets::redact(&m.title);
     let (content, hc) = crate::secrets::redact(&m.content);
-    if ht.is_empty() && hc.is_empty() {
-        return Ok(m);
-    }
-    let c = Changes {
-        title: (!ht.is_empty()).then_some(title),
-        content: (!hc.is_empty()).then_some(content),
-        reason: Some("redacted".into()),
-        ..Changes::default()
+    let mut found: Vec<&'static str> = ht.iter().chain(&hc).map(|h| h.kind).collect();
+    let r = if found.is_empty() {
+        m
+    } else {
+        let c = Changes {
+            title: (!ht.is_empty()).then_some(title),
+            content: (!hc.is_empty()).then_some(content),
+            reason: Some("redacted".into()),
+            ..Changes::default()
+        };
+        update_in(&tx, &id, c, None, model)?.0
     };
-    let (r, _) = update_from(db, &m.id, c, None, model)?;
-    let tx = write_tx(db)?;
-    let versions: Vec<(i64, String, String)> = {
-        let mut q = tx.prepare("SELECT version, title, content FROM memory_version WHERE memory_id = ?1")?;
-        q.query_map([&m.id], |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?)))?.collect::<rusqlite::Result<_>>()?
+    // After the change: the version it has just saved holds the secret too.
+    let versions: Vec<(i64, String, String, Option<String>)> = {
+        let mut q = tx.prepare("SELECT version, title, content, reason FROM memory_version WHERE memory_id = ?1")?;
+        q.query_map([&id], |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?, f.get(3)?)))?.collect::<rusqlite::Result<_>>()?
     };
-    for (version, v_title, v_content) in versions {
-        let (t, c) = (crate::secrets::redact(&v_title).0, crate::secrets::redact(&v_content).0);
-        if t != v_title || c != v_content {
-            tx.execute("UPDATE memory_version SET title = ?3, content = ?4 WHERE memory_id = ?1 AND version = ?2", params![m.id, version, t, c])?;
+    let old_kinds = found.len();
+    for (version, v_title, v_content, v_reason) in versions {
+        let (t, ft) = crate::secrets::redact(&v_title);
+        let (c, fc) = crate::secrets::redact(&v_content);
+        let (reason, fr) = match &v_reason {
+            Some(x) => {
+                let (x, f) = crate::secrets::redact(x);
+                (Some(x), f)
+            }
+            None => (None, Vec::new()),
+        };
+        if !ft.is_empty() || !fc.is_empty() || !fr.is_empty() {
+            tx.execute("UPDATE memory_version SET title = ?3, content = ?4, reason = ?5 WHERE memory_id = ?1 AND version = ?2", params![id, version, t, c, reason])?;
+            // Only what was in the history alone counts as found there: the live secret is already counted.
+            if old_kinds == 0 {
+                found.extend(ft.iter().chain(&fc).chain(&fr).map(|h| h.kind));
+            }
         }
     }
     tx.commit()?;
-    Ok(Memory { redacted: ht.iter().chain(&hc).map(|h| h.kind).collect(), ..r })
+    Ok(Memory { redacted: found, ..r })
 }
 
 /// Rebuilds the word index from the table. Returns how many memories it indexed.
@@ -2202,11 +2248,37 @@ pub fn add_evidence(db: &mut Connection, id: &str, new_ones: &[crate::evidence::
 
 /// The texts of a JSON without whatever looks like a secret.
 fn redact_json(v: serde_json::Value, redacted_kinds: &mut Vec<&'static str>) -> serde_json::Value {
+    redact_json_under(v, None, redacted_kinds)
+}
+
+/// [`redact_json`] knowing the key the value is under (`None` at the top): `{"password": "Fake#Pass99"}`
+/// has the word that makes it a password in the key, not in the text (`secrets::redact_keyed`). An
+/// array's items keep their key: `{"tokens": […]}` no, `{"token": [...]}` yes.
+fn redact_json_under(v: serde_json::Value, key: Option<&str>, redacted_kinds: &mut Vec<&'static str>) -> serde_json::Value {
     use serde_json::Value;
+    let keyed = |s: &str, found: &mut Vec<&'static str>| -> String {
+        if !crate::secrets::enabled() {
+            return s.to_string();
+        }
+        let (r, hs) = match key {
+            Some(k) => crate::secrets::redact_keyed(k, s),
+            None => crate::secrets::redact(s),
+        };
+        found.extend(hs.iter().map(|h| h.kind));
+        r
+    };
     match v {
-        Value::String(s) => Value::String(strip_secrets(&s, redacted_kinds)),
-        Value::Array(a) => Value::Array(a.into_iter().map(|x| redact_json(x, redacted_kinds)).collect()),
-        Value::Object(o) => Value::Object(o.into_iter().map(|(k, x)| (k, redact_json(x, redacted_kinds))).collect()),
+        Value::String(s) => Value::String(keyed(&s, redacted_kinds)),
+        // A number under a secret's name (`"pin": 1234` no, `"password": 12345678` yes) is a secret too.
+        Value::Number(n) if key.and_then(crate::secrets::key_kind).is_some() => {
+            let r = keyed(&n.to_string(), redacted_kinds);
+            if r.starts_with("[redacted:") { Value::String(r) } else { Value::Number(n) }
+        }
+        Value::Array(a) => Value::Array(a.into_iter().map(|x| redact_json_under(x, key, redacted_kinds)).collect()),
+        Value::Object(o) => Value::Object(o.into_iter().map(|(k, x)| {
+            let x = redact_json_under(x, Some(&k), redacted_kinds);
+            (k, x)
+        }).collect()),
         other => other,
     }
 }

@@ -564,3 +564,102 @@ fn passwords_after_multibyte_chars() {
     e.omoi(&["review", "--all"], None, &[]);
     e.omoi(&["--json", "review", "--all"], None, &[]);
 }
+
+/// 1.21: Hugging Face tokens (no digit needed) and the value after a key named like a secret, `/` and
+/// `+` included: an AWS secret key is not cut at its slashes into chunks that stay in the clear.
+#[test]
+fn hf_tokens_and_values_of_secret_keys() {
+    let hf = concat!("hf", "_AbCdEfGhIjKlMnOpQrStUvWxYzAbCdEfGh");
+    assert_eq!(kinds_of(&format!("export HUGGINGFACE_HUB_TOKEN={hf}")), vec!["hf-token"]);
+    assert_eq!(redact(&format!("el token es {hf}")).0, "el token es [redacted:hf-token]");
+    let aws = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY+9z";
+    for (t, kind) in [
+        (format!("aws_secret_access_key = {aws}"), "aws-secret"),
+        (format!("AWS_SECRET_ACCESS_KEY={aws}"), "aws-secret"),
+        (format!("\"client_secret\": \"{aws}\""), "secret"),
+        (format!("api_key: {aws}."), "secret"),
+        (format!("STRIPE_WEBHOOK_TOKEN := {aws}"), "secret"),
+    ] {
+        let (s, found) = redact(&t);
+        assert_eq!(kinds(&found), vec![kind], "{t}");
+        assert!(!s.contains("bPxRfiCY") && !s.contains("K7MDENG"), "{t} → {s}");
+    }
+    // A word, a number, a placeholder or code after the name is not a secret.
+    for t in [
+        "the token: required",
+        "max_token = 4096",
+        "api_key = os.environ[\"API_KEY\"]",
+        "secret: ${{ secrets.AWS_SECRET }}",
+        "token == previous_token",
+        "hf_hub_download(repo_id)",
+        "Secret::new(value)",
+    ] {
+        assert_clean(t);
+    }
+}
+
+/// 1.21: a memory's structured data is redacted with its key as context: `{"password": "Fake#Pass99"}`
+/// has the word that says it is a password in the key, not in the value.
+#[test]
+fn data_values_are_redacted_with_their_key() {
+    let dir = common::TempDir::new("secretos-datos");
+    let mut db = omoikane::db::open(&dir.join("o.db")).unwrap();
+    let new = omoikane::memory::NewMemory { project: String::new(), kind: Some(omoikane::memory::Kind::Fact), title: "Base de datos de pruebas".into(), content: "Datos de conexión.".into(), ..Default::default() };
+    let m = omoikane::memory::save(&mut db, new, None).unwrap();
+    let data = serde_json::json!({
+        "db": { "user": "app", "password": "Fake#Pass99", "DB_PASSWORD": "otra-clave-1", "pin_password": 12345678 },
+        "api_key": "abcdEFGH1234", "tokens": ["aqui-no-hay-nada"], "pass": "yes", "pwd": "Xy7#k2pq",
+        "contraseña": "$CONTRASENA", "notes": "todo bien"
+    });
+    let kinds = omoikane::memory::set_data(&mut db, &m.id, Some(data)).unwrap();
+    assert!(!kinds.is_empty());
+    let stored = omoikane::memory::data_of(&db, &[&m.id]).unwrap()[&m.id].clone();
+    assert_eq!(stored["db"]["password"], "[redacted:password]", "{stored}");
+    assert_eq!(stored["db"]["DB_PASSWORD"], "[redacted:password]", "{stored}");
+    assert_eq!(stored["db"]["pin_password"], "[redacted:password]", "{stored}");
+    assert_eq!(stored["db"]["user"], "app");
+    assert_eq!(stored["api_key"], "[redacted:secret]", "{stored}");
+    assert_eq!(stored["pwd"], "[redacted:password]", "{stored}");
+    // Not a secret: «pass: yes», a placeholder, an ordinary field.
+    assert_eq!((stored["pass"].as_str(), stored["contraseña"].as_str(), stored["notes"].as_str()), (Some("yes"), Some("$CONTRASENA"), Some("todo bien")));
+    assert_eq!(stored["tokens"][0], "aqui-no-hay-nada");
+}
+
+/// 1.21: the reason of a change and of a verdict written here are redacted like the text: they stay in
+/// the history and travel with sync.
+#[test]
+fn reasons_of_changes_and_verdicts_are_redacted() {
+    use omoikane::memory::{self, Changes, Kind, NewMemory};
+    let dir = common::TempDir::new("secretos-motivos");
+    let mut db = omoikane::db::open(&dir.join("o.db")).unwrap();
+    let save = |db: &mut rusqlite::Connection, t: &str| memory::save(db, NewMemory { project: String::new(), kind: Some(Kind::Fact), title: t.into(), content: "Algo.".into(), ..Default::default() }, None).unwrap();
+    let a = save(&mut db, "El token de CI");
+    let b = save(&mut db, "El token nuevo de CI");
+    let c = Changes { content: Some("Rotado.".into()), reason: Some(format!("rotado, el viejo era {TOKEN}")), ..Default::default() };
+    memory::update(&mut db, &a.id, c, None).unwrap();
+    let h = memory::history(&db, &a.id).unwrap();
+    assert_eq!(h[0].reason.as_deref(), Some("rotado, el viejo era [redacted:github-token]"));
+    omoikane::verdicts::set(&db, &a.id, &b.id, omoikane::verdicts::SUPERSEDED, &format!("el nuevo es {TOKEN}"), "agent").unwrap();
+    let reason: String = db.query_row("SELECT reason FROM verdict WHERE memory_id = ?1", [&a.id], |r| r.get(0)).unwrap();
+    assert_eq!(reason, "el nuevo es [redacted:github-token]");
+}
+
+/// 1.21: «Redact» also cleans a secret that is left only in the history (saved with redaction off and
+/// then replaced), version reasons included.
+#[test]
+fn redact_cleans_a_secret_left_only_in_the_history() {
+    use omoikane::memory::{self, Changes, Kind, NewMemory};
+    let dir = common::TempDir::new("secretos-historial");
+    let mut db = omoikane::db::open(&dir.join("o.db")).unwrap();
+    let m = memory::save(&mut db, NewMemory { project: String::new(), kind: Some(Kind::Fact), title: "Token de CI".into(), content: "Algo.".into(), ..Default::default() }, None).unwrap();
+    // As a copy or redaction off would have left it: the secret only in an earlier version and its reason.
+    memory::update(&mut db, &m.id, Changes { content: Some("Rotado, ya no vale.".into()), reason: Some("x".into()), ..Default::default() }, None).unwrap();
+    db.execute("UPDATE memory_version SET content = ?2, reason = ?3 WHERE memory_id = ?1", rusqlite::params![m.id, format!("export GH_TOKEN={TOKEN}"), format!("el viejo era {TOKEN}")]).unwrap();
+    let r = memory::redact(&mut db, &m.id, None).unwrap();
+    assert_eq!(r.content, "Rotado, ya no vale.");
+    assert_eq!(r.redacted, vec!["github-token", "github-token"]);
+    let h = memory::history(&db, &m.id).unwrap();
+    assert_eq!(h.len(), 1, "the live text was clean: no new version");
+    assert_eq!((h[0].content.as_str(), h[0].reason.as_deref()), ("export GH_TOKEN=[redacted:github-token]", Some("el viejo era [redacted:github-token]")));
+    assert!(memory::redact(&mut db, &m.id, None).unwrap().redacted.is_empty());
+}

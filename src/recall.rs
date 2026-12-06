@@ -85,6 +85,13 @@ pub const MINUTES_BEFORE_REMINDER: i64 = 15;
 pub const MINUTES_BETWEEN_REMINDERS: i64 = 30;
 pub const REMINDER: &str = "Reminder: nothing has been saved to long-term memory (Omoikane) in this session yet. If you have learned something worth knowing next time (a non-obvious trap, a decision and its reasons, how the user wants things done), save it with `remember`, including where unfinished work was left (what is done, what is next; tag `status`, and `update` the project's existing one). If not, ignore this.";
 
+fn null_string<'de, D>(deserializer: D) -> std::result::Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// With `OMOIKANE_TRAZA` set, recall writes to stderr one `TRAZA <step> <json>` line per step:
 /// what it saw, how it scored it and what it did with the meaning model (and why it didn't ask it, or
 /// why its answer didn't arrive). For measuring and for understanding a case; without the variable it costs nothing.
@@ -145,7 +152,7 @@ pub struct HookInput {
     #[serde(default, alias = "workspacePaths")]
     pub workspace_roots: Vec<String>,
     /// The conversation (Claude Code and most: a `.jsonl`), to pull candidates from at the end.
-    #[serde(default, alias = "transcriptPath")]
+    #[serde(default, alias = "transcriptPath", deserialize_with = "null_string")]
     pub transcript_path: String,
     /// The tool and its arguments (`PreToolUse`): the file about to be opened comes from here.
     #[serde(default, alias = "toolName")]
@@ -666,16 +673,28 @@ fn current_project(db: &Connection, project: &str) -> i64 {
 /// says which one it is from. `own` is this machine's author: a memory from another person says whose it is,
 /// so that the agent treats it with care.
 fn line(m: &Memory, current: i64, own: Option<&str>) -> String {
-    let snippet = snippet(&m.content, SNIPPET);
-    let paths = if m.paths.is_empty() { String::new() } else { format!(" ({})", m.paths.join(", ")) };
-    let place = location(m, current);
-    // Without an own author (this machine doesn't record its own), whatever has an author comes from another machine.
-    let by = match own {
+    let snippet = quoted(&snippet(&m.content, SNIPPET));
+    let paths = if m.paths.is_empty() { String::new() } else { format!(" ({})", field(&m.paths.join(", "))) };
+    let place = field(&location(m, current));
+    format!("- [{}{}]{place}{}{paths} {}: {snippet} (id {})", m.kind, mark(m), by(m, own), field(&m.title), m.id.chars().take(12).collect::<String>())
+}
+
+/// ` [by author]` when the memory is someone else's (or nothing). Without an own author (this machine
+/// doesn't record its own), whatever has an author comes from another machine.
+fn by(m: &Memory, own: Option<&str>) -> String {
+    match own {
         _ if m.author.is_empty() => String::new(),
         Some(me) if m.author == me => String::new(),
-        _ => format!(" [by {}]", m.author),
-    };
-    format!("- [{}{}]{place}{by}{paths} {}: {snippet} (id {})", m.kind, mark(m), m.title, m.id.chars().take(12).collect::<String>())
+        _ => format!(" [by {}]", field(&m.author)),
+    }
+}
+
+/// A memory's field (or anything a peer or a file wrote) for one line of the block: on one line,
+/// without control characters, and [`quoted`]. Synced and imported memories are normalized when stored,
+/// but older rows and every field (title, author, paths, the space's name…) go through here anyway:
+/// a line break would start a line that looks like Omoikane's, and a `</omoikane>` would close the block.
+fn field(t: &str) -> String {
+    quoted(&memory::single_line(t))
 }
 
 /// The mark after the kind: `[decision, verified]` if a person verified it (`verified`), or
@@ -692,7 +711,7 @@ fn mark(m: &Memory) -> &'static str {
 
 /// The `review` warning about a memory, for the end of its line (or nothing).
 fn note(notes: &std::collections::HashMap<String, String>, m: &Memory) -> String {
-    notes.get(&m.id).map(|n| format!(" ⚠ {n}")).unwrap_or_default()
+    notes.get(&m.id).map(|n| format!(" ⚠ {}", field(n))).unwrap_or_default()
 }
 
 /// The content on one line and cut to `n` characters.
@@ -829,7 +848,7 @@ pub fn on_session_start(db: &mut Connection, project: &str, e: &HookInput) -> Re
         s.push_str("Where work was left (the latest `status` memory of each project, newest first):\n");
         for m in &statuses {
             let line = short_line(m, current, own.as_deref());
-            s.push_str(&format!("{line}{}: {}\n", note(&notes, m), snippet(&m.content, STATUS_SNIPPET)));
+            s.push_str(&format!("{line}{}: {}\n", note(&notes, m), quoted(&snippet(&m.content, STATUS_SNIPPET))));
         }
     }
     // The decisions waiting for the person (tag `open`): they show up in every session until they decide.
@@ -870,8 +889,8 @@ pub fn on_session_start(db: &mut Connection, project: &str, e: &HookInput) -> Re
     if !pairs.is_empty() {
         s.push_str("Contradictions waiting for the user (two memories disagree and nobody has said which holds; the one ON HOLD doesn't come up in automatic recall until then. Ask the user at a natural moment, or now if your work depends on it, and save their answer with `decisions`: contradiction [both ids], keep (the id that holds, or \"both\") and answer (their words). If you can check it yourself, still ask before deciding):\n");
         for (a, b, reason) in pairs.iter().take(MAX_OPEN_DECISIONS) {
-            let short = |m: &Memory| format!("«{}» (id {})", m.title, m.id.chars().take(12).collect::<String>());
-            let because = if reason.trim().is_empty() { String::new() } else { format!(": {}", crate::verdicts::short_reason(reason)) };
+            let short = |m: &Memory| format!("«{}» (id {})", field(&m.title), m.id.chars().take(12).collect::<String>());
+            let because = if reason.trim().is_empty() { String::new() } else { format!(": {}", field(&crate::verdicts::short_reason(reason))) };
             s.push_str(&quoted(&format!("- {} vs ON HOLD {}{because}\n", short(a), short(b))));
         }
         if pairs.len() > MAX_OPEN_DECISIONS {
@@ -888,8 +907,8 @@ pub fn on_session_start(db: &mut Connection, project: &str, e: &HookInput) -> Re
         s.push_str("Review dates reached (set when saving, to check something that day; tell the user at a natural moment. Once checked, `update` the memory: what changed, a new review:YYYY-MM-DD tag with its review_reason, or the tag removed):\n");
         for (m, f) in dates.iter().take(MAX_OPEN_DECISIONS) {
             let line = short_line(m, current, own.as_deref());
-            let what = m.review_reason.as_deref().unwrap_or("no reason given: check it still holds");
-            s.push_str(&quoted(&format!("{line}: {f}, {what}\n")));
+            let what = m.review_reason.as_deref().map(field).unwrap_or_else(|| "no reason given: check it still holds".into());
+            s.push_str(&quoted(&format!("{line}: {}, {what}\n", field(f))));
         }
         if dates.len() > MAX_OPEN_DECISIONS {
             s.push_str(&format!("…and {} more (`omoi review`).\n", dates.len() - MAX_OPEN_DECISIONS));
@@ -932,7 +951,7 @@ pub fn on_session_start(db: &mut Connection, project: &str, e: &HookInput) -> Re
     if !cs.is_empty() {
         s.push_str("From your previous sessions here, possibly worth keeping (Omoikane picked them without understanding them: save the ones that are worth it with `remember`, in the user's own words and language, merging into existing memories where they fit; ask the user if unsure; ignore the rest, they won't come back):\n");
         for c in &cs {
-            s.push_str(&format!("- [{}] {} ({})\n", c.kind, c.text.chars().take(900).collect::<String>(), c.created_at.get(..10).unwrap_or("")));
+            s.push_str(&format!("- [{}] {} ({})\n", field(&c.kind), field(&c.text.chars().take(900).collect::<String>()), field(c.created_at.get(..10).unwrap_or(""))));
         }
     }
     // Right after this same session was compacted: what its `PreCompact` set aside, and where the whole
@@ -983,7 +1002,7 @@ fn after_compaction(db: &Connection, project: &str, e: &HookInput, always: bool)
     if !cs.is_empty() {
         s.push_str("Omoikane set these aside from earlier in this session (picked without understanding them: save the ones worth it, merging into existing memories where they fit; ignore the rest, they won't come back):\n");
         for c in &cs {
-            s.push_str(&format!("- [{}] {}\n", c.kind, c.text.chars().take(900).collect::<String>()));
+            s.push_str(&format!("- [{}] {}\n", field(&c.kind), field(&c.text.chars().take(900).collect::<String>())));
         }
     }
     Ok(s)
@@ -1032,13 +1051,13 @@ const CONTINUE_HINT: &str = "If the user asks to continue something and it is un
 
 /// A memory on one line, without content: date, kind, project if not the session's, title and id.
 fn short_line(m: &Memory, current: i64, own: Option<&str>) -> String {
-    let place = location(m, current);
+    let place = field(&location(m, current));
     let by = match own {
-        Some(me) if !m.author.is_empty() && m.author != me => format!(" [by {}]", m.author),
+        Some(me) if !m.author.is_empty() && m.author != me => format!(" [by {}]", field(&m.author)),
         _ => String::new(),
     };
-    let date = m.updated_at.get(..10).unwrap_or(&m.updated_at);
-    format!("- {date} [{}{}]{place}{by} {} (id {})", m.kind, mark(m), m.title, m.id.chars().take(12).collect::<String>())
+    let date = field(m.updated_at.get(..10).unwrap_or(&m.updated_at));
+    format!("- {date} [{}{}]{place}{by} {} (id {})", m.kind, mark(m), field(&m.title), m.id.chars().take(12).collect::<String>())
 }
 
 /// On each message: what has to do with it and hasn't been injected yet in this session, or nothing.
@@ -1351,11 +1370,14 @@ pub fn on_prompt_opening<'m>(
     }
     let mut s = String::from("<omoikane>\n");
     if let Some(r) = &procedure {
-        let steps: String = r.content.chars().take(PROCEDURE_LEN).collect();
+        // The steps keep their lines (it is a checklist) but are quoted, so they can't close the block; whose
+        // they are goes on the heading, as on every other memory line.
+        let steps = quoted(&r.content.chars().take(PROCEDURE_LEN).collect::<String>());
         s.push_str(&format!(
-            "A saved procedure for this (id {}): follow it step by step as a checklist; if a step fails or has changed, `update` the procedure with what you learned.\n### {}\n{steps}\n",
+            "A saved procedure for this (id {}){}: follow it step by step as a checklist; if a step fails or has changed, `update` the procedure with what you learned.\n### {}\n{steps}\n",
             r.id.chars().take(12).collect::<String>(),
-            r.title
+            by(r, own.as_deref()),
+            field(&r.title)
         ));
     }
     if !chosen.is_empty() {
