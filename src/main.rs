@@ -670,8 +670,9 @@ enum Commands {
         /// session. Prints nothing.
         #[arg(long, conflicts_with = "session_start")]
         session_end: bool,
-        /// Before a tool opens a file (the `PreToolUse` hook of Read, Edit and Write): the memories tied to
-        /// that file by their paths, and its history in the session diary, once per session.
+        /// Before a tool opens a file (the `PreToolUse` hook of Read, Edit and Write, or of Codex's
+        /// `apply_patch`, for every file of the patch): the memories tied to that file by their paths, and
+        /// its history in the session diary, once per session.
         #[arg(long, conflicts_with_all = ["session_start", "session_end"])]
         file_open: bool,
         /// The agent's hook format: claude (also Codex and Qwen), gemini, cursor, copilot, antigravity or plain.
@@ -2444,11 +2445,13 @@ fn recall(c: &Common, on_session_start: bool, on_file_open: bool, hook_format: r
     {
         e.prompt = p;
     }
-    let project = match (&c.dir, e.cwd.is_empty()) {
+    // Codex's intercepted patch runs in another folder (`cwd`); the session's is `workspace_cwd`.
+    let session_dir = if e.workspace_cwd.is_empty() { e.cwd.clone() } else { e.workspace_cwd.clone() };
+    let project = match (&c.dir, session_dir.is_empty()) {
         (Some(d), _) => project::of_dir(d)?,
         // The hook's `cwd` is the folder of the agent's own session: it may be on the network (see
         // `project::of_trusted_dir`). `--dir` comes from outside and goes through `project::of_dir`.
-        (None, false) => project::of_trusted_dir(std::path::Path::new(&e.cwd))?,
+        (None, false) => project::of_trusted_dir(std::path::Path::new(&session_dir))?,
         (None, true) => project::current()?,
     };
     let path = c.db.clone().unwrap_or_else(db::default_path);
@@ -4801,7 +4804,7 @@ fn in_spanish(c: Command) -> Command {
                 "session_end",
                 "Al cerrar o compactar una sesión: la apunta en el diario de sesiones (`omoi diary`) y aparta lo que quizá valga la pena guardar de la conversación (`transcript_path`) para el agente de la sesión siguiente. No escribe nada en la salida.",
             ),
-            ("file_open", "Antes de que una herramienta abra un fichero (el hook `PreToolUse` de Read, Edit y Write): las memorias ligadas a ese fichero por sus rutas y su historial en el diario de sesiones, una vez por sesión."),
+            ("file_open", "Antes de que una herramienta abra un fichero (el hook `PreToolUse` de Read, Edit y Write, o el de `apply_patch` de Codex, por cada fichero del parche): las memorias ligadas a ese fichero por sus rutas y su historial en el diario de sesiones, una vez por sesión."),
             ("format", "El formato del hook del agente: claude (también Codex y Qwen), gemini, cursor, copilot, antigravity o plain."),
         ]),
         ("doctor", "Comprueba SQLite, FTS5 y sqlite-vec, y dice dónde está la base.", &[]),

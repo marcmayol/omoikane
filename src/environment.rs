@@ -27,7 +27,25 @@ use crate::tr;
 
 /// A variable's value, with no surrounding spaces; `None` if it isn't set or ends up empty.
 fn value(name: &str) -> Option<String> {
-    std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+    std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty() && !is_placeholder(v))
+}
+
+/// A variable as the system gives it; `None` if it isn't set, is empty or is a reference to a variable
+/// that the agent didn't expand (`${OMOIKANE_DB}`, `${OMOIKANE_DB:-}`, `$OMOIKANE_DB`): an agent that
+/// starts the MCP server with `"env": {"OMOIKANE_DB": "${OMOIKANE_DB:-}"}` (Copilot) and doesn't know that
+/// syntax would otherwise open a database called `${OMOIKANE_DB:-}` in the current folder (1.22).
+pub fn var_os(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(name).filter(|v| !v.is_empty() && !v.to_str().is_some_and(is_placeholder))
+}
+
+/// `${NAME}`, `${NAME:-…}` or `$NAME`: a reference to a variable, not a value.
+fn is_placeholder(v: &str) -> bool {
+    let v = v.trim();
+    let name = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !n.starts_with(|c: char| c.is_ascii_digit());
+    if let Some(inner) = v.strip_prefix("${").and_then(|r| r.strip_suffix('}')) {
+        return name(inner.split_once(":-").map_or(inner, |(n, _)| n)) || inner.strip_prefix("env:").is_some_and(name);
+    }
+    v.strip_prefix('$').is_some_and(name)
 }
 
 /// `1`, `true`, `yes` or `on` (case-insensitive).
@@ -42,7 +60,7 @@ fn is_on(name: &str) -> bool {
 /// command runs in (each hook, each CI step would have its own database). `~` and `~/…` are expanded with the home
 /// folder; any other relative one is not valid (`None`, and `bad_home` explains it).
 pub fn home() -> Option<PathBuf> {
-    if let Some(h) = std::env::var_os("OMOIKANE_HOME").filter(|h| !h.is_empty()) {
+    if let Some(h) = var_os("OMOIKANE_HOME") {
         return home_from(&h.to_string_lossy());
     }
     crate::project::local_home().map(|h| h.join(".omoikane"))
@@ -67,7 +85,7 @@ fn home_from(h: &str) -> Option<PathBuf> {
 /// The error for an `OMOIKANE_HOME` that isn't valid (relative, or with `~` and no home folder); `None` if
 /// it isn't set or is valid.
 pub fn bad_home() -> Option<String> {
-    let h = std::env::var_os("OMOIKANE_HOME").filter(|h| !h.is_empty())?;
+    let h = var_os("OMOIKANE_HOME")?;
     let h = h.to_string_lossy();
     home_from(&h).is_none().then(|| {
         let after_tilde = h.strip_prefix("~/").or_else(|| h.strip_prefix("~\\")).unwrap_or(&h);
@@ -100,7 +118,7 @@ pub fn bad_path(what: &str, p: &std::path::Path) -> Option<String> {
 
 /// Whether there is somewhere to keep the database: `OMOIKANE_DB` or an Omoikane folder.
 pub fn has_place_to_save() -> bool {
-    std::env::var_os("OMOIKANE_DB").is_some_and(|d| !d.is_empty()) || home().is_some()
+    var_os("OMOIKANE_DB").is_some() || home().is_some()
 }
 
 /// The error for when there is no home folder nor variables saying where to save.

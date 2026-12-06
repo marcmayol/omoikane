@@ -9,6 +9,13 @@ How it works is in [docs/](docs/).
 ### Security
 - Review warns about a memory whose text is clean but whose history still holds something that looks like a secret: an earlier version, the reason of a change, or its data, review reason or evidence (`history_secret`, «Secrets in the history» in the web view). «Redact» now cleans all of those, data and evidence included. It is checked incrementally (only memories whose stamp changed since the last review), so the start of a session stays fast.
 
+### Other agents
+- Codex: `omoi setup codex` registers a `PreToolUse` hook for `apply_patch` (5 s timeout). Before a patch, the memories of the files it updates, adds, deletes or moves come in, as Read/Edit/Write bring them in Claude Code: at most 3 per file and 6 per patch, once per session. Shell commands are left out because they don't say which files they read. An existing `hooks.json` gets the hook with `omoi setup codex` or when 1.22 installs; approve it once with `/hooks`.
+- Copilot CLI passes only `PATH` and a few system variables to MCP servers, like Codex. `omoi setup copilot` now writes Omoikane's variables in the server's `env` as `${NAME:-}`, so `remember` uses the same database as the hooks. Values you already set stay as they are.
+- Gemini CLI drops variables whose names look secret from the MCP server's environment (`OMOIKANE_AUTHOR`, because of `AUTH`), and on GitHub Actions it drops every one not allowed. `omoi setup gemini` adds Omoikane's to `security.environmentVariableRedaction.allowed`.
+- An `OMOIKANE_DB`, `OMOIKANE_HOME` or `OMOIKANE_MODELS` that arrives as an unexpanded reference (`${OMOIKANE_DB}`, `${OMOIKANE_DB:-}`, `$OMOIKANE_DB`) counts as not set. Before, `omoi` created a database with that name in the current folder.
+- Which agents pass these variables to the MCP server, and how that was checked: [docs/agents.md](docs/agents.md).
+
 ### Development
 - The CI runs the Claude Code plugin's checks on every push and pull request: a new `plugin` job installs the Claude Code CLI at a pinned version (2.1.337) and runs `claude plugin validate --strict .` and `claude plugin test .` (the `hooks/*.test.ts` tests). Neither needs a login, so the job has no secrets.
 
