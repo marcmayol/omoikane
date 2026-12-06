@@ -276,3 +276,37 @@ fn as_of_with_numbers_and_explain() {
     assert!(out.contains("2 that didn't hold that day"), "{out}");
 }
 
+/// 1.21: "what held on day X" doesn't stop at the first 200 candidates: with 250 better matches that
+/// only hold from 2021, the one that held in 2020 (and ranks after them) is still found.
+#[test]
+fn as_of_looks_past_the_first_candidates() {
+    let f = Fixture::new("vigencia-mas-alla");
+    let mut db = omoikane::db::open(&f.db).unwrap();
+    let project = omoikane::project::of_dir(&f.project).unwrap();
+    let valid = |from: &str, until: Option<&str>| Some(omoikane::validity::Validity { from: Some(from.into()), until: until.map(Into::into) });
+    for i in 0..250 {
+        let n = omoikane::memory::NewMemory {
+            project: project.clone(),
+            kind: Some(omoikane::memory::Kind::Fact),
+            title: format!("Shop servers {i}"),
+            content: format!("shop servers shop servers note {i}"),
+            valid: valid("2021-01-01", None),
+            ..Default::default()
+        };
+        omoikane::memory::save(&mut db, n, None).unwrap();
+    }
+    let n = omoikane::memory::NewMemory {
+        project: project.clone(),
+        kind: Some(omoikane::memory::Kind::Fact),
+        title: "Ana".into(),
+        content: "A long note about many other things of the daily work that, in passing, mentions the shop servers.".into(),
+        valid: valid("2019-01-01", Some("2020-06-30")),
+        ..Default::default()
+    };
+    omoikane::memory::save(&mut db, n, None).unwrap();
+    let scope = omoikane::memory::Scope::from_project(&db, &project).unwrap();
+    let o = omoikane::search::SearchOptions { scope, kind: None, tags: Vec::new(), limit: 5 };
+    let (v, c) = omoikane::search::search_as_of_counted(&mut db, "shop servers", &o, None, Some("2020-03-15"), false).unwrap();
+    assert_eq!(v.iter().map(|r| r.memory.title.as_str()).collect::<Vec<_>>(), ["Ana"], "{c:?}");
+    assert_eq!(c.returned + c.dropped_by_limit + c.dropped_by_threshold + c.dropped_by_other_day, c.candidates_seen, "{c:?}");
+}
