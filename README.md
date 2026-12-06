@@ -37,7 +37,7 @@ In Claude Code (2.1.310 or newer), two commands and nothing else:
 
 Automatic updates come off. `omoi setup claude` and the one-line installers ask whether you want them (no answer leaves them off) and, if you say yes, turn on the plugin's update too; `omoi upgrade --on` turns them on any time. For the plugin's, if you only ran the two commands above: `/plugin` → **Marketplaces** → **drac** → **Enable auto-update** (Claude Code leaves it off for third-party marketplaces).
 
-On the first session the plugin downloads the `omoi` binary for your system from this repo's Releases (checking its SHA-256) into `~/.omoikane/bin`, then, in the background and once, the light embedding model (~150 MB); until it arrives, search works by words. The meaning model (EmbeddingGemma, ~450 MB) only comes when the memory passes 1,000 memories: Omoikane downloads it by itself then and says so. `omoi model semantic --on` brings it earlier, `--off` never. When the plugin updates, it fetches the matching binary. Prebuilt binaries: Windows x64, Linux x64/ARM64 (glibc 2.35 or newer), macOS Apple Silicon and Intel; anywhere else, `cargo install omoikane` and the plugin uses the `omoi` on your PATH (or set `OMOIKANE_BIN`). If you'd rather not run a binary you didn't build, do the same: `cargo install omoikane` builds it from the source published on crates.io.
+On the first session the plugin downloads the `omoi` binary for your system from this repo's Releases (checking its Ed25519 release signature and its SHA-256; nothing is installed if they don't match) into `~/.omoikane/bin`, then, in the background and once, the light embedding model (~150 MB); until it arrives, search works by words. The meaning model (EmbeddingGemma, ~450 MB) only comes when the memory passes 1,000 memories: Omoikane downloads it by itself then and says so. `omoi model semantic --on` brings it earlier, `--off` never. When the plugin updates, it fetches the matching binary. Prebuilt binaries: Windows x64, Linux x64/ARM64 (glibc 2.35 or newer), macOS Apple Silicon and Intel; anywhere else, `cargo install omoikane` and the plugin uses the `omoi` on your PATH (or set `OMOIKANE_BIN`). If you'd rather not run a binary you didn't build, do the same: `cargo install omoikane` builds it from the source published on crates.io.
 
 With [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), `cargo binstall omoikane` puts the Release binary in `~/.cargo/bin` in a few seconds, without compiling.
 
@@ -53,7 +53,7 @@ irm https://raw.githubusercontent.com/marcmayol/omoikane/master/install.ps1 | ie
 curl -fsSL https://raw.githubusercontent.com/marcmayol/omoikane/master/install.sh | sh
 ```
 
-Or `cargo install omoikane`. The installers also add the Claude Code plugin if Claude Code is there (`OMOIKANE_NO_SETUP=1` to skip it, `OMOIKANE_NO_MODEL=1` to skip the model).
+Or `cargo install omoikane`. The installers also add the Claude Code plugin if Claude Code is there (`OMOIKANE_NO_SETUP=1` to skip it, `OMOIKANE_NO_MODEL=1` to skip the model). They check the release's Ed25519 signature with OpenSSL 3 or Node and refuse to install if neither is available; `OMOIKANE_INSECURE_SKIP_SIGNATURE=1` installs anyway with the checksum alone, and says so.
 
 ## Stable since 1.0
 
