@@ -3330,3 +3330,19 @@ fn validity_travels_and_so_does_its_change() {
     b.json_at(&pb, &["sync"]);
     assert!(b.get(&id).unwrap().get("valid").is_none());
 }
+
+// --- 1.21: what someone with push access (or a key) can do to a sync ------------------------------------
+
+/// A join code is someone else's text: a URL with git's `ext::` transport never runs its command, even
+/// if the user's git configuration allows that transport.
+#[test]
+fn a_sync_url_cannot_run_commands() {
+    let p = Fixture::new("ext");
+    std::fs::write(p.dir.join("gitconfig-vacio"), "[protocol]\n\tallow = always\n").unwrap();
+    let a = p.machine("pc-a");
+    let target = p.dir.join("pwned.git");
+    let url = format!("ext::git init --quiet --bare {}", target.to_string_lossy().replace('\\', "/"));
+    let o = a.omoi_at(&a.dir, &["sync", "init", &url, "--yes"], &[]);
+    assert!(!o.status.success());
+    assert!(!target.exists(), "git ran the command of the ext:: URL");
+}

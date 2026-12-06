@@ -1175,9 +1175,13 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let mut c = std::process::Command::new("git");
     c.arg("-c")
         .arg(format!("core.hooksPath={NULL_DEVICE}"))
-        .args(["-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-C"])
+        .args(["-c", "core.autocrlf=false", "-c", "core.safecrlf=false"])
+        .args(TRANSPORTS)
+        .arg("-C")
         .arg(dir)
         .args(args)
+        // It would override `protocol.allow` (see `TRANSPORTS`).
+        .env_remove("GIT_ALLOW_PROTOCOL")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never")
         .stdin(std::process::Stdio::null())
@@ -1222,6 +1226,25 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
         bail!("git {}: {}", strip_credentials(&args.join(" ")), strip_credentials(String::from_utf8_lossy(&err).trim()))
     }
 }
+
+/// The only transports git may use for a sync URL (which can come from a join code someone else
+/// wrote): `ext::` (runs a command) and any other are refused even if the user's git configuration
+/// allows them. `-c` wins over every configuration file. `file` is a local or network folder (a bare
+/// repository on a shared drive); `http` and `git` are kept for self-hosted servers.
+const TRANSPORTS: [&str; 12] = [
+    "-c",
+    "protocol.allow=never",
+    "-c",
+    "protocol.https.allow=always",
+    "-c",
+    "protocol.ssh.allow=always",
+    "-c",
+    "protocol.file.allow=always",
+    "-c",
+    "protocol.http.allow=always",
+    "-c",
+    "protocol.git.allow=always",
+];
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
