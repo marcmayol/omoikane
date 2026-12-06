@@ -624,3 +624,22 @@ fn data_values_are_redacted_with_their_key() {
     assert_eq!((stored["pass"].as_str(), stored["contraseña"].as_str(), stored["notes"].as_str()), (Some("yes"), Some("$CONTRASENA"), Some("todo bien")));
     assert_eq!(stored["tokens"][0], "aqui-no-hay-nada");
 }
+
+/// 1.21: the reason of a change and of a verdict written here are redacted like the text: they stay in
+/// the history and travel with sync.
+#[test]
+fn reasons_of_changes_and_verdicts_are_redacted() {
+    use omoikane::memory::{self, Changes, Kind, NewMemory};
+    let dir = common::TempDir::new("secretos-motivos");
+    let mut db = omoikane::db::open(&dir.join("o.db")).unwrap();
+    let save = |db: &mut rusqlite::Connection, t: &str| memory::save(db, NewMemory { project: String::new(), kind: Some(Kind::Fact), title: t.into(), content: "Algo.".into(), ..Default::default() }, None).unwrap();
+    let a = save(&mut db, "El token de CI");
+    let b = save(&mut db, "El token nuevo de CI");
+    let c = Changes { content: Some("Rotado.".into()), reason: Some(format!("rotado, el viejo era {TOKEN}")), ..Default::default() };
+    memory::update(&mut db, &a.id, c, None).unwrap();
+    let h = memory::history(&db, &a.id).unwrap();
+    assert_eq!(h[0].reason.as_deref(), Some("rotado, el viejo era [redacted:github-token]"));
+    omoikane::verdicts::set(&db, &a.id, &b.id, omoikane::verdicts::SUPERSEDED, &format!("el nuevo es {TOKEN}"), "agent").unwrap();
+    let reason: String = db.query_row("SELECT reason FROM verdict WHERE memory_id = ?1", [&a.id], |r| r.get(0)).unwrap();
+    assert_eq!(reason, "el nuevo es [redacted:github-token]");
+}

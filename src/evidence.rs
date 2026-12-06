@@ -117,7 +117,7 @@ pub fn clean(v: Vec<Evidence>) -> Result<Vec<Evidence>> {
         if e.detail.chars().count() > MAX_DETAIL_LEN {
             e.detail = e.detail.chars().take(MAX_DETAIL_LEN - 1).collect::<String>() + "…";
         }
-        e.url = e.url.map(|u| u.trim().to_string()).filter(|u| u.starts_with("http://") || u.starts_with("https://"));
+        e.url = e.url.as_deref().and_then(safe_url).map(|u| if crate::secrets::enabled() { crate::secrets::redact(&u).0 } else { u });
         if !r.iter().any(|x| x.kind == e.kind && x.detail == e.detail) {
             r.push(e);
         }
@@ -125,9 +125,30 @@ pub fn clean(v: Vec<Evidence>) -> Result<Vec<Evidence>> {
     Ok(r)
 }
 
-/// Those from a column (the JSON of `extra.evidence`); anything not understood, none.
+/// The URL of a piece of evidence as kept and shown: only `http`/`https` (a `javascript:` or `file:` link
+/// a peer put in its `extra` would run or open something in the panel) and without the `user:password@`
+/// of its host, which is a credential and not part of the page. `None` if it is not a web URL.
+pub fn safe_url(u: &str) -> Option<String> {
+    let u = u.trim();
+    let lower = u.to_ascii_lowercase();
+    let scheme_len = ["http://", "https://"].iter().find(|s| lower.starts_with(*s))?.len();
+    let rest = &u[scheme_len..];
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let rest = match rest[..host_end].rfind('@') {
+        Some(at) => &rest[at + 1..],
+        None => rest,
+    };
+    Some(format!("{}{rest}", &u[..scheme_len]))
+}
+
+/// Those from a column (the JSON of `extra.evidence`); anything not understood, none. What comes from
+/// another machine was not cleaned here: a URL that is not `http(s)` is dropped and credentials removed.
 pub(crate) fn from_column(json: Option<&str>) -> Vec<Evidence> {
-    json.and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default()
+    let mut v: Vec<Evidence> = json.and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
+    for e in &mut v {
+        e.url = e.url.as_deref().and_then(safe_url);
+    }
+    v
 }
 
 /// Whether it is based only on what the agent inferred (no evidence doesn't count: unknown).
@@ -195,6 +216,21 @@ mod tests {
         assert!(clean(vec![ev(EvidenceKind::Doc, "  ")]).is_err());
         let u = clean(vec![Evidence { kind: EvidenceKind::Doc, detail: "d".into(), url: Some("javascript:x".into()) }]).unwrap();
         assert_eq!(u[0].url, None);
+    }
+
+    /// 1.21: an evidence URL keeps no `user:password@`, and one that is not http(s) (from a peer's
+    /// `extra`, which `clean` never saw) is dropped when read.
+    #[test]
+    fn urls_without_credentials_or_other_schemes() {
+        assert_eq!(safe_url("https://ana:S3cr3t@docs.x.dev/a?b=c").as_deref(), Some("https://docs.x.dev/a?b=c"));
+        assert_eq!(safe_url(" HTTP://x.dev/u@v ").as_deref(), Some("HTTP://x.dev/u@v"));
+        assert_eq!(safe_url("javascript:alert(1)"), None);
+        assert_eq!(safe_url("file:///etc/passwd"), None);
+        let u = clean(vec![Evidence { kind: EvidenceKind::Doc, detail: "d".into(), url: Some("https://u:p4ss@x.dev/".into()) }]).unwrap();
+        assert_eq!(u[0].url.as_deref(), Some("https://x.dev/"));
+        let col = r#"[{"kind":"doc","detail":"d","url":"javascript:alert(document.cookie)"},{"kind":"doc","detail":"e","url":"https://a:b@x.dev"}]"#;
+        let v = from_column(Some(col));
+        assert_eq!((v[0].url.as_deref(), v[1].url.as_deref()), (None, Some("https://x.dev")));
     }
 
     #[test]

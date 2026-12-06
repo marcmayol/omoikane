@@ -469,6 +469,12 @@ fn strip_secrets(text: &str, found: &mut Vec<&'static str>) -> String {
     s
 }
 
+/// A reason written here (for a change, for a verdict) without its secrets, unless `OMOIKANE_REDACT=0`.
+/// It travels with the memory's history and in sync, like the text.
+pub(crate) fn redacted_reason(r: &str) -> String {
+    strip_secrets(r, &mut Vec::new())
+}
+
 fn clean_content(c: &str) -> Result<String> {
     let c = c.trim().to_string();
     ensure!(!c.is_empty(), tr!("the content can't be empty", "el contenido no puede estar vacío"));
@@ -1240,8 +1246,10 @@ fn update_in(tx: &Transaction, id: &str, c: Changes, origin: Option<&Origin>, mo
         }
         return Ok((Memory { redacted, ..read(tx, id)? }, changed));
     }
-    // The previous snapshot goes to the history.
-    save_version(tx, id, &before, None, c.reason.as_deref())?;
+    // The previous snapshot goes to the history, with the reason for the change: written here, it
+    // goes through redaction like the text (an agent may paste the secret it is rotating).
+    let reason = c.reason.as_deref().map(|r| if origin.is_none() { redacted_reason(r) } else { r.to_string() });
+    save_version(tx, id, &before, None, reason.as_deref())?;
     // The person verified the previous text, not this one: changing it from here removes the verification
     // (see `verified`). What comes from another computer brings its own in `extra`.
     let unverified = if origin.is_none() && judged_changed { crate::verified::remove_on_change(tx, id, &before)? } else { None };

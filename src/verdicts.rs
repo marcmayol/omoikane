@@ -136,7 +136,7 @@ pub fn set(db: &Connection, memory_id: &str, other_id: &str, relation: &str, rea
     let hlc = crate::clock::stamp_after(db, &last)?;
     db.execute(
         &format!("INSERT OR REPLACE INTO verdict(memory_id, other_id, relation, at, hlc, reason, author) VALUES (?1, ?2, ?3, {NOW}, ?4, ?5, ?6)"),
-        params![id, other, relation, hlc, reason.trim(), author.trim()],
+        params![id, other, relation, hlc, crate::memory::redacted_reason(reason.trim()), author.trim()],
     )?;
     Ok(())
 }
