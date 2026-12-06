@@ -3375,6 +3375,24 @@ fn a_line_that_failed_here_is_read_again() {
     assert!(a.get(&id).is_some(), "the file was read again");
 }
 
+/// A verdict line stamped more than an hour ahead is refused like a `project` one: with that stamp it
+/// would keep a memory on hold over anything the person decides.
+#[test]
+fn a_verdict_from_the_far_future_is_refused() {
+    let p = Fixture::new("veredicto-futuro");
+    let a = p.machine("pc-a");
+    let m1 = a.save(&a.dir, "fact", "Los informes van los lunes", "Los semanales.", &["--global"]);
+    let m2 = a.save(&a.dir, "fact", "Los informes van los viernes", "Los mensuales.", &["--global", "--force"]);
+    a.ok(&["sync", "init", &p.url(), "--yes"]);
+    a.sync();
+    let key = key_from_code(&a.ok(&["sync", "code"]));
+    let line = serde_json::json!({ "type": "verdict", "memory_id": m1, "other_id": m2, "relation": "contradicts", "at": "2026-12-06T00:00:00.000Z", "hlc": "2208988800000-0000000000-peer", "machine": "peer" });
+    p.push_by_hand("global/v-peer.jsonl", &format!("{}\n", encrypt_line(&key, &line)));
+    let r = a.sync();
+    assert_eq!(r["ilegibles"], 1, "{r}");
+    assert_eq!(open_db(&a).query_row("SELECT count(*) FROM verdict", [], |f| f.get::<_, i64>(0)).unwrap(), 0);
+}
+
 /// A join code is someone else's text: a URL with git's `ext::` transport never runs its command, even
 /// if the user's git configuration allows that transport.
 #[test]

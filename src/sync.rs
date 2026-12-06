@@ -2343,6 +2343,9 @@ impl<'a> Applier<'a> {
                 Ok(())
             }
             Line::Verdict { memory_id, other_id, relation, at, hlc, reason, author, extra, .. } => {
+                // One more than an hour in the future is not applied (it counts as invalid), as with
+                // `project` lines: being the newest for its pair until then, it would win over the person's decision.
+                ensure!(!clock::is_from_future(&hlc), "verdict: {hlc}");
                 // For a memory that isn't here (not shared, or forgotten for good) nothing is
                 // recorded. Those in the trash, yes: if it comes back, it comes back with its verdicts (`omoi export`
                 // carries them, and they go after the trash).

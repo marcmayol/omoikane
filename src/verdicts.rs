@@ -132,13 +132,26 @@ pub fn set(db: &Connection, memory_id: &str, other_id: &str, relation: &str, rea
     }
     // Later than the last text change of both: even if that change comes from a machine with its clock
     // far ahead (which doesn't push this clock forward), the verdict given now holds.
+    // And later than any verdict already stored for the pair (in either order): the person's decision
+    // replaces it even if that one was stamped far ahead by another machine.
     let last: String = db.query_row("SELECT COALESCE(max(content_hlc), '') FROM memory WHERE id IN (?1, ?2)", params![id, other], |row| row.get(0))?;
+    let last = match newest_of_pair(db, &id, &other)? {
+        Some(v) if crate::clock::is_after(&v, &last) => v,
+        _ => last,
+    };
     let hlc = crate::clock::stamp_after(db, &last)?;
     db.execute(
         &format!("INSERT OR REPLACE INTO verdict(memory_id, other_id, relation, at, hlc, reason, author) VALUES (?1, ?2, ?3, {NOW}, ?4, ?5, ?6)"),
         params![id, other, relation, hlc, reason.trim(), author.trim()],
     )?;
     Ok(())
+}
+
+/// The newest stamp among the verdicts of the pair `a`-`b` (in either order, any relation).
+fn newest_of_pair(db: &Connection, a: &str, b: &str) -> Result<Option<String>> {
+    let mut q = db.prepare("SELECT hlc FROM verdict WHERE (memory_id = ?1 AND other_id = ?2) OR (memory_id = ?2 AND other_id = ?1)")?;
+    let stamps: Vec<String> = q.query_map(params![a, b], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(stamps.into_iter().max_by(|x, y| crate::clock::compare(x, y)))
 }
 
 fn from_row(row: &rusqlite::Row) -> rusqlite::Result<Verdict> {

@@ -171,3 +171,24 @@ fn review_date_asks_for_reason_and_shows_at_start() {
     let (e, error) = p.call("update", json!({ "id": undated, "review_reason": "x" }));
     assert!(error, "{e}");
 }
+
+/// 1.21: a verdict stamped far in the future (another machine with its clock years ahead, or a key holder
+/// writing it by hand) doesn't win over the person's decision: «both hold» is stamped after it.
+#[test]
+fn the_persons_decision_wins_over_a_far_future_verdict() {
+    let p = Fixture::new("contradiccion-futura");
+    let a = p.id(json!({ "kind": "decision", "title": "Los informes se mandan los lunes", "content": "Los informes semanales se mandan los lunes por la mañana." }));
+    let b = p.id(json!({ "kind": "decision", "title": "Los informes se mandan los viernes", "content": "Los informes mensuales se mandan los viernes.", "force": true }));
+    // As it was stored before 1.21 refused such lines from sync: `contradicts`, stamped in 2040.
+    let db = omoikane::db::open(&p.db).unwrap();
+    db.execute(
+        "INSERT INTO verdict(memory_id, other_id, relation, at, hlc, reason, author) VALUES (?1, ?2, 'contradicts', '2026-12-06T00:00:00.000Z', '2208988800000-0000000000-peer', '', '')",
+        [&a, &b],
+    )
+    .unwrap();
+    assert!(omoikane::verdicts::on_hold(&db).unwrap().contains(&b));
+    drop(db);
+    p.ok("decisions", json!({ "contradiction": [a, b], "keep": "both", "answer": "uno es el semanal y otro el mensual" }));
+    let db = omoikane::db::open(&p.db).unwrap();
+    assert!(omoikane::verdicts::on_hold(&db).unwrap().is_empty(), "the person's decision holds");
+}
