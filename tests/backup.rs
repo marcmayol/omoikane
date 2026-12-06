@@ -523,3 +523,27 @@ fn a_failed_daily_backup_is_retried_and_keeps_the_previous_copy() {
     let n: i64 = copy.query_row("SELECT count(*) FROM memory", [], |r| r.get(0)).unwrap();
     assert_eq!(n, 1);
 }
+
+// --- 1.21 ------------------------------------------------------------------------------------------
+
+/// Pruning the daily copies only touches regular files named exactly `omoikane-YYYY-MM-DD.db`: a copy
+/// the person saved there by hand with a similar name stays.
+#[test]
+fn pruning_only_touches_the_daily_copies() {
+    let e = Env::new("poda");
+    e.id("o.db", "fact", "Algo", "Para que haya base.");
+    let folder = e.dir.join("backups");
+    std::fs::create_dir_all(&folder).unwrap();
+    for f in ["omoikane-antes-de-migrar.db", "omoikane-2020-01-01.db"] {
+        std::fs::write(folder.join(f), "x").unwrap();
+    }
+    e.ok("o.db", &["backup"]);
+    assert!(folder.join("omoikane-antes-de-migrar.db").exists(), "not a daily copy: it stays");
+    assert!(!folder.join("omoikane-2020-01-01.db").exists(), "an old daily copy goes");
+    // And today's stays: before, the hand-made one sorted as the newest copy and today's was pruned.
+    let list = e.json("o.db", &["backup", "--list"]);
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    let path = PathBuf::from(list[0]["path"].as_str().unwrap());
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(name.starts_with("omoikane-20") && name != "omoikane-2020-01-01.db" && path.exists(), "today's copy: {list}");
+}

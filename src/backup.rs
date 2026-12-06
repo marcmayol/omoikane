@@ -575,13 +575,25 @@ pub fn backups_dir(db_path: &Path) -> PathBuf {
     db_path.parent().map(Path::to_path_buf).unwrap_or_default().join("backups")
 }
 
-/// The copies there are, newest to oldest: (path, bytes).
+/// Whether a file name is exactly one of the daily copies (`omoikane-YYYY-MM-DD.db`): anything else in
+/// the folder (a copy the person made by hand, `omoikane-old.db`) is never pruned.
+fn is_daily_copy_name(name: &str) -> bool {
+    let Some(date) = name.strip_prefix("omoikane-").and_then(|r| r.strip_suffix(".db")) else { return false };
+    let b = date.as_bytes();
+    b.len() == 10 && b.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() })
+}
+
+/// The copies there are, newest to oldest: (path, bytes). Only regular files with the daily name (a
+/// link or a folder with that name is not one, and pruning never follows it).
 pub fn backups(db_path: &Path) -> Vec<(PathBuf, u64)> {
     let mut v: Vec<(PathBuf, u64)> = std::fs::read_dir(backups_dir(db_path))
         .map(|d| {
             d.flatten()
-                .filter(|e| e.file_name().to_string_lossy().starts_with("omoikane-") && e.path().extension().is_some_and(|x| x == "db"))
-                .map(|e| (e.path(), e.metadata().map(|m| m.len()).unwrap_or(0)))
+                .filter(|e| is_daily_copy_name(&e.file_name().to_string_lossy()))
+                .filter_map(|e| {
+                    let m = std::fs::symlink_metadata(e.path()).ok()?;
+                    m.file_type().is_file().then(|| (e.path(), m.len()))
+                })
                 .collect()
         })
         .unwrap_or_default();
