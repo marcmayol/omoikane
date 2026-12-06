@@ -37,6 +37,16 @@ fn entry(session: &str, prompt: &str) -> HookInput {
 }
 
 #[test]
+fn codex_hook_event_with_null_transcript_keeps_session_and_prompt() {
+    let event = r#"{"session_id":"codex-session","cwd":"D:\\Omoikane","prompt":"remember this","transcript_path":null}"#;
+    let parsed: HookInput = serde_json::from_str(event).expect("Codex nullable transcript_path");
+    assert_eq!(parsed.session_id, "codex-session");
+    assert_eq!(parsed.cwd, "D:\\Omoikane");
+    assert_eq!(parsed.prompt, "remember this");
+    assert!(parsed.transcript_path.is_empty());
+}
+
+#[test]
 fn session_start_gives_preferences_and_pinned() {
     let (_dir, mut db) = base("empezar");
     with_memories(&mut db);

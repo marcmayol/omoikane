@@ -85,6 +85,13 @@ pub const MINUTES_BEFORE_REMINDER: i64 = 15;
 pub const MINUTES_BETWEEN_REMINDERS: i64 = 30;
 pub const REMINDER: &str = "Reminder: nothing has been saved to long-term memory (Omoikane) in this session yet. If you have learned something worth knowing next time (a non-obvious trap, a decision and its reasons, how the user wants things done), save it with `remember`, including where unfinished work was left (what is done, what is next; tag `status`, and `update` the project's existing one). If not, ignore this.";
 
+fn null_string<'de, D>(deserializer: D) -> std::result::Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// With `OMOIKANE_TRAZA` set, recall writes to stderr one `TRAZA <step> <json>` line per step:
 /// what it saw, how it scored it and what it did with the meaning model (and why it didn't ask it, or
 /// why its answer didn't arrive). For measuring and for understanding a case; without the variable it costs nothing.
@@ -145,7 +152,7 @@ pub struct HookInput {
     #[serde(default, alias = "workspacePaths")]
     pub workspace_roots: Vec<String>,
     /// The conversation (Claude Code and most: a `.jsonl`), to pull candidates from at the end.
-    #[serde(default, alias = "transcriptPath")]
+    #[serde(default, alias = "transcriptPath", deserialize_with = "null_string")]
     pub transcript_path: String,
     /// The tool and its arguments (`PreToolUse`): the file about to be opened comes from here.
     #[serde(default, alias = "toolName")]
