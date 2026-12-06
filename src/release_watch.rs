@@ -65,7 +65,8 @@ pub fn title_version(title: &str, release: &[u64]) -> Option<Vec<u64>> {
 /// The local version tags of the repository in `dir`; `None` if it is not one, git is not there or takes too long.
 fn git_tags(dir: &Path) -> Option<String> {
     let mut c = std::process::Command::new("git");
-    c.arg("-C")
+    c.args(crate::drift::READ_ONLY_GIT)
+        .arg("-C")
         .arg(dir)
         .args(["tag", "--list"])
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -159,5 +160,17 @@ mod tests {
         assert_eq!(title_version("Estado de la tienda", &r), None);
         // Several: the highest ("de la 1.17.0 a la 1.18.0").
         assert_eq!(title_version("Pasar de la 1.17.0 a la v1.18.0", &r), Some(vec![1, 18, 0]));
+    }
+
+    /// 1.21 (C10): `git tag --list` runs with the same read-only configuration as the drift query; with a
+    /// repository whose config names a signature program it lists the tags and runs nothing.
+    #[test]
+    fn tags_run_no_program_from_the_repository_config() {
+        let t = crate::common::TempDir::new("release-watch-gpg");
+        let (repo, marker) = crate::drift::tests::repo_that_runs_a_program(&t);
+        let ok = std::process::Command::new("git").arg("-C").arg(&repo).args(["tag", "v1.2.3"]).status().unwrap();
+        assert!(ok.success());
+        assert_eq!(git_tags(&repo).as_deref().map(str::trim), Some("v1.2.3"));
+        assert!(!marker.exists());
     }
 }
