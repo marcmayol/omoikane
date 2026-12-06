@@ -355,6 +355,123 @@ fn opening_a_file_brings_its_memories() {
     assert_eq!(recall::on_file_open(&mut db, "/p", &open("s4", "Read", "src/okf.rs")).unwrap().map(|t| t.contains(&trap[..12])), Some(false));
 }
 
+/// 1.22: Codex's `apply_patch` doesn't carry a `file_path`: the files come from the patch's headers
+/// (update, add, delete and both ends of a move), relative to the folder the patch runs in. Every file
+/// with memories brings them, once per session, at most 3 per file and 6 in all; a line inside a hunk
+/// that looks like a header doesn't count, and a file outside the project brings the memories that
+/// name it.
+#[test]
+fn a_codex_patch_brings_the_memories_of_every_file() {
+    let (_dir, mut db) = base("parche");
+    let save = |db: &mut Connection, kind: Kind, title: &str, paths: &[&str]| {
+        let n = NewMemory { project: "/p".into(), kind: Some(kind), title: title.into(), content: format!("{title}."), paths: paths.iter().map(|r| r.to_string()).collect(), ..Default::default() };
+        memory::save(db, n, None).unwrap().id
+    };
+    let updated = save(&mut db, Kind::Gotcha, "El lector cuenta bytes y no letras", &["src/lector.rs"]);
+    let deleted = save(&mut db, Kind::Fact, "El viejo formato se borra en la 2.0", &["src/viejo.rs"]);
+    let moved_from = save(&mut db, Kind::Fact, "La caché vive en memoria", &["src/cache.rs"]);
+    let moved_to = save(&mut db, Kind::Decision, "El almacén guarda en disco", &["src/almacen.rs"]);
+    let decoy = save(&mut db, Kind::Gotcha, "Un fichero que solo sale dentro de un trozo", &["src/trampa.rs"]);
+    let outside = save(&mut db, Kind::Gotcha, "La configuración de Codex no admite comentarios", &["/home/u/.codex/config.toml"]);
+    let patch = "*** Begin Patch\n\
+                 *** Update File: lector.rs\n\
+                 @@ fn leer\n\
+                 -let n = s.len();\n\
+                 +let n = s.chars().count();\n\
+                 \x20*** Update File: src/trampa.rs\n\
+                 *** Add File: nuevo.rs\n\
+                 +*** Delete File: src/trampa.rs\n\
+                 *** Delete File: /p/src/viejo.rs\n\
+                 *** Update File: cache.rs\n\
+                 *** Move to: almacen.rs\n\
+                 @@\n\
+                 -a\n\
+                 +b\n\
+                 *** Update File: /home/u/.codex/config.toml\n\
+                 @@\n\
+                 -x = 1\n\
+                 +x = 2\n\
+                 *** Update File: /home/u/otro/src/lector.rs\n\
+                 *** End Patch\n";
+    let e = |session: &str| HookInput {
+        session_id: session.into(),
+        cwd: "/p/src".into(),
+        tool_name: "apply_patch".into(),
+        tool_input: serde_json::json!({ "command": patch }),
+        transcript_path: String::new(),
+        ..Default::default()
+    };
+    let t = recall::on_file_open(&mut db, "/p", &e("s1")).unwrap().expect("the patch's memories");
+    for (id, what) in [(&updated, "updated"), (&deleted, "deleted"), (&moved_from, "moved from"), (&moved_to, "moved to"), (&outside, "outside, with its whole path")] {
+        assert!(t.contains(&id[..12]), "{what}: {t}");
+    }
+    assert!(!t.contains(&decoy[..12]), "a line inside a hunk is not a header: {t}");
+    assert!(t.contains("Memories about `src/lector.rs`, a file this patch changes"), "{t}");
+    assert!(t.contains("`/home/u/.codex/config.toml`"), "{t}");
+    assert_eq!(t.matches("(id ").count(), 5, "each memory once, under its first file: {t}");
+    // Once per session.
+    assert_eq!(recall::on_file_open(&mut db, "/p", &e("s1")).unwrap(), None);
+    // Shell commands don't say which file: nothing.
+    let shell = HookInput { session_id: "s2".into(), tool_name: "Bash".into(), tool_input: serde_json::json!({ "command": "cat src/lector.rs" }), ..Default::default() };
+    assert_eq!(recall::on_file_open(&mut db, "/p", &shell).unwrap(), None);
+    // A patch over many files: at most 6 memories.
+    let mut many = String::from("*** Begin Patch\n");
+    for i in 0..8 {
+        let f = format!("src/m{i}.rs");
+        for k in 0..2 {
+            save(&mut db, Kind::Fact, &format!("Nota {k} del módulo {i}"), &[&f]);
+        }
+        many.push_str(&format!("*** Update File: {f}\n@@\n-a\n+b\n"));
+    }
+    many.push_str("*** End Patch\n");
+    let big = HookInput { session_id: "s3".into(), tool_name: "apply_patch".into(), tool_input: serde_json::json!({ "command": many }), ..Default::default() };
+    let t = recall::on_file_open(&mut db, "/p", &big).unwrap().unwrap();
+    assert_eq!(t.matches("(id ").count(), 6, "{t}");
+}
+
+/// 1.22: Codex's `PreToolUse` event as its schema describes it (`transcript_path` null, the patch in
+/// `tool_input.command`, an intercepted patch running in a subfolder with the session's folder in
+/// `workspace_cwd`), through the CLI as Codex's hook runs it. With `tool_target_is_remote` the hook
+/// must not look at the target: nothing.
+#[test]
+fn codex_pre_tool_use_through_the_cli() {
+    let (dir, mut db) = base("parche-cli");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    let root = omoikane::project::of_dir(&repo).unwrap();
+    let n = NewMemory { project: root.clone(), kind: Some(Kind::Gotcha), title: "El lector va en NFC".into(), content: "Normaliza antes de comparar.".into(), paths: vec!["src/lector.rs".into()], ..Default::default() };
+    memory::save(&mut db, n, None).unwrap();
+    drop(db);
+    let event = |session: &str, remote: Option<bool>| {
+        let mut e = serde_json::json!({
+            "session_id": session,
+            "turn_id": "t1",
+            "transcript_path": null,
+            "cwd": repo.join("src"),
+            "workspace_cwd": repo,
+            "hook_event_name": "PreToolUse",
+            "model": "gpt-5.5-codex",
+            "permission_mode": "default",
+            "tool_name": "apply_patch",
+            "tool_use_id": "call_1",
+            "parent_tool_use_id": "call_0",
+            "tool_input": { "command": "*** Begin Patch\n*** Update File: lector.rs\n@@\n-a\n+b\n*** Add File: ../../fuera/x.rs\n+x\n*** End Patch\n" },
+        });
+        if let Some(r) = remote {
+            e["tool_target_is_remote"] = serde_json::json!(r);
+        }
+        e.to_string()
+    };
+    let (ok, out, err) = hook(&dir, &["--file-open"], &event("c1", Some(false)));
+    assert!(ok, "{err}");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|_| panic!("{out} {err}"));
+    assert_eq!(v["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+    assert!(v["hookSpecificOutput"]["additionalContext"].as_str().unwrap().contains("El lector va en NFC"), "{v}");
+    let (ok, out, _) = hook(&dir, &["--file-open"], &event("c2", Some(true)));
+    assert!(ok && out.is_empty(), "remote target: {out}");
+}
+
 /// Through the CLI, as the mod calls it: `omoi recall --file-open` with the hook's JSON.
 #[test]
 fn recall_file_open_through_the_cli() {

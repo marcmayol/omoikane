@@ -92,6 +92,14 @@ where
     Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+/// A boolean that may come as `null` (false).
+fn null_bool<'de, D>(deserializer: D) -> std::result::Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<bool>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// With `OMOIKANE_TRAZA` set, recall writes to stderr one `TRAZA <step> <json>` line per step:
 /// what it saw, how it scored it and what it did with the meaning model (and why it didn't ask it, or
 /// why its answer didn't arrive). For measuring and for understanding a case; without the variable it costs nothing.
@@ -159,13 +167,50 @@ pub struct HookInput {
     pub tool_name: String,
     #[serde(default, alias = "toolInput")]
     pub tool_input: serde_json::Value,
+    /// Codex: the session's workspace when `cwd` is the folder a patch runs in (an `apply_patch`
+    /// intercepted from a shell command with `cd` or `workdir`). The project comes from here.
+    #[serde(default, deserialize_with = "null_string")]
+    pub workspace_cwd: String,
+    /// Codex: the tool works on another filesystem (an MCP hook's view of `apply_patch`). The hook
+    /// must not read the target, so nothing is looked up.
+    #[serde(default, deserialize_with = "null_bool")]
+    pub tool_target_is_remote: bool,
 }
 
 /// The tools that open a file: with them `PreToolUse` says which file (`file_of`).
 pub const FILE_OPENING_TOOLS: [&str; 5] = ["Read", "Edit", "Write", "MultiEdit", "NotebookEdit"];
 
+/// Codex's file-editing tool. Its `PreToolUse` carries the whole patch in `tool_input.command`; the
+/// files come from the patch's headers ([`paths_in_patch`]). Codex sends the same name when it
+/// intercepts an `apply_patch` run from the shell.
+pub const CODEX_PATCH_TOOL: &str = "apply_patch";
+
 /// How many memories of a file are injected when opening it.
 pub const MAX_ON_FILE_OPEN: usize = 3;
+/// How many memories in all when a patch touches several files.
+pub const MAX_ON_PATCH: usize = 6;
+/// How many files of a patch are looked up (a patch that rewrites the whole tree brings nothing useful
+/// from each one, and the hook must stay fast).
+pub const MAX_PATCH_FILES: usize = 10;
+
+/// The headers of a Codex patch that name a file.
+const PATCH_HEADERS: [&str; 4] = ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: "];
+
+/// The files a Codex patch touches, in order and without repeating: those of its `*** Update File:`,
+/// `*** Add File:`, `*** Delete File:` and `*** Move to:` lines (a move names both).
+pub fn paths_in_patch(patch: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    // The headers start the line: a hunk's lines start with ` `, `+` or `-`, so a file's content
+    // that looks like a header doesn't count.
+    for line in patch.lines() {
+        if let Some(p) = PATCH_HEADERS.iter().find_map(|h| line.strip_prefix(h)).map(str::trim).filter(|p| !p.is_empty())
+            && !out.iter().any(|o| o == p)
+        {
+            out.push(p.to_string());
+        }
+    }
+    out
+}
 
 /// The file that a `PreToolUse`'s tool is about to open (`file_path`, `notebook_path` or
 /// `path`), if it is one of [`FILE_OPENING_TOOLS`] (or doesn't say which).
@@ -176,38 +221,85 @@ pub fn file_of(e: &HookInput) -> Option<String> {
     ["file_path", "notebook_path", "path"].iter().find_map(|k| e.tool_input.get(k)?.as_str().map(str::trim).filter(|f| !f.is_empty()).map(str::to_string))
 }
 
-/// When opening a file (`PreToolUse` of Read, Edit or Write): the memories that have it in their paths
-/// and haven't arrived yet in this session (traps and pinned first, at most
-/// [`MAX_ON_FILE_OPEN`]), and the line of its history in the journal if not said already. Nothing if there
-/// are none: the usual case. Before joining `memory_path` with `memory` it checks whether any path matches,
-/// so opening a file with no memories costs one read of the distinct paths.
+/// The files a `PreToolUse` is about to open or change: the one of [`file_of`], or those of a Codex
+/// patch (at most [`MAX_PATCH_FILES`]). A relative path of a patch is taken from the folder the
+/// patch runs in (`cwd`). Nothing when the target is on another filesystem.
+pub fn files_of(e: &HookInput) -> Vec<String> {
+    if e.tool_target_is_remote {
+        return Vec::new();
+    }
+    if e.tool_name == CODEX_PATCH_TOOL {
+        let Some(patch) = e.tool_input.get("command").and_then(|c| c.as_str()) else { return Vec::new() };
+        return paths_in_patch(patch)
+            .into_iter()
+            .take(MAX_PATCH_FILES)
+            .map(|p| if e.cwd.is_empty() || is_absolute(&p) { p } else { format!("{}/{p}", e.cwd.trim_end_matches(['/', '\\'])) })
+            .collect();
+    }
+    file_of(e).into_iter().collect()
+}
+
+/// Absolute on any system (`/x`, `C:/x`, `C:\x`, `\\server\x`): the paths come from agents that may run
+/// elsewhere.
+fn is_absolute(p: &str) -> bool {
+    let b = p.as_bytes();
+    p.starts_with(['/', '\\']) || (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'/' || b[2] == b'\\'))
+}
+
+/// When opening a file (`PreToolUse` of Read, Edit or Write, or a Codex patch): the memories that have
+/// it in their paths and haven't arrived yet in this session (traps and pinned first, at most
+/// [`MAX_ON_FILE_OPEN`] per file and [`MAX_ON_PATCH`] in all), and the line of its history in the
+/// journal if not said already. Nothing if there are none: the usual case. Before joining `memory_path`
+/// with `memory` it checks whether any path matches, so opening a file with no memories costs one read
+/// of the distinct paths.
 pub fn on_file_open(db: &mut Connection, project: &str, e: &HookInput) -> Result<Option<String>> {
-    let Some(file) = file_of(e) else { return Ok(None) };
-    let rel = crate::diary::relative(&file, project);
-    let matches = |path: &str| crate::risk::same_file(&crate::diary::relative(path, project), &rel);
+    let mut rels: Vec<String> = Vec::new();
+    for f in files_of(e) {
+        let r = crate::diary::relative(&f, project);
+        if !rels.contains(&r) {
+            rels.push(r);
+        }
+    }
+    if rels.is_empty() {
+        return Ok(None);
+    }
+    let matches = |rel: &str, path: &str| crate::risk::same_file(&crate::diary::relative(path, project), rel);
     let mut all_paths = db.prepare("SELECT DISTINCT path FROM memory_path")?;
-    let any_match = all_paths.query_map([], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?.iter().any(|r| matches(r));
+    let stored = all_paths.query_map([], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     drop(all_paths);
-    let mut chosen: Vec<Memory> = Vec::new();
+    let any_match = stored.iter().any(|p| rels.iter().any(|r| matches(r, p)));
+    // Per file, the memories chosen for it.
+    let mut chosen: Vec<(String, Vec<Memory>)> = Vec::new();
     if any_match {
         let seen = already_injected(db, &e.session_id)?;
         let mut q = db.prepare(&format!("SELECT DISTINCT mp.memory_id, mp.path FROM memory_path mp JOIN memory m ON m.id = mp.memory_id WHERE {}", Scope::from_project(db, project)?.sql()))?;
         let paths: Vec<(String, String)> = q.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
         drop(q);
-        let mut ids: Vec<String> = Vec::new();
-        for (id, path) in paths {
-            if matches(&path) && !seen.contains(&id) && !ids.contains(&id) {
-                ids.push(id);
+        let mut taken: Vec<String> = Vec::new();
+        for rel in &rels {
+            let mut ids: Vec<String> = Vec::new();
+            for (id, path) in &paths {
+                if matches(rel, path) && !seen.contains(id) && !ids.contains(id) && !taken.contains(id) {
+                    ids.push(id.clone());
+                }
+            }
+            let mut ms = Vec::new();
+            for id in &ids {
+                ms.push(memory::get(db, id)?);
+            }
+            let rank = |m: &Memory| (m.kind != memory::Kind::Gotcha, !m.pinned);
+            ms.sort_by(|a, b| rank(a).cmp(&rank(b)).then(b.updated_at.cmp(&a.updated_at)));
+            ms.truncate(MAX_ON_FILE_OPEN.min(MAX_ON_PATCH - taken.len()));
+            taken.extend(ms.iter().map(|m| m.id.clone()));
+            if !ms.is_empty() {
+                chosen.push((rel.clone(), ms));
+            }
+            if taken.len() >= MAX_ON_PATCH {
+                break;
             }
         }
-        for id in &ids {
-            chosen.push(memory::get(db, id)?);
-        }
-        let rank = |m: &Memory| (m.kind != memory::Kind::Gotcha, !m.pinned);
-        chosen.sort_by(|a, b| rank(a).cmp(&rank(b)).then(b.updated_at.cmp(&a.updated_at)));
-        chosen.truncate(MAX_ON_FILE_OPEN);
     }
-    let history = crate::risk::on_prompt(db, project, &e.session_id, &rel).unwrap_or_else(|x| {
+    let history = crate::risk::on_prompt(db, project, &e.session_id, &rels.join("\n")).unwrap_or_else(|x| {
         eprintln!("omoikane: history: {x:#}");
         None
     });
@@ -216,14 +308,17 @@ pub fn on_file_open(db: &mut Connection, project: &str, e: &HookInput) -> Result
     }
     let current = current_project(db, project);
     let own = own_author(db, current);
+    let what = if e.tool_name == CODEX_PATCH_TOOL { "a file this patch changes" } else { "the file you are opening" };
     let mut s = String::from("<omoikane>\n");
-    if !chosen.is_empty() {
-        let notes = crate::review::notes(db, &Scope::from_project(db, project)?, &chosen.iter().collect::<Vec<_>>())?;
-        s.push_str(&format!("Memories about `{rel}`, the file you are opening (`get` an id for the whole memory):\n"));
-        for m in &chosen {
+    let mut ids: Vec<String> = Vec::new();
+    for (rel, ms) in &chosen {
+        let notes = crate::review::notes(db, &Scope::from_project(db, project)?, &ms.iter().collect::<Vec<_>>())?;
+        s.push_str(&format!("Memories about `{rel}`, {what} (`get` an id for the whole memory):\n"));
+        for m in ms {
             s.push_str(&line(m, current, own.as_deref()));
             s.push_str(&note(&notes, m));
             s.push('\n');
+            ids.push(m.id.clone());
         }
     }
     if let Some(h) = &history {
@@ -231,7 +326,6 @@ pub fn on_file_open(db: &mut Connection, project: &str, e: &HookInput) -> Result
         s.push('\n');
     }
     s.push_str("</omoikane>");
-    let ids: Vec<String> = chosen.iter().map(|m| m.id.clone()).collect();
     record_injected(db, &e.session_id, &ids, current.max(0))?;
     Ok(Some(s))
 }
