@@ -1657,6 +1657,10 @@ pub struct SyncSummary {
     /// The same with those of a paused project.
     #[serde(skip)]
     pub paused_by_file: BTreeMap<String, usize>,
+    /// The same with lines (or files) that failed for a reason of this machine (`is_operational`): reread
+    /// in the next sync.
+    #[serde(skip)]
+    pub retry_by_file: BTreeMap<String, usize>,
     /// Per file read, the projects that are in another space there (`Clash`).
     #[serde(skip)]
     pub clashes_by_file: BTreeMap<String, BTreeSet<Clash>>,
@@ -2351,8 +2355,41 @@ impl<'a> Applier<'a> {
     }
 }
 
+/// The most that is read of a repository file: a machine's memories take a few MB. A bigger one is
+/// skipped and counted (someone with push access to the remote could otherwise exhaust memory).
+const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// A file of the clone (`f`, inside `clone_dir`) as text: only a regular file, reached without going
+/// through a link (git can check out a link committed by anyone with push access), of at most
+/// `MAX_FILE_BYTES` and in UTF-8. `Err` with why not.
+fn read_clone_file(clone_dir: &Path, f: &Path) -> Result<String> {
+    let rel = f.strip_prefix(clone_dir).map_err(|_| anyhow!("outside the clone"))?;
+    let mut p = clone_dir.to_path_buf();
+    for c in rel.components() {
+        p.push(c);
+        let m = std::fs::symlink_metadata(&p)?;
+        ensure!(!m.file_type().is_symlink(), "a link");
+    }
+    let m = std::fs::symlink_metadata(f)?;
+    ensure!(m.file_type().is_file(), "not a regular file");
+    ensure!(m.len() <= MAX_FILE_BYTES, "too big");
+    let mut bytes = Vec::new();
+    std::fs::File::open(f)?.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= MAX_FILE_BYTES, "too big");
+    Ok(String::from_utf8(bytes)?)
+}
+
+/// Whether an error applying a line comes from this machine (the database or the disk: busy, full,
+/// locked…) and not from the line, which is fine: the file is read again in the next sync instead of
+/// being left behind until it changes. (An error of the database that is the line's fault is reread
+/// too; it fails again and is counted again, without stopping anything.)
+fn is_operational(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<rusqlite::Error>().is_some() || c.downcast_ref::<std::io::Error>().is_some())
+}
+
 /// Reads other machines' files and applies their lines. A line that isn't understood (from a future
-/// version, another key, or damaged) is skipped and counted, without stopping the sync.
+/// version, another key, or damaged) is skipped and counted, without stopping the sync; so is a file
+/// that can't be read (`read_clone_file`).
 #[allow(clippy::too_many_arguments)]
 fn import(db: &mut Connection, clone_dir: &Path, files: &[PathBuf], config: &Config, cipher: &Cipher, current: Option<&str>, model: Option<&Model>, r: &mut SyncSummary) -> Result<()> {
     let mut applier = Applier::new(db, Some(config), current)?;
@@ -2361,11 +2398,22 @@ fn import(db: &mut Connection, clone_dir: &Path, files: &[PathBuf], config: &Con
     let mut lines: Vec<(String, String, Line)> = Vec::new();
     for f in files {
         let rel_path = f.strip_prefix(clone_dir).unwrap_or(f).to_string_lossy().replace('\\', "/");
-        let text = std::fs::read_to_string(f).with_context(|| format!("{}", f.display()))?;
         r.bad_by_file.insert(rel_path.clone(), 0);
         r.newer_by_file.insert(rel_path.clone(), 0);
         r.conflicts_by_file.insert(rel_path.clone(), 0);
         r.paused_by_file.insert(rel_path.clone(), 0);
+        r.retry_by_file.insert(rel_path.clone(), 0);
+        let text = match read_clone_file(clone_dir, f) {
+            Ok(t) => t,
+            Err(e) => {
+                *r.bad_by_file.entry(rel_path.clone()).or_default() += 1;
+                // (A disk error, not the file's: it is tried again.)
+                if e.chain().any(|c| c.downcast_ref::<std::io::Error>().is_some()) {
+                    *r.retry_by_file.entry(rel_path.clone()).or_default() += 1;
+                }
+                continue;
+            }
+        };
         for l in text.lines().filter(|l| !l.trim().is_empty()) {
             // A label that is not a key's (`x1:…`) is from a future format.
             if split_key_id(l).is_none() {
@@ -2415,8 +2463,11 @@ fn import(db: &mut Connection, clone_dir: &Path, files: &[PathBuf], config: &Con
     lines.sort_by(|(_, _, x), (_, _, y)| rank(x).cmp(&rank(y)).then_with(|| clock::compare(&stamp_of(y), &stamp_of(x))));
     for (source, file, l) in lines {
         let (before, paused_before) = (r.space_conflicts, r.paused);
-        if applier.apply(db, &source, l, model, r).is_err() {
+        if let Err(e) = applier.apply(db, &source, l, model, r) {
             *r.bad_by_file.entry(file.clone()).or_default() += 1;
+            if is_operational(&e) {
+                *r.retry_by_file.entry(file.clone()).or_default() += 1;
+            }
         }
         if r.space_conflicts > before {
             *r.conflicts_by_file.entry(file.clone()).or_default() += r.space_conflicts - before;
@@ -2507,11 +2558,12 @@ fn sync_repo(db: &mut Connection, r: &SyncPaths, config: &Config, current: Optio
         // is already where they say (it was moved by hand, or its pause was decided), their changes come in now, and if
         // not, the notice is recomputed. Those that no longer exist stop being counted.
         let e = read_status_from(r);
-        let reread = |f: &String| e.conflict_files.contains_key(f) || e.clash_files.contains_key(f) || e.paused_files.contains_key(f);
-        for f in e.conflict_files.keys().chain(e.clash_files.keys()).chain(e.paused_files.keys()).chain(e.bad_files.keys()).chain(e.newer_files.keys()) {
+        // So are those with a line that failed for a reason of this machine (`is_operational`).
+        let reread = |f: &String| e.conflict_files.contains_key(f) || e.clash_files.contains_key(f) || e.paused_files.contains_key(f) || e.retry_files.contains_key(f);
+        for f in e.conflict_files.keys().chain(e.clash_files.keys()).chain(e.paused_files.keys()).chain(e.bad_files.keys()).chain(e.newer_files.keys()).chain(e.retry_files.keys()) {
             let path = r.clone_dir.join(f);
             if !path.exists() {
-                for counts in [&mut res.bad_by_file, &mut res.newer_by_file, &mut res.conflicts_by_file, &mut res.paused_by_file] {
+                for counts in [&mut res.bad_by_file, &mut res.newer_by_file, &mut res.conflicts_by_file, &mut res.paused_by_file, &mut res.retry_by_file] {
                     counts.insert(f.clone(), 0);
                 }
             } else if reread(f) && !files.contains(&path) {
@@ -2948,6 +3000,11 @@ pub struct SyncStatus {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[serde(rename = "ficheros_en_pausa")]
     pub paused_files: BTreeMap<String, usize>,
+    /// The same with lines that failed for a reason of this machine (`SyncSummary::retry_by_file`):
+    /// reread on every sync until they go in.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(rename = "ficheros_reintento")]
+    pub retry_files: BTreeMap<String, usize>,
     /// Per file, the projects that are in another space there (`Clash`): they are reread on every
     /// sync until none is left.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -3004,9 +3061,13 @@ fn record_status(r: &SyncPaths, result: &Result<SyncSummary>) {
             e.last_ok = Some(now());
             e.last_error = None;
             e.failing_since = None;
-            for (counts, fresh) in
-                [(&mut e.bad_files, &r.bad_by_file), (&mut e.newer_files, &r.newer_by_file), (&mut e.conflict_files, &r.conflicts_by_file), (&mut e.paused_files, &r.paused_by_file)]
-            {
+            for (counts, fresh) in [
+                (&mut e.bad_files, &r.bad_by_file),
+                (&mut e.newer_files, &r.newer_by_file),
+                (&mut e.conflict_files, &r.conflicts_by_file),
+                (&mut e.paused_files, &r.paused_by_file),
+                (&mut e.retry_files, &r.retry_by_file),
+            ] {
                 for (f, n) in fresh {
                     if *n == 0 {
                         counts.remove(f);

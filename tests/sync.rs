@@ -459,6 +459,11 @@ impl Fixture {
 
     /// The same in another repository (a space's).
     fn push_by_hand_to(&self, url: &str, path: &str, text: &str) {
+        self.push_bytes_by_hand_to(url, path, text.as_bytes());
+    }
+
+    /// The same with any bytes (not necessarily text).
+    fn push_bytes_by_hand_to(&self, url: &str, path: &str, text: &[u8]) {
         let clone_dir = self.dir.join(format!("mano-{}", ulid::Ulid::generate()));
         let o = self.git(&self.dir, &["clone", "--quiet", "--branch", "main", url, clone_dir.to_str().unwrap()]);
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -3332,6 +3337,43 @@ fn validity_travels_and_so_does_its_change() {
 }
 
 // --- 1.21: what someone with push access (or a key) can do to a sync ------------------------------------
+
+/// A file that isn't UTF-8 (anyone with push access can commit one, no key needed) is counted and
+/// skipped: it doesn't stop the sync of that repository.
+#[test]
+fn a_file_that_is_not_text_does_not_stop_the_sync() {
+    let p = Fixture::new("no-utf8");
+    let (a, b) = two_machines(&p, &[], &[]);
+    p.push_bytes_by_hand_to(&p.url(), "global/m-nokey.jsonl", &[0xff, 0xfe, 0xfd, b'\n']);
+    let id = b.save(&b.dir, "fact", "El backup corre a las cuatro", "Cada noche.", &["--global"]);
+    b.sync();
+    let r = a.sync();
+    assert_eq!(r["ilegibles"], 1, "{r}");
+    assert!(a.get(&id).is_some(), "the rest arrives anyway");
+    let from_a = a.save(&a.dir, "fact", "La VPN cambia de puerto", "Ahora el 51820.", &["--global"]);
+    a.sync();
+    b.sync();
+    assert!(b.get(&from_a).is_some(), "and A keeps pushing");
+}
+
+/// A line that couldn't be applied for a reason of this machine (here, the database refusing the write)
+/// isn't left behind: the next sync reads its file again, although nothing changed in the remote.
+#[test]
+fn a_line_that_failed_here_is_read_again() {
+    let p = Fixture::new("reintento");
+    let (a, b) = two_machines(&p, &[], &[]);
+    open_db(&a)
+        .execute_batch("CREATE TRIGGER bloquea BEFORE INSERT ON memory WHEN NEW.title = 'Bloqueada aquí' BEGIN SELECT RAISE(ABORT, 'database is busy'); END;")
+        .unwrap();
+    let id = b.save(&b.dir, "fact", "Bloqueada aquí", "Llega en el segundo intento.", &["--global"]);
+    b.sync();
+    let r = a.sync();
+    assert_eq!(r["ilegibles"], 1, "{r}");
+    assert!(a.get(&id).is_none());
+    open_db(&a).execute_batch("DROP TRIGGER bloquea;").unwrap();
+    a.sync();
+    assert!(a.get(&id).is_some(), "the file was read again");
+}
 
 /// A join code is someone else's text: a URL with git's `ext::` transport never runs its command, even
 /// if the user's git configuration allows that transport.
