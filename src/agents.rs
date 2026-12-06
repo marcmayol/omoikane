@@ -5,7 +5,10 @@
 //!
 //! What each one supports (official documentation, October 2026):
 //! - Codex: MCP in `~/.codex/config.toml`, hooks like Claude Code's in `~/.codex/hooks.json`
-//!   (they have to be approved once with `/hooks`), instructions in `~/.codex/AGENTS.md`.
+//!   (they have to be approved once with `/hooks`), instructions in `~/.codex/AGENTS.md`. Codex
+//!   starts MCP servers with a short list of system variables, so the server entry names Omoikane's in
+//!   `env_vars` (checked with Codex 0.174: without it, `OMOIKANE_DB` reached the hooks but not the
+//!   `remember` tool). The other agents checked (OpenCode) pass on the whole environment.
 //! - Gemini CLI: MCP and hooks (`SessionStart`, `BeforeAgent`) in `~/.gemini/settings.json`,
 //!   instructions in `~/.gemini/GEMINI.md`.
 //! - Cursor: MCP in `~/.cursor/mcp.json`; its `sessionStart` hook can add context, the per-prompt
@@ -248,7 +251,9 @@ pub fn plan(agent: &str) -> Result<Vec<FileChange>> {
             })? {
                 v.push(c);
             }
-            mcp_toml(&mut v, d.join("config.toml"), &omoi)?;
+            // Codex starts the MCP server with only a few system variables: it has to be told to pass on
+            // Omoikane's, which the hooks already see (1.21).
+            mcp_toml(&mut v, d.join("config.toml"), &omoi, crate::environment::FORWARDED_VARS)?;
             if let Some(c) = with_instructions(&d.join("AGENTS.md"))? {
                 v.push(FileChange { file: d.join("AGENTS.md"), what: tr!("instructions", "instrucciones"), content: c, delete: false });
             }
@@ -471,7 +476,9 @@ pub fn plan(agent: &str) -> Result<Vec<FileChange>> {
         }
         "grok" => {
             let d = grok_folder(&h);
-            mcp_toml(&mut v, d.join("config.toml"), &omoi)?;
+            // Whether Grok filters the MCP server's environment isn't documented, nor whether it accepts
+            // Codex's `env_vars`: an unknown key could make it reject the file.
+            mcp_toml(&mut v, d.join("config.toml"), &omoi, &[])?;
             instructions_in(&mut v, d.join("rules").join("omoikane.md"))?;
             // On close (1.5 s by default in Grok) and on compaction (7.5); on Windows it runs them with PowerShell.
             let on_close = format!("{} recall --session-end", command_prefix(&omoi, Shell::Powershell));
@@ -526,19 +533,84 @@ fn grok_folder(h: &Path) -> PathBuf {
     from_env_var("GROK_HOME").unwrap_or_else(|| h.join(".grok"))
 }
 
-/// The MCP server in a `config.toml` with `[mcp_servers.<name>]` (Codex and Grok).
-fn mcp_toml(v: &mut Vec<FileChange>, toml: PathBuf, omoi: &str) -> Result<()> {
+/// The MCP server in a `config.toml` with `[mcp_servers.<name>]` (Codex and Grok). `forward` are the
+/// variables the agent must pass on to the server (`env_vars`, Codex), empty if it passes on all of them.
+fn mcp_toml(v: &mut Vec<FileChange>, toml: PathBuf, omoi: &str, forward: &[&str]) -> Result<()> {
     let current = if toml.exists() { std::fs::read_to_string(&toml)? } else { String::new() };
     // Also if it's already there as an inline table (`omoikane = {…}` inside `[mcp_servers]`):
     // repeating it would leave the file unreadable.
     if !toml_has_server(&current) {
         let sep = if current.is_empty() || current.ends_with('\n') { "" } else { "\n" };
-        let content = format!("{current}{sep}\n[mcp_servers.omoikane]\ncommand = {}\nargs = [\"mcp\"]\n", toml_string(omoi));
+        let env = if forward.is_empty() { String::new() } else { format!("env_vars = {}\n", toml_list(forward)) };
+        let content = format!("{current}{sep}\n[mcp_servers.omoikane]\ncommand = {}\nargs = [\"mcp\"]\n{env}", toml_string(omoi));
         v.push(FileChange { file: toml, what: tr!("MCP server", "servidor MCP"), content, delete: false });
-    } else if let Some(content) = repair_toml_command(&current, omoi) {
-        v.push(FileChange { file: toml, what: tr!("MCP server (its omoi no longer exists)", "servidor MCP (su omoi ya no existe)"), content, delete: false });
+        return Ok(());
     }
+    let repaired = repair_toml_command(&current, omoi);
+    let base = repaired.as_deref().unwrap_or(&current);
+    let with_env = with_toml_env_vars(base, forward);
+    let what = match (&repaired, &with_env) {
+        (Some(_), _) => tr!("MCP server (its omoi no longer exists)", "servidor MCP (su omoi ya no existe)"),
+        (None, Some(_)) => tr!(
+            "MCP server: it sees the same OMOIKANE_* variables as the hooks",
+            "servidor MCP: ve las mismas variables OMOIKANE_* que los hooks"
+        ),
+        (None, None) => return Ok(()),
+    };
+    let content = with_env.or(repaired).unwrap_or_default();
+    v.push(FileChange { file: toml, what, content, delete: false });
     Ok(())
+}
+
+/// A TOML list of strings: `["A", "B"]`.
+fn toml_list(items: &[&str]) -> String {
+    format!("[{}]", items.iter().map(|s| toml_string(s)).collect::<Vec<_>>().join(", "))
+}
+
+/// The `config.toml` with `env_vars` in `[mcp_servers.omoikane]` holding every name of `forward`, if
+/// something is missing. Codex starts MCP servers with only a few system variables (`PATH`,
+/// `USERPROFILE`, `APPDATA`…) plus the ones `env_vars` names, and skips those that aren't set: without
+/// it, `omoi mcp` doesn't see the session's `OMOIKANE_DB` and writes to `~/.omoikane` while the hooks
+/// write elsewhere. A missing key is added after the table's last key; a one-line list of the
+/// user's is completed, keeping its names; a list spread over several lines, or a server written as
+/// an inline table, is left as it is.
+fn with_toml_env_vars(current: &str, forward: &[&str]) -> Option<String> {
+    if forward.is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = current.split_inclusive('\n').collect();
+    let start = lines.iter().position(|l| l.trim() == "[mcp_servers.omoikane]")?;
+    let end = lines[start + 1..].iter().position(|l| l.trim_start().starts_with('[')).map_or(lines.len(), |i| start + 1 + i);
+    let key_of = |l: &str| l.split_once('=').map(|(k, _)| k.trim().to_string());
+    let newline = if current.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+    if let Some(i) = (start + 1..end).find(|&i| key_of(lines[i]).as_deref() == Some("env_vars")) {
+        let value = lines[i].split_once('=').map(|(_, v)| v.trim()).unwrap_or("");
+        // Only a list that opens and closes on this line, with plain strings.
+        let inner = value.strip_prefix('[')?.strip_suffix(']')?;
+        let mut names: Vec<String> = Vec::new();
+        for item in inner.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+            let name = item.strip_prefix('"').and_then(|x| x.strip_suffix('"')).or_else(|| item.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))?;
+            names.push(name.to_string());
+        }
+        let missing: Vec<&str> = forward.iter().copied().filter(|f| !names.iter().any(|n| n == f)).collect();
+        if missing.is_empty() {
+            return None;
+        }
+        let all: Vec<&str> = names.iter().map(String::as_str).chain(missing).collect();
+        let end_of_line = if lines[i].ends_with("\r\n") { "\r\n" } else if lines[i].ends_with('\n') { "\n" } else { "" };
+        let indent = &lines[i][..lines[i].len() - lines[i].trim_start().len()];
+        out[i] = format!("{indent}env_vars = {}{end_of_line}", toml_list(&all));
+    } else {
+        // After the table's last line with content (not after the blank lines or comments before the next
+        // one); that is also the end of a value spread over several lines, like `args = [\n"mcp"\n]`.
+        let last = (start + 1..end).rev().find(|&i| !lines[i].trim().is_empty() && !lines[i].trim_start().starts_with('#')).unwrap_or(start);
+        if !out[last].ends_with('\n') {
+            out[last].push_str(newline);
+        }
+        out.insert(last + 1, format!("env_vars = {}{newline}", toml_list(forward)));
+    }
+    Some(out.concat())
 }
 
 /// Whether a `config.toml` already defines the `omoikane` MCP server: the table
@@ -922,7 +994,7 @@ mod tests {
         let f = t.join("config.toml");
         std::fs::write(&f, "[other]\nomoikane = \"x\"\n").unwrap();
         let mut v = Vec::new();
-        mcp_toml(&mut v, f, "omoi").unwrap();
+        mcp_toml(&mut v, f, "omoi", &[]).unwrap();
         assert_eq!(v.len(), 1);
         assert!(v[0].content.contains("[mcp_servers.omoikane]"), "{}", v[0].content);
     }
@@ -978,6 +1050,56 @@ console.log(JSON.stringify({ seen, left: readdirSync(process.argv[2]), gone: see
         }
         assert_eq!(r["gone"], true, "{r}");
         assert_eq!(r["left"], json!([]), "nothing is left, also after a failure");
+    }
+
+    /// 1.21 (Codex hook test): Codex's MCP server entry names Omoikane's variables in `env_vars`, also
+    /// in a `config.toml` an earlier version wrote, without touching the rest of the file; a one-line list
+    /// of the user's is completed, and what can't be edited safely is left alone.
+    #[test]
+    fn codex_mcp_server_forwards_omoikane_variables() {
+        let fwd = &["OMOIKANE_HOME", "OMOIKANE_DB"];
+        // What 1.20 wrote, with the user's server after it.
+        let old = "model = \"o3\"\n\n[mcp_servers.omoikane]\ncommand = \"omoi\"\nargs = [\"mcp\"]\n\n[mcp_servers.other]\ncommand = \"x\"\n";
+        let new = with_toml_env_vars(old, fwd).expect("added");
+        assert_eq!(new, old.replace("args = [\"mcp\"]\n", "args = [\"mcp\"]\nenv_vars = [\"OMOIKANE_HOME\", \"OMOIKANE_DB\"]\n"));
+        assert_eq!(with_toml_env_vars(&new, fwd), None, "once is enough");
+        assert!(toml_has_server(&new));
+        // CRLF, the table at the end of the file with no final newline, and a value over several lines.
+        let crlf = "[mcp_servers.omoikane]\r\ncommand = \"omoi\"\r\nargs = [\r\n  \"mcp\",\r\n]";
+        assert_eq!(with_toml_env_vars(crlf, fwd).unwrap(), format!("{crlf}\r\nenv_vars = [\"OMOIKANE_HOME\", \"OMOIKANE_DB\"]\r\n"));
+        // Before a subtable of its own, not inside it.
+        let sub = "[mcp_servers.omoikane]\ncommand = \"omoi\"\n# a comment\n\n[mcp_servers.omoikane.env]\nX = \"1\"\n";
+        assert_eq!(with_toml_env_vars(sub, fwd).unwrap(), sub.replace("command = \"omoi\"\n", "command = \"omoi\"\nenv_vars = [\"OMOIKANE_HOME\", \"OMOIKANE_DB\"]\n"));
+        // The user's own list is completed, keeping their names.
+        let own = "[mcp_servers.omoikane]\ncommand = \"omoi\"\n  env_vars = ['MY_VAR', \"OMOIKANE_DB\"]\n";
+        assert_eq!(with_toml_env_vars(own, fwd).unwrap(), "[mcp_servers.omoikane]\ncommand = \"omoi\"\n  env_vars = [\"MY_VAR\", \"OMOIKANE_DB\", \"OMOIKANE_HOME\"]\n");
+        // Left alone: a list over several lines, one with tables (`{ name, source }`), an inline server.
+        for keep in [
+            "[mcp_servers.omoikane]\ncommand = \"omoi\"\nenv_vars = [\n  \"A\",\n]\n",
+            "[mcp_servers.omoikane]\ncommand = \"omoi\"\nenv_vars = [{ name = \"A\", source = \"local\" }]\n",
+            "[mcp_servers]\nomoikane = { command = \"omoi\", args = [\"mcp\"] }\n",
+        ] {
+            assert_eq!(with_toml_env_vars(keep, fwd), None, "{keep}");
+        }
+        assert_eq!(with_toml_env_vars(old, &[]), None, "Grok: nothing to forward");
+        // Through `mcp_toml`: a new file gets it, Grok's doesn't.
+        let t = crate::common::TempDir::new("agents-toml-env");
+        let mut v = Vec::new();
+        mcp_toml(&mut v, t.join("codex.toml"), "omoi", fwd).unwrap();
+        mcp_toml(&mut v, t.join("grok.toml"), "omoi", &[]).unwrap();
+        assert!(v[0].content.ends_with("args = [\"mcp\"]\nenv_vars = [\"OMOIKANE_HOME\", \"OMOIKANE_DB\"]\n"), "{}", v[0].content);
+        assert!(!v[1].content.contains("env_vars"), "{}", v[1].content);
+        // A moved `omoi` and the missing list are fixed in the same change.
+        let gone = "[mcp_servers.omoikane]\ncommand = \"C:/no-existe/omoi.exe\"\nargs = [\"mcp\"]\n";
+        std::fs::write(t.join("both.toml"), gone).unwrap();
+        let mut v = Vec::new();
+        mcp_toml(&mut v, t.join("both.toml"), "D:/new/omoi.exe", fwd).unwrap();
+        assert_eq!(v.len(), 1);
+        assert!(v[0].content.contains("command = \"D:/new/omoi.exe\"") && v[0].content.contains("env_vars = ["), "{}", v[0].content);
+        // What is forwarded: where the database is, never the sync secrets.
+        let all = crate::environment::FORWARDED_VARS;
+        assert!(all.contains(&"OMOIKANE_DB") && all.contains(&"OMOIKANE_HOME") && all.contains(&"OMOIKANE_MODELS"));
+        assert!(!all.iter().any(|v| v.contains("SYNC_CODE") || v.contains("SYNC_URL") || v.contains("TOKEN")));
     }
 
     /// 1.20.6: an MCP entry whose `omoi` was moved is repaired; one that works, or a bare name
