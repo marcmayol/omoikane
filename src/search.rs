@@ -239,9 +239,18 @@ pub fn fts_query(text: &str) -> Option<String> {
 /// «reiniciar»): without the last two letters, in words of at least `STEM_MIN_LEN`. Spanish inflects
 /// almost always at the end, and the prefix alone doesn't cover «reinicia» ↔ «reinicios».
 pub(crate) fn stem(p: &str) -> Option<String> {
-    let min_len: usize = std::env::var("OMOIKANE_CALIBRAR_RAIZ").ok().and_then(|v| v.parse().ok()).unwrap_or(STEM_MIN_LEN);
+    stem_from(p, std::env::var("OMOIKANE_CALIBRAR_RAIZ").ok().and_then(|v| v.parse().ok()).unwrap_or(STEM_MIN_LEN))
+}
+
+/// `stem` with words of at least `min_len` letters (0, never). The calibration can't go under 3: a
+/// shorter word would leave an empty stem (it would match everything), or none at all.
+fn stem_from(p: &str, min_len: usize) -> Option<String> {
+    let min_len = match min_len {
+        0 => return None,
+        n => n.max(3),
+    };
     let n = p.chars().count();
-    (min_len > 0 && n >= min_len && p.chars().all(char::is_alphabetic)).then(|| p.chars().take(n - 2).collect())
+    (n >= min_len && p.chars().all(char::is_alphabetic)).then(|| p.chars().take(n.saturating_sub(2)).collect())
 }
 
 /// The query words that count, lowercase.
@@ -948,5 +957,19 @@ mod tests {
         assert_eq!(coverage(&terms("fallo autenticacion"), &m), 1.0);
         assert_eq!(coverage(&terms("token caducado"), &m), 0.5);
         assert_eq!(coverage(&terms("receta"), &m), 0.0);
+    }
+
+    /// 1.21: `OMOIKANE_CALIBRAR_RAIZ` under 3 is taken as 3: with 1, a one-letter word subtracted 2 from 1
+    /// (a panic in debug builds); with 2, a two-letter word left an empty stem.
+    #[test]
+    fn stem_calibration_has_a_floor() {
+        for min in [1, 2, 3] {
+            assert_eq!(stem_from("a", min), None);
+            assert_eq!(stem_from("ab", min), None);
+            assert_eq!(stem_from("abc", min).as_deref(), Some("a"));
+        }
+        assert_eq!(stem_from("reinicia", 0), None);
+        assert_eq!(stem_from("reinicia", STEM_MIN_LEN).as_deref(), Some("reinic"));
+        assert_eq!(stem_from("hola", STEM_MIN_LEN), None);
     }
 }
