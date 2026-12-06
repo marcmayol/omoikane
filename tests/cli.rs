@@ -710,7 +710,7 @@ fn setup_codex_forwards_omoikane_variables_to_the_mcp_server() {
     assert!(!lines[0].contains("SYNC_CODE"), "no secrets: {t}");
     // What 1.20 left (and the user's settings around it): only the line is added, and once.
     let old = "model = \"o3\"\n\n[mcp_servers.omoikane]\ncommand = \"omoi\"\nargs = [\"mcp\"]\n\n[mcp_servers.other]\ncommand = \"x\"\n";
-    std::fs::write(&toml, &old).unwrap();
+    std::fs::write(&toml, old).unwrap();
     let o = e.omoi_with(&["setup", "codex", "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(String::from_utf8_lossy(&o.stdout).contains("OMOIKANE_"), "it says why: {}", String::from_utf8_lossy(&o.stdout));
