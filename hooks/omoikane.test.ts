@@ -28,7 +28,10 @@ function machine(on: any, files: Record<string, string>, onPath: string[] = []) 
     const f = file(e.path)
     return f === undefined ? { deny: `${e.path} failed: ENOENT` } : { value: { kind: 'file', size: f.length, mtimeMs: 0, isLink: false } }
   })
-  on('fs.exists', (_: any, e: any) => ({ value: onPath.includes(e.path) }))
+  // On a Linux host the engine resolves a Windows path against the working folder before the hook
+  // sees it ("/repo/C:\proj\omoi.exe"), so it is matched by its end, with either separator.
+  const slash = (p: string) => p.replace(/\\/g, '/')
+  on('fs.exists', (_: any, e: any) => ({ value: onPath.some((p) => slash(e.path) === slash(p) || slash(e.path).endsWith(`/${slash(p)}`)) }))
   // Before 1.21 SHA256SUMS also came through the host's fetch: served too, so that path is exercised.
   on('http.fetch', (_: any, e: any) => {
     const f = file(e.url)
