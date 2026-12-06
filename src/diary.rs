@@ -561,7 +561,9 @@ pub fn parse_date(db: &Connection, text: &str) -> Result<String> {
 fn where_clause(scope: &Scope) -> String {
     match scope {
         Scope::All => "1".into(),
-        // Those with `project_id` 0, only if they belong to one of its folders (checked later, in `entries`).
+        // Those with `project_id` 0, only if they belong to one of its folders (checked later, in `entries`):
+        // a session in a general folder (the home folder) sees every space, and what it recalled is not
+        // for the projects of one space, nor for those without one.
         Scope::Project { id, .. } => format!("d.project_id IN ({id}, 0)"),
         Scope::Space(Some(s)) => format!("d.project_id IN (SELECT id FROM project WHERE space_id = {s})"),
         Scope::Space(None) => "(d.project_id = 0 OR d.project_id IN (SELECT id FROM project WHERE space_id IS NULL))".into(),
@@ -580,9 +582,16 @@ pub fn entries(db: &Connection, scope: &Scope, f: &Filter) -> Result<Vec<Session
     }
     // From a project, the lines without a project that belong to its folders (or to the folder it is
     // looked at from, if it is not a project yet).
+    // From "all projects" without a space, those of the folders of the projects without a space.
     let folders: Option<BTreeSet<String>> = match scope {
         Scope::Project { id, .. } if *id != 0 => {
             let mut c: BTreeSet<String> = column_list(db, "SELECT path FROM project_path WHERE project_id = ?1", [id])?.iter().map(|p| folder_cmp(p)).collect();
+            c.extend(f.folder.as_deref().filter(|x| !x.is_empty()).map(folder_cmp));
+            Some(c)
+        }
+        Scope::Space(None) => {
+            let sql = "SELECT pp.path FROM project_path pp JOIN project p ON p.id = pp.project_id WHERE p.id <> 0 AND p.space_id IS NULL";
+            let mut c: BTreeSet<String> = column_list(db, sql, [])?.iter().map(|p| folder_cmp(p)).collect();
             c.extend(f.folder.as_deref().filter(|x| !x.is_empty()).map(folder_cmp));
             Some(c)
         }
@@ -612,10 +621,22 @@ pub fn entries(db: &Connection, scope: &Scope, f: &Filter) -> Result<Vec<Session
     let limit = f.limit.max(1);
     let mut q = db.prepare(&sql)?;
     let mut rows = q.query(rusqlite::params_from_iter(values.iter()))?;
-    let mut title = db.prepare("SELECT title FROM memory WHERE id = ?1")?;
+    // A memory cited in a line is named only if the reader sees it (a line of its own project may cite a
+    // global memory moved since into another space): one it doesn't see is left out, id included.
+    let mut title = db.prepare(&format!("SELECT m.title FROM memory m WHERE m.id = ?1 AND {}", scope.sql()))?;
+    let mut exists = db.prepare("SELECT 1 FROM memory WHERE id = ?1")?;
     let mut name_all = |text: &str| -> Result<Vec<NamedMemory>> {
         let ids: Vec<String> = serde_json::from_str(text).unwrap_or_default();
-        ids.into_iter().map(|id| Ok(NamedMemory { title: title.query_row([&id], |r| r.get(0)).optional()?, id })).collect()
+        let mut named = Vec::new();
+        for id in ids {
+            match title.query_row([&id], |r| r.get(0)).optional()? {
+                Some(t) => named.push(NamedMemory { title: Some(t), id }),
+                // Forgotten since (no row at all): the id, as before, with no title.
+                None if !exists.exists([&id])? => named.push(NamedMemory { title: None, id }),
+                None => {}
+            }
+        }
+        Ok(named)
     };
     let mut r = Vec::new();
     while r.len() < limit

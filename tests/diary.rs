@@ -378,3 +378,37 @@ fn old_diary_without_applied() {
     assert!(diary::record(&db, &repo, "nueva", None).unwrap());
     assert_eq!(diary::entries(&db, &Scope::All, &Filter { limit: 10, ..Default::default() }).unwrap().len(), 2);
 }
+
+/// 1.21: "all projects" from a project without a space doesn't show the sessions of a general folder
+/// (the home folder sees every space: what it recalled may be a client's), and a cited memory the reader
+/// doesn't see is not named, id included.
+#[test]
+fn no_space_view_leaves_out_general_folder_sessions_and_unseen_memories() {
+    let d = dir("sin-espacio");
+    let db = db::open(&d.join("o.db")).unwrap();
+    let mut db = db;
+    let personal = omoikane::project::of_dir(&d.join("repo")).unwrap();
+    omoikane::project::register(&db, &personal).unwrap();
+    let client_dir = d.join("cliente");
+    std::fs::create_dir_all(client_dir.join(".git")).unwrap();
+    let client = omoikane::project::of_dir(&client_dir).unwrap();
+    let client_id = omoikane::project::register(&db, &client).unwrap();
+    db.execute("INSERT INTO space(key, name, created_at) VALUES ('acme', 'acme', '2026-11-04T00:00:00.000Z')", []).unwrap();
+    db.execute("UPDATE project SET space_id = (SELECT id FROM space WHERE key = 'acme') WHERE id = ?1", [client_id]).unwrap();
+    let secret = save(&mut db, &client, "Tarifas secretas de acme", false);
+    let mine = save(&mut db, &personal, "Mi nota personal", false);
+    // A session in the home folder recalled the client's memory; one in the personal project cites both.
+    received(&db, "en-casa", &secret);
+    diary::record(&db, &d.join("casa").to_string_lossy(), "en-casa", None).unwrap();
+    received(&db, "personal", &secret);
+    received(&db, "personal", &mine);
+    diary::record(&db, &personal, "personal", None).unwrap();
+    let v = diary::entries(&db, &Scope::Space(None), &Filter { limit: 10, ..Default::default() }).unwrap();
+    assert_eq!(v.iter().map(|l| l.session.as_str()).collect::<Vec<_>>(), vec!["personal"], "{v:?}");
+    let named: Vec<&str> = v[0].recalled.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(named, vec![mine.as_str()], "{v:?}");
+    // From the home folder, everything.
+    let all = diary::entries(&db, &Scope::All, &Filter { limit: 10, ..Default::default() }).unwrap();
+    assert_eq!(all.len(), 2);
+    assert!(all.iter().any(|l| l.recalled.iter().any(|m| m.title.as_deref() == Some("Tarifas secretas de acme"))));
+}
