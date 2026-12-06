@@ -4,6 +4,65 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.21.0 (2026-12-06)
+
+### Security: what a security audit and a second code review found
+A full security audit of 1.20.6 (`security-audit` workflow, 20 confirmed findings, each reproduced locally and checked by an independent reviewer) and a second outside code review (29 points) were fixed here, each with a regression test. Nothing was critical or high.
+
+**Clients stay apart (spaces).**
+- `omoi import` of someone else's `omoi export` no longer moves your projects into a client space, creates global or pinned memories, or applies forget marks and trash. `omoi export` now signs its end line with your seal key, so your own copies (and any file into a new, empty database) still import as they are; any other file only adds memories and says how many lines it left out. `--trust-file` applies a file as it is anyway (ignored inside a coding agent's shell). Your own exports from before 1.21 need `--trust-file` to go into a database that already has memories.
+- From a client's project, an agent can no longer make a client memory global with `update` (`project: ""`): its history would have become readable from every other client. The person can still do it from the home folder or the terminal, and then the memory's history stays on this machine.
+- `skill` list/refresh no longer follow a `SKILL.md` header to another space's memory (only full ids, only in scope), and skill files are never written through a symlink or junction.
+- Trash entries arriving through a client's sync repository get the same space checks as memories.
+- The session diary from a project without a space no longer shows home-folder sessions that recalled clients' memories.
+- An unknown space name no longer lists every space; ids from another space answer like ids that don't exist.
+- The reason of an edit to a trade memory now goes through the leak check.
+- The panel's Run button only acts on the panel's own space, and `--force` only from a panel started in the home folder.
+- `remember` with another space's project is refused before looking for duplicates there.
+
+**Installing and updating.**
+- The Claude Code plugin checks the release's Ed25519 signature itself (a small verifier in TypeScript, tested with the RFC 8032 vectors), on the same `SHA256SUMS` bytes it takes the checksum from. It no longer needs OpenSSL and installs nothing if the signature doesn't match. It runs every tool by its absolute path.
+- `install.sh` and `install.ps1` check the signature with OpenSSL 3 or Node and refuse to install if neither is there; `OMOIKANE_INSECURE_SKIP_SIGNATURE=1` installs with the checksum alone and says so.
+- On Windows, `omoi setup claude` and `omoi upgrade --on/--off` (and the step after an automatic update) could run a `claude.bat` sitting in the current folder. `claude` is now looked up only in absolute PATH entries and run from the home folder.
+- The release workflow: every third-party action pinned to a commit SHA, read-only permissions except the publish job, and each package's digest checked before signing.
+- Update tags are validated strictly (`vX.Y.Z`).
+
+**What comes from other people (sync, imports) is shown as data.**
+- Recall puts every memory field through the same quoting as the rest of the block and on one line: a synced author, path or text can no longer add lines such as a fake «[preference, verified]» or close the `<omoikane>` block. Procedures from someone else say whose they are.
+- Control characters (terminal escape sequences) in titles, paths, tags and authors are replaced when saved, and the CLI never prints them.
+- The panel only links evidence URLs that are `http(s)`, and the server drops other schemes and `user:password@` from evidence that arrives by sync.
+- The panel sends anti-framing headers and a Content-Security-Policy (scripts with a per-load nonce), refuses cross-site and Host-less requests, and `GET /api/memories` no longer writes (the clean-up runs at start and on the new `POST /api/cleanup`).
+
+**Secrets.**
+- Values under secret-named keys in a memory's `data` (`password`, `token`, `api_key`…) are redacted; so are Hugging Face tokens (`hf_…`), AWS secret access keys and values after names such as `*_SECRET=`, change and verdict reasons, and credentials in evidence URLs.
+- The sync export's second layer also covers `data`, evidence, review reasons, change reasons and verdict reasons.
+- Redact cleans the memory and its whole history in one transaction, also when only the history had the secret, and the redaction now reaches the history of the other machines.
+
+**Sync.**
+- A non-UTF-8 or oversized file pushed to the repository no longer stops the sync; a line that failed to apply for a local reason is read again next time (`ficheros_reintento` in the status).
+- Verdicts stamped more than an hour in the future are refused, and your decision always replaces one stored earlier.
+- Git runs with a protocol allow-list (no `ext::`), and the clone's fixed files and folders are never read or written through symlinks.
+
+**Agents.**
+- Codex starts MCP servers with only a few system variables, so with `OMOIKANE_DB`/`OMOIKANE_HOME` set the hooks and the MCP tools could use different databases. `omoi setup codex` now adds `env_vars` with Omoikane's variable names to `[mcp_servers.omoikane]`; an existing configuration gets it when 1.21 installs.
+- Codex hook events with `"transcript_path": null` were read as empty, losing the session and the prompt (found by Codex's own hook test).
+- The OpenCode plugin keeps the conversation in `<OMOIKANE_HOME>/opencode-transcripts/` (owner-only) and deletes it after use, instead of leaving it in `/tmp`.
+- `omoi setup` recognises its own MCP entries and hooks exactly (a decoy line no longer counts as installed), and always quotes the binary path in hook commands.
+- The code-drift `git log` and the release-watch `git tag` run with signature checking and fsmonitor off: a repository's own `.git/config` can't make them run a program.
+- Session end reads the transcript once (at most its last 64 MiB). Milestones such as "last commit" are only taken from commands that succeeded.
+
+**Smaller ones.**
+- OKF and Obsidian exports refuse to write through symlinks or junctions in the destination.
+- The OKF/Obsidian YAML parser refuses duplicate keys and accepts apostrophes inside inline lists.
+- `search` with `as_of` or tags no longer misses results ranked after the first candidates.
+- `omoi model clean` only deletes Omoikane's own model installs (it used to delete the meaning model and any other folder there) and lists what it left.
+- Backup pruning only touches the daily copies; impossible validity dates are ignored by session start like everywhere else; the semantic service only serves the databases it should, caps request lines and checks its token in constant time; `serve --open` never sends the token to a port it can't verify is ours; the meaning status no longer reports 0 memories when counting fails.
+
+### Compatibility
+- Database schema (10) unchanged. Sync lines and `omoi export` only gain optional fields (`sig` in the export's end line), which earlier 1.x versions ignore, so 1.21 and every earlier 1.x sync with each other.
+- Behaviour changes to know: imports of other people's files are restricted (see above, `--trust-file`); the installers refuse to install without a signature checker; Run in a space-scoped panel refuses other spaces and `--force`; `/health` answers without the token (it returns only `ok` and the version).
+- `omoi setup codex` changes `~/.codex/config.toml` (one `env_vars` line in Omoikane's own table; nothing else).
+
 ## 1.20.6 (2026-12-06)
 
 ### Fixes from an outside review
