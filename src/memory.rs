@@ -2247,7 +2247,7 @@ pub fn add_evidence(db: &mut Connection, id: &str, new_ones: &[crate::evidence::
 }
 
 /// The texts of a JSON without whatever looks like a secret.
-fn redact_json(v: serde_json::Value, redacted_kinds: &mut Vec<&'static str>) -> serde_json::Value {
+pub(crate) fn redact_json(v: serde_json::Value, redacted_kinds: &mut Vec<&'static str>) -> serde_json::Value {
     redact_json_under(v, None, redacted_kinds)
 }
 

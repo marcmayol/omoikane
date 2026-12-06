@@ -820,6 +820,36 @@ fn secrets_do_not_leave_the_machine() {
     }
 }
 
+/// 1.21: the second layer also covers what earlier versions stored without redaction around the text:
+/// the structured data (a password under its key), the evidence URL's `user:password@` and the reason
+/// of a change. Saved here with `OMOIKANE_REDACT=0`, none of it reaches the repository.
+#[test]
+fn secrets_around_the_text_do_not_leave_the_machine_either() {
+    let p = Fixture::new("secretos-alrededor");
+    let (a, b) = two_machines(&p, &[], &[]);
+    let raw = [("OMOIKANE_REDACT", "0")];
+    let out = a.ok_at(
+        &a.dir,
+        &[
+            "--json", "remember", "-k", "fact", "-t", "Base de datos de pruebas", "--global",
+            "--data", r#"{"db":{"user":"app","password":"Fake#Pass99"}}"#,
+            "--evidence", "doc:https://dummyuser:FakePass99@example.invalid/x readme",
+            "Usuario app de la base de pruebas.",
+        ],
+        &raw,
+    );
+    let id = serde_json::from_str::<serde_json::Value>(&out).unwrap()["id"].as_str().unwrap().to_string();
+    a.ok_at(&a.dir, &["update", &id, "-c", "Usuario app de la base de pruebas, rotado.", "-r", "old token was ghp_abcdefghijklmnopqrstuvwxyz0123456789"], &raw);
+    a.sync();
+    b.sync();
+    assert!(b.get(&id).is_some(), "arrived");
+    for (_, f) in p.shared_files() {
+        for secret in ["Fake#Pass99", "FakePass99@", "ghp_"] {
+            assert!(!f.contains(secret), "{secret} in {f}");
+        }
+    }
+}
+
 /// 1.8.6: the password detector looked at the 2 bytes before «password» as `&str` and panicked
 /// if they fell in the middle of a multi-byte character (`—password`, `x…password`, `“password`).
 /// What was saved with `OMOIKANE_REDACT=0` goes through it when syncing: sync must not crash.

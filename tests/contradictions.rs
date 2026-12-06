@@ -191,4 +191,9 @@ fn the_persons_decision_wins_over_a_far_future_verdict() {
     p.ok("decisions", json!({ "contradiction": [a, b], "keep": "both", "answer": "uno es el semanal y otro el mensual" }));
     let db = omoikane::db::open(&p.db).unwrap();
     assert!(omoikane::verdicts::on_hold(&db).unwrap().is_empty(), "the person's decision holds");
+    // And it can travel: no verdict of the pair is left stamped in the future, so other machines
+    // (which refuse such lines) accept the decision.
+    for v in omoikane::verdicts::all(&db).unwrap() {
+        assert!(!omoikane::clock::is_from_future(&v.hlc), "{}", v.hlc);
+    }
 }

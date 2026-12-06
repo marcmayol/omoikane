@@ -1518,12 +1518,43 @@ fn export(db: &Connection, clone_dir: &Path, machine: &str, config: &Config, cip
         // Second layer: what was saved before 0.19.0 (or with `OMOIKANE_REDACT=0` at some other time)
         // doesn't leave the machine with its secret, neither in the memory nor in its versions. Here it stays as
         // it is, with its notice in Review.
-        let (m, versions) = if crate::secrets::enabled() {
+        // 1.21: also the change reasons, the structured data, the evidence and the review reason,
+        // which earlier versions stored without redaction.
+        let (m, versions, extra) = if crate::secrets::enabled() {
             let redact = |t: &str| crate::secrets::redact(t).0;
-            let versions = versions.into_iter().map(|v| crate::memory::Version { title: redact(&v.title), content: redact(&v.content), ..v }).collect();
-            (Memory { title: redact(&m.title), content: redact(&m.content), ..m }, versions)
+            let versions = versions
+                .into_iter()
+                .map(|v| crate::memory::Version { title: redact(&v.title), content: redact(&v.content), reason: v.reason.as_deref().map(redact), ..v })
+                .collect();
+            // `data`, `evidence` and `review_reason` travel in `extra` as stored.
+            let mut extra = extra;
+            for key in ["data", "review_reason"] {
+                if let Some(d) = extra.remove(key) {
+                    extra.insert(key.into(), crate::memory::redact_json(d, &mut Vec::new()));
+                }
+            }
+            if let Some(serde_json::Value::Array(items)) = extra.remove("evidence") {
+                let items = items
+                    .into_iter()
+                    .map(|mut e| {
+                        if let Some(o) = e.as_object_mut() {
+                            if let Some(d) = o.get("detail").and_then(|d| d.as_str()).map(redact) {
+                                o.insert("detail".into(), d.into());
+                            }
+                            match o.get("url").and_then(|u| u.as_str()).and_then(crate::evidence::safe_url) {
+                                Some(u) => o.insert("url".into(), redact(&u).into()),
+                                None => o.remove("url"),
+                            };
+                        }
+                        e
+                    })
+                    .collect();
+                extra.insert("evidence".into(), serde_json::Value::Array(items));
+            }
+            let m = Memory { title: redact(&m.title), content: redact(&m.content), ..m };
+            (m, versions, extra)
         } else {
-            (m, versions)
+            (m, versions, extra)
         };
         let l = line_of(m, hlc, content_hlc, machine, versions, extra);
         files.entry(folder).or_default().push(cipher.encrypt(&serde_json::to_string(&l)?)?);
@@ -1534,6 +1565,7 @@ fn export(db: &Connection, clone_dir: &Path, machine: &str, config: &Config, cip
         let (Some(folder), true) = (folders.get(&v.memory_id), v.other_id.is_empty() || folders.contains_key(&v.other_id)) else {
             continue;
         };
+        let v = if crate::secrets::enabled() { crate::verdicts::Verdict { reason: crate::secrets::redact(&v.reason).0, ..v } } else { v };
         let l = Line::verdict(v, machine);
         files.entry(folder.clone()).or_default().push(cipher.encrypt(&serde_json::to_string(&l)?)?);
     }

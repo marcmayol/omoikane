@@ -455,7 +455,7 @@ fn import_lines(db: &mut Connection, dir: &common::TempDir, lines: &[serde_json:
     t.push('\n');
     let f = dir.join("copia.jsonl");
     std::fs::write(&f, t).unwrap();
-    let stamps = omoikane::backup::StampPolicy { agent: false, trust: false };
+    let stamps = omoikane::backup::StampPolicy { agent: false, trust: false, trust_file: false };
     omoikane::backup::import(db, &dir.join("o.db"), &f, "/p", None, false, stamps).unwrap();
 }
 
