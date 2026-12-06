@@ -2188,6 +2188,10 @@ pub mod yaml {
                 let n = l.n;
                 let text = l.text.clone();
                 let (key, rest) = split_key(&text).ok_or_else(|| format!("line {}: expected `key: value`", n + 1))?;
+                // A repeated key would silently replace the first value: the document says two things.
+                if m.contains_key(&key) {
+                    return Err(format!("line {}: duplicate key «{key}»", n + 1));
+                }
                 self.i += 1;
                 let v = self.value(indent, rest.trim(), n)?;
                 m.insert(key, v);
@@ -2409,6 +2413,9 @@ pub mod yaml {
         level: i64,
         quote: Option<char>,
         escaped: bool,
+        /// Whether something other than spaces came since the last `[`, `{`, `,` or `:`: a quote there is
+        /// part of a plain scalar (`[Agent's note]`), not the start of a quoted one.
+        in_token: bool,
     }
 
     impl Closing {
@@ -2417,13 +2424,24 @@ pub mod yaml {
                 match self.quote {
                     Some('"') if self.escaped => self.escaped = false,
                     Some('"') if c == '\\' => self.escaped = true,
-                    Some(q) if c == q => self.quote = None,
+                    Some(q) if c == q => {
+                        self.quote = None;
+                        self.in_token = true;
+                    }
                     Some(_) => {}
                     None => match c {
-                        '"' | '\'' => self.quote = Some(c),
-                        '[' | '{' => self.level += 1,
-                        ']' | '}' => self.level -= 1,
-                        _ => {}
+                        '"' | '\'' if !self.in_token => self.quote = Some(c),
+                        '[' | '{' => {
+                            self.level += 1;
+                            self.in_token = false;
+                        }
+                        ',' | ':' => self.in_token = false,
+                        ']' | '}' => {
+                            self.level -= 1;
+                            self.in_token = true;
+                        }
+                        c if c.is_whitespace() => {}
+                        _ => self.in_token = true,
                     },
                 }
             }
@@ -2540,8 +2558,12 @@ pub mod yaml {
                             return Err(format!("expected : after «{k}»"));
                         }
                         self.i += 1;
+                        let k = k.trim().to_string();
+                        if m.contains_key(&k) {
+                            return Err(format!("duplicate key «{k}»"));
+                        }
                         let v = self.value()?;
-                        m.insert(k.trim().to_string(), v);
+                        m.insert(k, v);
                         self.skip_spaces();
                         match self.c.get(self.i) {
                             Some(',') => self.i += 1,
@@ -2883,5 +2905,33 @@ mod tests {
             let b = read(&root).unwrap();
             assert!(b.version.is_none() && b.warnings.iter().any(|a| a.contains("index.md") && a.contains("symbolic link")), "{:?}", b.warnings);
         }
+    }
+
+    /// 1.21: a repeated key, in a block map or in a `{…}`, is an error with its line and key: before, the
+    /// second value silently replaced the first.
+    #[test]
+    fn duplicate_yaml_keys_are_refused() {
+        let e = yaml::parse("type: Fact\ntitle: A\ntype: Gotcha\n").unwrap_err();
+        assert!(e.contains("line 3") && e.contains("duplicate key «type»"), "{e}");
+        let e = yaml::parse("omoikane:\n  id: x\n  pinned: true\n  pinned: false\n").unwrap_err();
+        assert!(e.contains("line 4") && e.contains("«pinned»"), "{e}");
+        let e = yaml::parse("x: 1\nomoikane: {id: a, \"id\": b}\n").unwrap_err();
+        assert!(e.contains("line 2") && e.contains("duplicate key «id»"), "{e}");
+        // The same key in different maps is fine.
+        assert!(yaml::parse("a: {id: 1}\nb: {id: 2}\nc:\n  id: 3\n").is_ok());
+    }
+
+    /// 1.21: an apostrophe inside a plain scalar of a `[…]` or `{…}` is not the start of a quoted one.
+    #[test]
+    fn apostrophes_in_flow_plain_scalars() {
+        let m = yaml::parse("type: [Agent's note, fact]\n").unwrap();
+        assert_eq!(m["type"], json!(["Agent's note", "fact"]));
+        let m = yaml::parse("x: {who: Marc's, what: 'it''s, quoted'}\n").unwrap();
+        assert_eq!(m["x"], json!({"who": "Marc's", "what": "it's, quoted"}));
+        // Across lines, and a real quoted item after it.
+        let m = yaml::parse("tags: [rock'n'roll,\n  \"a, b\"]\n").unwrap();
+        assert_eq!(m["tags"], json!(["rock'n'roll", "a, b"]));
+        // A quote that does open a scalar still has to close.
+        assert!(yaml::parse("x: [a, 'b]\n").is_err());
     }
 }
