@@ -4,6 +4,11 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.22.0 (unreleased)
+
+### Development
+- The CI runs the Claude Code plugin's checks on every push and pull request: a new `plugin` job installs the Claude Code CLI at a pinned version (2.1.337) and runs `claude plugin validate --strict .` and `claude plugin test .` (the `hooks/*.test.ts` tests). Neither needs a login, so the job has no secrets.
+
 ## 1.21.0 (2026-12-06)
 
 ### Security: what a security audit and a second code review found

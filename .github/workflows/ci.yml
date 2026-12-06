@@ -71,3 +71,24 @@ jobs:
           export OMOIKANE_MODELS="$RUNNER_TEMP/models"
           ./target/release/omoi model install --from "$OMOI_MODELO_INT8"
           ./target/release/omoi search "token caduca" --json | grep '"similarity"' >/dev/null
+
+  # The Claude Code plugin (a mod in hooks/): `claude plugin validate` checks the
+  # manifest and the hooks module, `claude plugin test` runs hooks/*.test.ts.
+  # Neither needs a login, so the job carries no secrets. The CLI version is pinned:
+  # bump it on purpose, after the tests pass with the new one locally.
+  plugin:
+    runs-on: ubuntu-latest
+    env:
+      CLAUDE_CODE_VERSION: 2.1.337
+      DISABLE_AUTOUPDATER: 1
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: 1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install the Claude Code CLI
+        run: |
+          npm install --prefix "$RUNNER_TEMP/claude-code" --no-fund --no-audit \
+            "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          echo "$RUNNER_TEMP/claude-code/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: claude --version
+      - run: claude plugin validate --strict .
+      - run: claude plugin test .
