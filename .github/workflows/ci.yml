@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+# Read-only token: these jobs only read the repository and public Releases.
+permissions:
+  contents: read
+
 jobs:
   test:
     strategy:

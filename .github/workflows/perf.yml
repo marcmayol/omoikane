@@ -11,6 +11,10 @@ on:
   pull_request:
   workflow_call:
 
+# Read-only token: these jobs only read the repository and public Releases.
+permissions:
+  contents: read
+
 jobs:
   perf:
     # A single one: it compares two binaries on the same machine, and Linux is the least noisy runner.
