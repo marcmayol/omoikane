@@ -3220,7 +3220,8 @@ fn an_encrypted_copy_of_everything_carries_each_space_with_its_key() {
     std::fs::write(&old_file, old_id.join("\n") + "\n").unwrap();
     let e = p.machine("pc-e");
     e.ok(&["sync", "join", &codes[0], "--yes", "--another-person"]);
-    e.ok(&["import", old_file.to_str().unwrap()]);
+    // (Unsigned, like every copy from before 1.21, and E is another person: only with --trust-file.)
+    e.ok(&["import", old_file.to_str().unwrap(), "--trust-file"]);
     for id in [&from_acme, &from_beta, &global] {
         assert!(e.get(id).is_some(), "{id}");
     }
@@ -3303,7 +3304,9 @@ fn a_copys_key_with_space_does_not_take_the_project_out_of_the_general_repo() {
     let file = p.dir.join("de-b.jsonl");
     std::fs::write(&file, b.ok(&["export", "--all"])).unwrap();
 
-    a.ok(&["import", file.to_str().unwrap()]);
+    // (A copy of the database without its sync repository signs with a key of its own: since 1.21,
+    // the person says it is theirs.)
+    a.ok(&["import", file.to_str().unwrap(), "--trust-file"]);
     assert!(keys_of(&a).contains(&new_id), "{:?}", keys_of(&a));
     assert_eq!(chosen(&config), serde_json::json!([new_id]), "the general one still carries notas");
     let in_trash: String = open_db(&a)

@@ -287,7 +287,12 @@ fn data_goes_apart_from_the_text() {
 fn importing_again_respects_its_fine_as_is() {
     let dir = common::TempDir::new("clave-descartada");
     let omoi = |base: &str, args: &[&str]| -> String {
-        let o = Command::new(env!("CARGO_BIN_EXE_omoi"))
+        let mut c = Command::new(env!("CARGO_BIN_EXE_omoi"));
+        // (`--trust-file` is ignored in an agent's shell: the tests may run in one.)
+        for v in omoikane::verified::AGENT_ENV_VARS {
+            c.env_remove(v);
+        }
+        let o = c
             .args(args)
             .current_dir(&*dir)
             .env("OMOIKANE_DB", dir.join(base))
@@ -313,10 +318,11 @@ fn importing_again_respects_its_fine_as_is() {
         let rev: serde_json::Value = serde_json::from_str(&omoi("b.db", &["--json", "review"])).unwrap();
         rev.as_array().unwrap().iter().any(|a| a["kind"] == "superseded" && a["memory_id"] == old.as_str())
     };
-    omoi("b.db", &["import", export]);
+    // Another database's copy (1.21: someone else's, unless the person says it is theirs): its global memory comes in.
+    omoi("b.db", &["import", export, "--trust-file"]);
     assert!(superseded(), "the losing one is superseded on import");
     omoi("b.db", &["review", "--dismiss", &old, "--kind", "superseded", "--other", &newer]);
     assert!(!superseded());
-    omoi("b.db", &["import", export]);
+    omoi("b.db", &["import", export, "--trust-file"]);
     assert!(!superseded(), "importing again does not mark it superseded again");
 }

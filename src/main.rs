@@ -585,6 +585,9 @@ enum Commands {
         /// Also keep the "verified by a person" that someone else put: in a bundle that wasn't exported from this database, or in a file whose verifications you didn't sign (someone else's export). Never from a coding agent's shell.
         #[arg(long)]
         trust_verified: bool,
+        /// Apply an `omoi export` file you didn't make (someone else's, or from before 1.21) as your own copy: it may then move projects and memories between spaces, forget, and bring global or pinned memories. Without it only your own copies (and an import into an empty database) are applied as they are. Never from a coding agent's shell.
+        #[arg(long, conflicts_with_all = ["okf", "obsidian"])]
+        trust_file: bool,
         /// With --okf --space: import without asking even if it brings pinned, verified or personal memories into the client's space (its repository is shared).
         #[arg(long, requires = "space")]
         yes: bool,
@@ -2056,7 +2059,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
         }
         Commands::Import { okf: Some(folder), space, global, trust_verified, yes, dry_run, .. } => import_okf(c, &folder, space, global, trust_verified, yes, dry_run),
         Commands::Import { obsidian: Some(vault), space, prefer, dry_run, .. } => import_obsidian(c, &vault, space, prefer.as_deref(), dry_run),
-        Commands::Import { file, force, dry_run, trust_verified, .. } => {
+        Commands::Import { file, force, dry_run, trust_verified, trust_file, .. } => {
             let file = file.context("missing file")?;
             // A network file is not opened (see `project::is_local_path`).
             project::require_local(&file)?;
@@ -2067,7 +2070,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 // The verified seals, as in `import --okf`: the ones this person set; another person's,
                 // only with --trust-verified; and from an agent's shell, none.
                 let agent = omoikane::verified::agent_shell();
-                let seals = omoikane::backup::StampPolicy { agent: agent.is_some(), trust: trust_verified };
+                let seals = omoikane::backup::StampPolicy { agent: agent.is_some(), trust: trust_verified, trust_file };
                 let (count, r) = omoikane::backup::import(&mut db, &path, &file, &current, model.as_ref(), dry_run, seals)?;
                 if agent.is_none() && count.untrusted_verified > 0 {
                     eprintln!(
@@ -2089,8 +2092,18 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                         )
                     );
                 }
+                if r.untrusted > 0 {
+                    eprintln!(
+                        "{}",
+                        tr!(
+                            "omoikane: {} lines were not applied: this file wasn't exported from this database or your other computers, so it doesn't move anything here to another space, forget anything, or bring global or pinned memories. If it is your own copy, import again with --trust-file (from your own terminal)",
+                            "omoikane: {} líneas no se aplicaron: este fichero no se exportó de esta base ni de tus otros equipos, así que no mueve nada de aquí a otro espacio, no olvida nada ni trae memorias globales o fijadas. Si es tu propia copia, vuelve a importarlo con --trust-file (desde tu terminal)",
+                            r.untrusted
+                        )
+                    );
+                }
                 if c.json {
-                    return json(&serde_json::json!({ "file": count, "new": r.created, "updated": r.updated, "forgotten": r.forgotten, "skipped_lines": r.unreadable, "dry_run": dry_run }));
+                    return json(&serde_json::json!({ "file": count, "new": r.created, "updated": r.updated, "forgotten": r.forgotten, "skipped_lines": r.unreadable, "untrusted_lines": r.untrusted, "dry_run": dry_run }));
                 }
                 if dry_run {
                     println!("{}", tr!("{} memories, {} forget marks, {} verdicts and {} in the trash to import (the file checks out)", "{} memorias, {} marcas de olvido, {} veredictos y {} en la papelera para importar (el fichero está bien)", count.memories, count.tombstones, count.verdicts, count.forgotten));

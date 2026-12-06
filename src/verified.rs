@@ -353,6 +353,19 @@ pub(crate) fn is_own_seal(l: &SealKeys, id: &str, v: &serde_json::Value) -> bool
     l.valid.iter().any(|k| ring::hmac::verify(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, k), text.as_bytes(), &f).is_ok())
 }
 
+/// Signs any other text with this person's seal key (the end line of `omoi export`, see
+/// `backup::export_signature`). `text` must start with its own label, so it never reads as a seal.
+/// `None` if there is nothing to sign with.
+pub(crate) fn sign_text(l: &SealKeys, text: &str) -> Option<String> {
+    l.sign.as_ref().map(|k| to_hex(&hmac(k, text.as_bytes())))
+}
+
+/// Whether `mac` is this person's signature of `text` (with any of their seal keys, see [`sign_text`]).
+pub(crate) fn is_own_text(l: &SealKeys, text: &str, mac: &str) -> bool {
+    let Some(f) = from_hex(mac) else { return false };
+    l.valid.iter().any(|k| ring::hmac::verify(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, k), text.as_bytes(), &f).is_ok())
+}
+
 /// Re-signs a seal with this person's key (when making it theirs: `omoi import <file>
 /// --trust-verified`). `false` if it isn't a seal or there is nothing to sign with.
 pub(crate) fn reseal(l: &SealKeys, id: &str, v: &mut serde_json::Value) -> bool {

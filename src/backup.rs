@@ -64,6 +64,10 @@ pub struct Counts {
     /// it, without `--trust-verified`. Doesn't count in `total` either.
     #[serde(skip_serializing_if = "is_zero")]
     pub untrusted_verified: usize,
+    /// The end line carries this person's signature (their own copy, see `export_signature`).
+    pub own: bool,
+    /// Applied as this person's copy: their own, into a freshly created database, or with `--trust-file`.
+    pub trusted: bool,
 }
 
 impl Counts {
@@ -327,8 +331,16 @@ pub fn export(db: &Connection, db_path: &Path, scope: &Scope, encrypt: bool, out
         write(&Line::verdict(v, &machine), space.as_deref(), out)?;
         count.verdicts += 1;
     }
-    // The end line goes like the other lines (encrypted if they are), but doesn't enter the SHA.
-    let end = serde_json::to_string(&Line::End { count: count.total(), sha256: hex(&hash.finalize()) })?;
+    // The end line goes like the other lines (encrypted if they are), but doesn't enter the SHA. Signed
+    // by this person (see `export_signature`); if the key can't be had, unsigned (an import then treats
+    // it as someone else's, as with files from before 1.21).
+    let sha256 = hex(&hash.finalize());
+    let sig = crate::verified::seal_keys(db, true)
+        .or_else(|_| crate::verified::seal_keys(db, false))
+        .ok()
+        .and_then(|k| crate::verified::sign_text(&k, &export_signature(count.total(), &sha256)))
+        .unwrap_or_default();
+    let end = serde_json::to_string(&Line::End { count: count.total(), sha256, sig })?;
     out.write_all(encryption.encrypt(None, &end)?.as_bytes())?;
     out.write_all(b"\n")?;
     Ok(count)
@@ -377,9 +389,17 @@ pub fn is_own_format(path: &Path) -> Result<bool> {
     Ok(matches!(serde_json::from_str::<Line>(first), Ok(Line::Header { format, .. }) if format == FORMAT))
 }
 
+/// What the exporting person signs of a file (in its end line): its label, how many lines and their
+/// SHA-256, which covers each of them. Only someone with this person's seal key (their database, or another of
+/// their computers with their general sync repository) can write it.
+fn export_signature(count: usize, sha256: &str) -> String {
+    format!("omoi-export-end-1\n{count}\n{sha256}")
+}
+
 /// Reads the file line by line: the header, each line decrypted if needed, and checks the end line.
-/// `f` gets each line in between already parsed.
-fn read(db_path: &Path, path: &Path, mut f: impl FnMut(Line) -> Result<()>) -> Result<Counts> {
+/// `f` gets each line in between already parsed. Also returns the end line's signature (empty: none),
+/// already checked against what was read: the text it should sign and the signature.
+fn read(db_path: &Path, path: &Path, mut f: impl FnMut(Line) -> Result<()>) -> Result<(Counts, String, String)> {
     let file = std::fs::File::open(path).with_context(|| format!("{}", path.display()))?;
     let mut lines = BufReader::new(file).lines();
     let first = lines.next().transpose()?.unwrap_or_default();
@@ -391,7 +411,7 @@ fn read(db_path: &Path, path: &Path, mut f: impl FnMut(Line) -> Result<()>) -> R
     let keys = if encrypted { all_keys(db_path)? } else { Vec::new() };
     let mut hash = Sha256::new();
     let mut count = Counts::default();
-    let mut end: Option<(usize, String)> = None;
+    let mut end: Option<(usize, String, String)> = None;
     for (i, l) in lines.enumerate() {
         let l = l?;
         if l.trim().is_empty() {
@@ -427,8 +447,8 @@ fn read(db_path: &Path, path: &Path, mut f: impl FnMut(Line) -> Result<()>) -> R
             continue;
         }
         let x: Line = serde_json::from_str(&plain).with_context(|| tr!("line {} can't be read", "la línea {} no se entiende", i + 2))?;
-        if let Line::End { count, sha256 } = x {
-            end = Some((count, sha256));
+        if let Line::End { count, sha256, sig } = x {
+            end = Some((count, sha256, sig));
             break;
         }
         ensure!(x.is_valid(), tr!("line {} has an invalid id", "la línea {} lleva un id no válido", i + 2));
@@ -444,11 +464,11 @@ fn read(db_path: &Path, path: &Path, mut f: impl FnMut(Line) -> Result<()>) -> R
         }
         f(x)?;
     }
-    let Some((end_count, sha256)) = end else {
+    let Some((end_count, sha256, sig)) = end else {
         bail!(tr!("{} is incomplete: it has no end line", "{} está incompleto: no tiene la línea de cierre", path.display()));
     };
     ensure!(end_count == count.total() && sha256 == hex(&hash.finalize()), tr!("{} is damaged: its contents don't match its end line", "{} está dañado: su contenido no cuadra con la línea de cierre", path.display()));
-    Ok(count)
+    Ok((count, export_signature(end_count, &sha256), sig))
 }
 
 /// What is done with a file's verified stamps (see [`import`]).
@@ -458,6 +478,9 @@ pub struct StampPolicy {
     pub agent: bool,
     /// `--trust-verified`: also those this person didn't set (they are signed as theirs).
     pub trust: bool,
+    /// `--trust-file`: a file this person didn't sign (someone else's, or from before 1.21) is applied as
+    /// their own copy (see [`import`]). Ignored in an agent's shell.
+    pub trust_file: bool,
 }
 
 /// What happened to a line's stamp.
@@ -509,10 +532,18 @@ fn filter_stamp(l: &mut Line, keys: &crate::verified::SealKeys, s: StampPolicy) 
 /// `Counts::unverified` (agent) and `Counts::untrusted_verified` (someone else's) to warn. (Sync does
 /// bring the stamps of the person's other computers, through their encrypted repository: see
 /// `sync::foreign_seal`.)
+///
+/// Where things land, the same way: only this person's own copy (its end line carries their signature,
+/// see `export_signature`), an import into a freshly created database (a restore: nothing here to
+/// move or forget) or `--trust-file` outside an agent's shell is applied as is. Any other file (someone
+/// else's export, a hand-written one, one from before 1.21) may add memories and bring up to date
+/// those it shares with this database, but never moves a local project or memory to another space,
+/// forgets or brings back anything from here, nor creates global or pinned memories: what it can't apply
+/// is counted in `SyncSummary::untrusted`.
 pub fn import(db: &mut Connection, db_path: &Path, path: &Path, current: &str, model: Option<&Model>, dry_run: bool, stamps: StampPolicy) -> Result<(Counts, SyncSummary)> {
     let keys = crate::verified::seal_keys(db, stamps.trust && !stamps.agent && !dry_run)?;
     let (mut from_agent, mut foreign) = (0, 0);
-    let mut count = read(db_path, path, |mut l| {
+    let (mut count, signed, sig) = read(db_path, path, |mut l| {
         match filter_stamp(&mut l, &keys, stamps) {
             StampOutcome::Agent => from_agent += 1,
             StampOutcome::Foreign => foreign += 1,
@@ -523,20 +554,28 @@ pub fn import(db: &mut Connection, db_path: &Path, path: &Path, current: &str, m
     count.unverified = from_agent;
     count.untrusted_verified = foreign;
     let mut r = SyncSummary::default();
+    let own = !sig.is_empty() && crate::verified::is_own_text(&keys, &signed, &sig);
+    let fresh = sync::repos(db_path).is_empty()
+        && db.query_row("SELECT NOT EXISTS(SELECT 1 FROM memory) AND NOT EXISTS(SELECT 1 FROM forgotten) AND NOT EXISTS(SELECT 1 FROM tombstone)", [], |r| r.get::<_, bool>(0))?;
+    count.own = own;
+    count.trusted = own || fresh || (stamps.trust_file && !stamps.agent);
     if dry_run {
         return Ok((count, r));
     }
     // In a freshly created database (no memories, no trash and no sync), the copy's person: it's the
     // same person restoring their database, and their projects without a remote go back to their folders.
     if let Some(person) = copy_person(path)?
-        && sync::repos(db_path).is_empty()
-        && db.query_row("SELECT NOT EXISTS(SELECT 1 FROM memory) AND NOT EXISTS(SELECT 1 FROM forgotten)", [], |r| r.get::<_, bool>(0))?
+        && fresh
     {
         sync::adopt_person(db, db_path, &person)?;
     }
     let mut applier = Applier::new(db, None, Some(current))?;
+    if !count.trusted {
+        applier.untrusted();
+    }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    read(db_path, path, |mut l| {
+    let checked = (signed, sig);
+    let (_, signed_again, sig_again) = read(db_path, path, |mut l| {
         filter_stamp(&mut l, &keys, stamps);
         let origin = match l.machine() {
             "" => format!("import:{name}"),
@@ -547,6 +586,9 @@ pub fn import(db: &mut Connection, db_path: &Path, path: &Path, current: &str, m
         }
         Ok(())
     })?;
+    // (The file is read twice: if it changed in between, the second reading fails its own end line check
+    // or gives another SHA; the trust decision was made on the first.)
+    ensure!(checked == (signed_again, sig_again), tr!("{} changed while it was being imported", "{} ha cambiado mientras se importaba", path.display()));
     // The same key written on another computer without seeing this one: one wins (`memory::resolve_repeated_keys`).
     crate::memory::resolve_repeated_keys(db)?;
     crate::review::refresh(db)?;

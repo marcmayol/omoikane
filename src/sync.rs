@@ -912,6 +912,10 @@ pub(crate) enum Line {
     End {
         count: usize,
         sha256: String,
+        /// Since 1.21: the exporting person's signature of the count and the SHA (`backup::export_signature`),
+        /// so an import recognises its own copy. Earlier versions ignore it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        sig: String,
     },
 }
 
@@ -1690,6 +1694,10 @@ pub struct SyncSummary {
     /// the one that rules (`memory::resolve_repeated_keys`).
     #[serde(rename = "duplicate_keys")]
     pub duplicate_keys: usize,
+    /// Lines of an imported file that isn't the person's own copy that weren't applied because they would
+    /// decide where something lands here (`Applier::untrusted`). Only in `omoi import`.
+    #[serde(skip)]
+    pub untrusted: usize,
     /// Per file read in this pass (path inside the repository), how many bad lines it had.
     #[serde(skip)]
     pub bad_by_file: BTreeMap<String, usize>,
@@ -2016,6 +2024,12 @@ pub(crate) struct Applier<'a> {
     /// The opaque names of the local projects (`Cipher::folder`, with each repository key)
     /// and their key: with them the general repository's `project` line with `moved` is recognized.
     opaque: HashMap<String, String>,
+    /// An import of a file that isn't this person's own copy (`backup::import`): it decides nothing about
+    /// where things land here (see [`Applier::untrusted`]).
+    foreign: bool,
+    /// In a `foreign` import, the memories of the file whose placement here is the one it says: only
+    /// verdicts between them are applied.
+    foreign_ids: HashSet<String>,
 }
 
 impl<'a> Applier<'a> {
@@ -2026,7 +2040,35 @@ impl<'a> Applier<'a> {
         if let Some(a) = current.filter(|a| !a.is_empty() && !crate::project::is_general(a)) {
             crate::project::register(db, a)?;
         }
-        Ok(Applier { config, person, opaque: HashMap::new() })
+        Ok(Applier { config, person, opaque: HashMap::new(), foreign: false, foreign_ids: HashSet::new() })
+    }
+
+    /// For a file someone else may have written (an import that isn't the person's own copy): it may add
+    /// memories and bring up to date those already here in the same place, but never moves a local project or
+    /// memory to another space, never forgets or brings back what is here (tombstones and trash are not
+    /// applied, nor a memory forgotten here), never creates a global or pinned memory, nor a project in a
+    /// space, and its verdicts only touch its own memories. What isn't applied is counted in `untrusted`.
+    pub(crate) fn untrusted(&mut self) {
+        self.foreign = true;
+    }
+
+    /// In a `foreign` import, whether a memory line may land here as it says: the memory, if it is here
+    /// (live), in that same space (it won't be moved anyway); a new one, never global, and in a project
+    /// only if that project is already here in that space or is new and goes without one.
+    fn foreign_placement_ok(db: &Connection, id: &str, project_key: &str, space_key: &str) -> Result<bool> {
+        if hlc_local(db, id)?.is_some() {
+            return Ok(local_space(db, id)?.is_some_and(|e| e == space_key));
+        }
+        if db.query_row("SELECT EXISTS(SELECT 1 FROM forgotten WHERE id = ?1) OR EXISTS(SELECT 1 FROM tombstone WHERE id = ?1)", [id], |f| f.get::<_, bool>(0))? {
+            return Ok(false);
+        }
+        if !project_key.is_empty() {
+            return Ok(match project_space(db, project_key)? {
+                Some(here) => here == space_key,
+                None => space_key.is_empty(),
+            });
+        }
+        Ok(!space_key.is_empty())
     }
 
     /// Records the opaque names of the local projects with this repository's keys.
@@ -2137,6 +2179,12 @@ impl<'a> Applier<'a> {
                 if tombstone_hlc(db, &id)?.is_some_and(|h| not_older(&h, &hlc)) {
                     return Ok(());
                 }
+                // Someone else's file doesn't forget anything here (nor, through the next sync, on the
+                // person's other computers).
+                if self.foreign {
+                    r.untrusted += 1;
+                    return Ok(());
+                }
                 // Through a space's repository only that space's tombstones arrive (without `space_key`,
                 // from a version that doesn't send it: the repository's).
                 let space = match (space_key.is_empty(), self.config.and_then(|c| c.space.as_deref())) {
@@ -2215,6 +2263,14 @@ impl<'a> Applier<'a> {
                 let tombstone = if self.config.is_some() { tombstone_hlc_in(db, &id, &space_key)? } else { tombstone_hlc(db, &id)? };
                 if tombstone.is_some_and(|h| not_older(&h, &hlc)) {
                     return Ok(());
+                }
+                // Someone else's file: only where it lands here as it says (see `untrusted`).
+                if self.foreign {
+                    if !Self::foreign_placement_ok(db, &id, &project_key, &space_key)? {
+                        r.untrusted += 1;
+                        return Ok(());
+                    }
+                    self.foreign_ids.insert(id.clone());
                 }
                 let local = hlc_local(db, &id)?;
                 if local.as_ref().is_some_and(|h| not_older(h, &hlc)) {
@@ -2308,9 +2364,10 @@ impl<'a> Applier<'a> {
                         kind_text,
                         paths: Some(paths),
                         tags: Some(tags),
-                        pinned: Some(pinned),
-                        project_id,
-                        space_id,
+                        // Someone else's file neither pins nor moves (its placement here is already the same).
+                        pinned: (!self.foreign).then_some(pinned),
+                        project_id: if self.foreign { None } else { project_id },
+                        space_id: if self.foreign { None } else { space_id },
                         reason: Some(format!("sync: {source}")),
                         ..Default::default()
                     };
@@ -2327,7 +2384,7 @@ impl<'a> Applier<'a> {
                         content,
                         paths,
                         tags,
-                        pinned,
+                        pinned: pinned && !self.foreign,
                         source: format!("sync:{source}"),
                         provenance: None,
                         evidence: Vec::new(),
@@ -2365,6 +2422,11 @@ impl<'a> Applier<'a> {
                         None => return Ok(()),
                     },
                 };
+                // Someone else's file: only between memories it brought itself.
+                if self.foreign && !(self.foreign_ids.contains(&memory_id) && (other_id.is_empty() || self.foreign_ids.contains(&other_id))) {
+                    r.untrusted += 1;
+                    return Ok(());
+                }
                 // A verdict only touches memories of what the repository it arrives through carries.
                 if let Some(c) = self.config
                     && (!goes_to_repo(c, &first_space) || other_space.as_deref().is_some_and(|e| !goes_to_repo(c, e)))
@@ -2380,6 +2442,11 @@ impl<'a> Applier<'a> {
                 // To the trash, if it isn't live here nor already in the trash. It is stored like the local one
                 // (`Memory`, with its project and its space by key) and with its unknown fields.
                 if hlc_local(db, &id)?.is_some() {
+                    return Ok(());
+                }
+                // Someone else's trash is not this person's: restoring it would place it where the file says.
+                if self.foreign {
+                    r.untrusted += 1;
                     return Ok(());
                 }
                 let source = if memory.machine.is_empty() { format!("sync:{source}") } else { format!("sync:{}", memory.machine) };

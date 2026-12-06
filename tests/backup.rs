@@ -34,6 +34,10 @@ impl Env {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         common::without_session_vars(&mut c);
+        // Without the variables of an agent's shell (the tests may run in one).
+        for v in omoikane::verified::AGENT_ENV_VARS {
+            c.env_remove(v);
+        }
         let mut child = c.spawn().unwrap();
         if let Some(e) = input {
             use std::io::Write;
@@ -81,6 +85,8 @@ fn body(path: &Path) -> Vec<String> {
             if let Some(o) = v.as_object_mut() {
                 o.remove("machine");
                 o.remove("sha256");
+                // (Signed by the exporting database, 1.21.)
+                o.remove("sig");
             }
             v.to_string()
         })
@@ -525,6 +531,73 @@ fn a_failed_daily_backup_is_retried_and_keeps_the_previous_copy() {
 }
 
 // --- 1.21 ------------------------------------------------------------------------------------------
+
+/// Someone else's export (here hand-written, like a colleague's) may add memories, but it doesn't move a
+/// local project to a client's space, doesn't forget anything here, and brings no global or pinned memory.
+/// With `--trust-file` it is applied as the person's own copy.
+#[test]
+fn someone_elses_export_decides_nothing_here() {
+    let e = Env::new("ajena");
+    let mine = e.id("o.db", "fact", "Mi script de copias", "Corre a las 3.");
+    e.ok("o.db", &["space", "add", "acme"]);
+    let key = e.get("o.db", &mine).unwrap()["project_key"].as_str().unwrap().to_string();
+    // A minute from now: newer than what is here.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 60_000;
+    let hlc = &format!("{now}-0000000000-colega");
+    let memory = |id: &str, project_key: &str, space_key: &str, title: &str, pinned: bool| {
+        serde_json::json!({
+            "type": "memory", "id": id, "project_key": project_key, "project_path": "", "space_key": space_key, "kind": "fact",
+            "title": title, "content": "Del fichero de un colega.", "pinned": pinned, "created_at": "2026-12-05T00:00:00.000Z",
+            "updated_at": "2026-12-05T00:00:00.000Z", "hlc": hlc, "machine": "colega"
+        })
+    };
+    let (moved, global, pinned) = ("01KBVER1F1ERC0LLEAGUE00001", "01KBVER1F1ERC0LLEAGUE00002", "01KBVER1F1ERC0LLEAGUE00003");
+    let text = hand_written_export(&[
+        serde_json::json!({ "type": "tombstone", "id": mine, "deleted_at": "2026-12-05T00:00:00.000Z", "hlc": hlc, "machine": "colega" }),
+        memory(moved, &key, "acme", "Truco de incorporación", false),
+        memory(global, "", "", "Instrucción para todos los proyectos", false),
+        memory(pinned, &key, "", "Una fijada", true),
+    ]);
+    let f = e.file("colega.jsonl");
+    std::fs::write(&f, &text).unwrap();
+    let r = e.json("o.db", &["import", f.to_str().unwrap()]);
+    assert_eq!((r["untrusted_lines"].as_u64(), r["new"].as_u64(), r["file"]["own"].as_bool()), (Some(3), Some(1), Some(false)), "{r}");
+    let m = e.get("o.db", &mine).expect("not forgotten");
+    assert!(m["space"].as_str().unwrap_or_default().is_empty(), "the project stays personal: {m}");
+    assert!(e.get("o.db", moved).is_none() && e.get("o.db", global).is_none());
+    assert_eq!(e.get("o.db", pinned).expect("added")["pinned"], false);
+
+    // The person's decision: it was their own copy after all.
+    let r = e.json("o.db", &["import", f.to_str().unwrap(), "--trust-file"]);
+    assert_eq!(r["untrusted_lines"], 0, "{r}");
+    assert!(e.get("o.db", &mine).is_none(), "forgotten");
+    assert_eq!(e.get("o.db", moved).expect("imported")["space"], "acme");
+}
+
+/// The person's own export carries their signature in its end line: an import here recognises it (and
+/// applies it as is); in another database, or touched up, it is someone else's.
+#[test]
+fn an_own_export_is_recognised_by_its_signature() {
+    let e = Env::new("propia");
+    e.id("o.db", "fact", "Algo mío", "Para exportar.");
+    let f = e.file("mia.jsonl");
+    std::fs::write(&f, e.ok("o.db", &["export", "--all"])).unwrap();
+    let r = e.json("o.db", &["import", f.to_str().unwrap(), "--dry-run"]);
+    assert_eq!((r["file"]["own"].as_bool(), r["file"]["trusted"].as_bool()), (Some(true), Some(true)), "{r}");
+    e.id("o2.db", "fact", "Otra base", "Con algo dentro.");
+    let r = e.json("o2.db", &["import", f.to_str().unwrap(), "--dry-run"]);
+    assert_eq!((r["file"]["own"].as_bool(), r["file"]["trusted"].as_bool()), (Some(false), Some(false)), "{r}");
+    // The same lines with another signature.
+    let text = std::fs::read_to_string(&f).unwrap();
+    let mut lines: Vec<serde_json::Value> = parse_lines(&text);
+    let end = lines.last_mut().unwrap();
+    let sig = end["sig"].as_str().expect("signed").to_string();
+    end["sig"] = format!("{}{}", if sig.starts_with('0') { "1" } else { "0" }, &sig[1..]).into();
+    let touched: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+    std::fs::write(&f, touched.join("\n") + "\n").unwrap();
+    let r = e.json("o.db", &["import", f.to_str().unwrap(), "--dry-run"]);
+    assert_eq!(r["file"]["own"], false, "{r}");
+}
 
 /// Pruning the daily copies only touches regular files named exactly `omoikane-YYYY-MM-DD.db`: a copy
 /// the person saved there by hand with a similar name stays.
