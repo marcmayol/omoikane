@@ -1,5 +1,6 @@
 // Omoikane as a Claude Code mod. Installing the plugin is the whole setup: on the first session this
-// module downloads the `omoi` binary that matches the plugin's version (checking its SHA-256) into
+// module downloads the `omoi` binary that matches the plugin's version (checking the Ed25519 signature of
+// the Release's SHA256SUMS and the package's SHA-256 from it) into
 // ~/.omoikane/bin, then the model in the background. It serves the memory tools by running
 // `omoi tool <name>`, which answers exactly as the MCP server does, and injects the recall on
 // session start and on each prompt through `omoi recall`. `/omoikane-web` opens every memory in the browser
@@ -8,6 +9,7 @@
 import type { Register } from 'claude-code'
 
 import { register as registerNames } from './names'
+import { manualInstall, sha256File, signedChecksum } from './release'
 
 const REPO = 'marcmayol/omoikane'
 
@@ -203,11 +205,13 @@ async function prepare($: any): Promise<Ready | undefined> {
     const own = binDir + (windows ? '/omoi.exe' : '/omoi')
 
     // OMOIKANE_BIN wins; then our own copy, or an `omoi` on the PATH, if it's this version or newer
-    // (omoi updates itself once a day: an older plugin must not put the old binary back).
+    // (omoi updates itself once a day: an older plugin must not put the old binary back). The PATH one
+    // by its absolute path: a bare name may resolve to a file in the project folder on Windows.
     const chosen = (await $.env.get('OMOIKANE_BIN')) ?? undefined
     let omoi: string | undefined = chosen
     if (omoi === undefined) {
-      for (const c of [own, 'omoi']) {
+      const onPath = await findOnPath($, windows ? 'omoi.exe' : 'omoi', windows)
+      for (const c of onPath === undefined ? [own] : [own, onPath]) {
         if (notOlder(await versionOf($, c), version)) {
           omoi = c
           break
@@ -241,7 +245,7 @@ async function prepare($: any): Promise<Ready | undefined> {
     const { instructions } = JSON.parse(list.stdout)
     return { omoi, instructionsBlock: `<omoikane-instructions>\n${instructions}\n</omoikane-instructions>` }
   } catch (err) {
-    $.ui.toast(`Omoikane couldn't start: ${String((err as Error)?.message ?? err).slice(0, 200)}`, { timeoutMs: 15_000 })
+    $.ui.toast(`Omoikane couldn't start: ${String((err as Error)?.message ?? err).slice(0, 400)}`, { timeoutMs: 30_000 })
     return undefined
   }
 }
@@ -264,13 +268,58 @@ async function versionOf($: any, omoi: string): Promise<string | undefined> {
   }
 }
 
-// Downloads the release package for this machine, checks it against SHA256SUMS and unpacks it.
+// The tools this module runs, by absolute path: on Windows a bare name is looked up in the current
+// folder first (unless NoDefaultCurrentDirectoryInExePath is set), so a project shipping curl.exe or
+// cmd.exe would run in their place. Windows' own from System32; on the others, found on the PATH's
+// absolute entries.
+type Tools = { cmd: string; curl: string; powershell: string; tar: string; mkdir: string; mv: string; rm: string }
+
+async function tools($: any, windows: boolean): Promise<Tools> {
+  if (windows) {
+    const system32 = ((await $.env.get('SystemRoot')) ?? 'C:\\Windows') + '\\System32'
+    return {
+      cmd: `${system32}\\cmd.exe`,
+      curl: `${system32}\\curl.exe`,
+      powershell: `${system32}\\WindowsPowerShell\\v1.0\\powershell.exe`,
+      // Windows ships bsdtar, which unpacks zip too; Git's own tar earlier on the PATH doesn't.
+      tar: `${system32}\\tar.exe`,
+      mkdir: '', mv: '', rm: '',
+    }
+  }
+  const need = async (name: string) => {
+    const found = await findOnPath($, name, false)
+    if (found === undefined) throw new Error(`${name} isn't on the PATH; install omoi by hand with: ${manualInstall(false)}`)
+    return found
+  }
+  return { cmd: '', curl: await need('curl'), powershell: '', tar: await need('tar'), mkdir: await need('mkdir'), mv: await need('mv'), rm: await need('rm') }
+}
+
+// The absolute path of `name` in the PATH's absolute entries; `.`, empty and relative entries are
+// skipped, so a file in the current folder is never chosen.
+async function findOnPath($: any, name: string, windows: boolean): Promise<string | undefined> {
+  const path: string = (windows ? ((await $.env.get('Path')) ?? (await $.env.get('PATH'))) : await $.env.get('PATH')) ?? ''
+  for (const dir of path.split(windows ? ';' : ':')) {
+    const d = dir.trim().replace(/^"(.*)"$/, '$1')
+    const absolute = windows ? /^[A-Za-z]:[\\/]/.test(d) : d.startsWith('/')
+    if (!absolute) continue
+    const file = `${d.replace(/[\\/]+$/, '')}${windows ? '\\' : '/'}${name}`
+    try {
+      if (await $.fs.exists(file)) return file
+    } catch {
+      // Refused (a network folder): try the next one.
+    }
+  }
+  return undefined
+}
+
+// Downloads the release package for this machine, checks it against the signed SHA256SUMS and unpacks it.
 async function install($: any, version: string, windows: boolean, binDir: string): Promise<void> {
+  const t = await tools($, windows)
   let target: string
   if (windows) {
     target = 'x86_64-pc-windows-msvc'
   } else {
-    const u = await $.process.run(['uname', '-sm'])
+    const u = await $.process.run([await findOnPath($, 'uname', false) ?? '/usr/bin/uname', '-sm'])
     const [os, machine] = u.stdout.trim().split(/\s+/)
     const table: Record<string, string> = {
       'Linux x86_64': 'x86_64-unknown-linux-gnu',
@@ -286,52 +335,53 @@ async function install($: any, version: string, windows: boolean, binDir: string
   const pkg = `omoi-${target}.${windows ? 'zip' : 'tar.gz'}`
   const base = `https://github.com/${REPO}/releases/download/v${version}`
 
-  const sums: { ok: boolean; status: number; text: string } = await withTimeout($, $.http.fetch(`${base}/SHA256SUMS`), 60_000, "SHA256SUMS didn't arrive in 60 s")
-  if (!sums.ok) throw new Error(`can't download SHA256SUMS (HTTP ${sums.status})`)
-  const expected = sums.text
-    .split('\n')
-    .map((l: string) => l.trim().split(/\s+/))
-    .find((p: string[]) => p[1] === pkg)?.[0]
-  if (expected === undefined) throw new Error(`${pkg} isn't in SHA256SUMS`)
+  if (windows) await $.process.run([t.cmd, '/d', '/c', 'mkdir', binDir.replaceAll('/', '\\')])
+  else await $.process.run([t.mkdir, '-p', binDir])
 
-  if (windows) await $.process.run(['cmd', '/c', 'mkdir', binDir.replaceAll('/', '\\')])
-  else await $.process.run(['mkdir', '-p', binDir])
-  await checkSignature($, base, binDir, windows)
-  const file = `${binDir}/${pkg}`
-  await download($, `${base}/${pkg}`, file, windows)
-
-  const actual = await sha256($, file, windows)
-  if (actual !== expected.toLowerCase()) {
-    await remove($, file, windows)
-    throw new Error(`the SHA-256 of ${pkg} doesn't match; nothing was installed`)
+  // SHA256SUMS is downloaded once; that same file is the one whose signature is checked and the one the
+  // package's checksum is read from.
+  const sums = `${binDir}/SHA256SUMS`, sig = `${binDir}/SHA256SUMS.sig`
+  let expected: string
+  try {
+    await download($, t, `${base}/SHA256SUMS`, sums, windows)
+    await download($, t, `${base}/SHA256SUMS.sig`, sig, windows)
+    expected = await signedChecksum($, sums, sig, pkg, windows)
+  } finally {
+    for (const f of [sums, sig]) await remove($, t, f, windows)
   }
 
-  // Windows ships bsdtar, which unpacks zip too; Git's own tar earlier on the PATH doesn't.
-  const tar = windows ? ((await $.env.get('SystemRoot')) ?? 'C:\\Windows') + '\\System32\\tar.exe' : 'tar'
-  const unpack = await $.process.run([tar, '-xf', file, '-C', binDir])
-  await remove($, file, windows)
+  const file = `${binDir}/${pkg}`
+  await download($, t, `${base}/${pkg}`, file, windows)
+  const actual = await sha256File($, file)
+  if (actual !== expected) {
+    await remove($, t, file, windows)
+    throw new Error(`the SHA-256 of ${pkg} doesn't match the signed SHA256SUMS; nothing was installed`)
+  }
+
+  const unpack = await $.process.run([t.tar, '-xf', file, '-C', binDir])
+  await remove($, t, file, windows)
   if (unpack.exitCode !== 0) throw new Error(`can't unpack ${pkg}: ${unpack.stderr.trim()}`)
 }
 
 // Downloads `url` to `file`. On Windows, curl.exe (Schannel) gives up on networks where it can't
 // check whether GitHub's certificate was revoked, which is common behind company proxies
 // (CRYPT_E_NO_REVOCATION_CHECK): then it tries again with --ssl-revoke-best-effort, which still checks
-// but doesn't block when the check can't be done, and last with PowerShell. The SHA-256 is checked
-// afterwards either way.
+// but doesn't block when the check can't be done, and last with PowerShell. The signature and the
+// SHA-256 are checked afterwards either way.
 //
 // Every attempt has time limits: 30 s to connect, and a transfer that moves under 1 KB/s for 60 s is
 // given up (a network that hangs halfway, a proxy that never answers), all within 290 s, before the
 // process itself is stopped at 300 s. It downloads to `file.part` and renames it only when it
 // arrived whole, so a hang or a cut never leaves a half package under the real name.
-async function download($: any, url: string, file: string, windows: boolean): Promise<void> {
+async function download($: any, t: Tools, url: string, file: string, windows: boolean): Promise<void> {
   const part = `${file}.part`
   const limits = ['--connect-timeout', '30', '--speed-limit', '1024', '--speed-time', '60', '--max-time', '290']
-  const attempts: string[][] = [['curl', '-fsSL', '--retry', '2', ...limits, '-o', part, url]]
+  const attempts: string[][] = [[t.curl, '-fsSL', '--retry', '2', ...limits, '-o', part, url]]
   if (windows) {
-    attempts.push(['curl', '-fsSL', '--retry', '2', ...limits, '--ssl-revoke-best-effort', '-o', part, url])
+    attempts.push([t.curl, '-fsSL', '--retry', '2', ...limits, '--ssl-revoke-best-effort', '-o', part, url])
     const psPath = part.replaceAll('/', '\\').replaceAll("'", "''")
     attempts.push([
-      'powershell', '-NoProfile', '-NonInteractive', '-Command',
+      t.powershell, '-NoProfile', '-NonInteractive', '-Command',
       `$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -TimeoutSec 290 -Uri '${url.replaceAll("'", "''")}' -OutFile '${psPath}'`,
     ])
   }
@@ -341,8 +391,8 @@ async function download($: any, url: string, file: string, windows: boolean): Pr
       const r = await $.process.run(cmd, { timeoutMs: 300_000 })
       if (r.exitCode === 0) {
         const move = windows
-          ? await $.process.run(['cmd', '/c', 'move', '/y', part.replaceAll('/', '\\'), file.replaceAll('/', '\\')])
-          : await $.process.run(['mv', '-f', part, file])
+          ? await $.process.run([t.cmd, '/d', '/c', 'move', '/y', part.replaceAll('/', '\\'), file.replaceAll('/', '\\')])
+          : await $.process.run([t.mv, '-f', part, file])
         if (move.exitCode === 0) return
         error = `can't rename the download: ${(move.stderr || move.stdout || '').trim()}`
       } else {
@@ -352,87 +402,17 @@ async function download($: any, url: string, file: string, windows: boolean): Pr
       // Stopped at 300 s, or it couldn't run at all.
       error = String((err as Error)?.message ?? err)
     }
-    await remove($, part, windows)
+    await remove($, t, part, windows)
   }
   throw new Error(`can't download ${url.split('/').pop()}: ${error.slice(0, 300)}`)
 }
 
-// `p`, or an error if it takes longer than `ms`.
-// With the engine's clock: a hooks module has no `setTimeout`.
-async function withTimeout<T>($: any, p: Promise<T>, ms: number, message: string): Promise<T> {
-  const stop = new AbortController()
-  // When `p` wins, the wait is aborted and the limit never settles.
-  const limit = $.clock.sleep(ms, { signal: stop.signal }).then(
-    () => {
-      throw new Error(message)
-    },
-    () => new Promise<never>(() => {}),
-  ) as Promise<never>
+async function remove($: any, t: Tools, file: string, windows: boolean): Promise<void> {
   try {
-    return await Promise.race([p, limit])
-  } finally {
-    stop.abort()
-  }
-}
-
-// Omoikane's Releases key (the one `omoi upgrade` checks), as OpenSSL reads it.
-const RELEASE_KEY_PEM = '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAN58YHBFelYt4PAxtPJ+qmBYzq9702MN8Nh1KsBpqCbk=\n-----END PUBLIC KEY-----\n'
-
-// The checksum only proves the download is whole: SHA256SUMS comes from the same place. Its Ed25519
-// signature proves it is Omoikane's. The module has no Ed25519 of its own, so it uses OpenSSL 3 if the
-// system has one (on Windows, Git's); without it the checksum alone is checked, as before.
-async function checkSignature($: any, base: string, binDir: string, windows: boolean): Promise<void> {
-  const candidates = windows
-    ? ['openssl', 'C:/Program Files/Git/mingw64/bin/openssl.exe', 'C:/Program Files/Git/usr/bin/openssl.exe']
-    : ['openssl']
-  let openssl: string | undefined
-  for (const c of candidates) {
-    try {
-      const v = await $.process.run([c, 'version'])
-      if (v.exitCode === 0 && /^OpenSSL [3-9]/.test(v.stdout.trim())) {
-        openssl = c
-        break
-      }
-    } catch {
-      // Not there: try the next one.
-    }
-  }
-  if (openssl === undefined) return
-  const sums = `${binDir}/SHA256SUMS`, sig = `${binDir}/SHA256SUMS.sig`, pem = `${binDir}/omoikane-release.pem`
-  try {
-    await download($, `${base}/SHA256SUMS`, sums, windows)
-    await download($, `${base}/SHA256SUMS.sig`, sig, windows)
-    await $.fs.write(pem, RELEASE_KEY_PEM)
-    const r = await $.process.run([openssl, 'pkeyutl', '-verify', '-pubin', '-inkey', pem, '-rawin', '-in', sums, '-sigfile', sig])
-    if (r.exitCode !== 0) throw new Error("the release signature doesn't match Omoikane's key; nothing was installed")
-  } finally {
-    for (const f of [sums, sig, pem]) await remove($, f, windows)
-  }
-}
-
-async function sha256($: any, file: string, windows: boolean): Promise<string> {
-  if (windows) {
-    const r = await $.process.run(['certutil', '-hashfile', file.replaceAll('/', '\\'), 'SHA256'])
-    // The second line holds the hash (older Windows put spaces between the bytes).
-    return (r.stdout.split(/\r?\n/)[1] ?? '').replace(/\s+/g, '').toLowerCase()
-  }
-  for (const cmd of [['sha256sum', file], ['shasum', '-a', '256', file]]) {
-    try {
-      const r = await $.process.run(cmd)
-      if (r.exitCode === 0) return r.stdout.trim().split(/\s+/)[0].toLowerCase()
-    } catch {
-      // Not on this system: try the next one.
-    }
-  }
-  throw new Error('neither sha256sum nor shasum is available to check the download')
-}
-
-async function remove($: any, file: string, windows: boolean): Promise<void> {
-  try {
-    if (windows) await $.process.run(['cmd', '/c', 'del', '/q', file.replaceAll('/', '\\')])
-    else await $.process.run(['rm', '-f', file])
+    if (windows) await $.process.run([t.cmd, '/d', '/c', 'del', '/q', file.replaceAll('/', '\\')])
+    else await $.process.run([t.rm, '-f', file])
   } catch {
-    // A leftover package is harmless.
+    // A leftover file is harmless: nothing is installed from it unchecked.
   }
 }
 
