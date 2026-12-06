@@ -4,6 +4,10 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.22.0 (unreleased)
+
+- Review warns about a memory whose text is clean but whose history still holds something that looks like a secret: an earlier version, the reason of a change, or its data, review reason or evidence (`history_secret`, «Secrets in the history» in the web view). «Redact» now cleans all of those, data and evidence included. It is checked incrementally (only memories whose stamp changed since the last review), so the start of a session stays fast.
+
 ## 1.21.0 (2026-12-06)
 
 ### Security: what a security audit and a second code review found

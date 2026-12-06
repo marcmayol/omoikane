@@ -510,7 +510,7 @@ enum Commands {
         /// "It's fine as it is": stop warning about this memory (until it changes). Give its id.
         #[arg(long, value_name = "ID")]
         dismiss: Option<String>,
-        /// With --dismiss: which warning (outdated, trade_duplicate, stale_status, code_drift, broken_path, unused, too_long, secret, due, review_date).
+        /// With --dismiss: which warning (outdated, trade_duplicate, stale_status, code_drift, broken_path, unused, too_long, secret, history_secret, due, review_date).
         #[arg(long, requires = "dismiss")]
         kind: Option<String>,
         /// With --dismiss on an outdated warning: the id of the newer memory.
@@ -4681,7 +4681,7 @@ fn in_spanish(c: Command) -> Command {
         ("review", "Lo que conviene revisar: memorias que otra más nueva contradice, estados viejos, rutas rotas, sin uso y demasiado largas.", &[
             ("all", "De todos los proyectos."),
             ("dismiss", "«Está bien así»: deja de avisar de esta memoria (hasta que cambie). Su id."),
-            ("kind", "Con --dismiss: qué aviso (outdated, trade_duplicate, stale_status, code_drift, broken_path, unused, too_long, secret, due, review_date)."),
+            ("kind", "Con --dismiss: qué aviso (outdated, trade_duplicate, stale_status, code_drift, broken_path, unused, too_long, secret, history_secret, due, review_date)."),
             ("other", "Con --dismiss en un aviso outdated: el id de la memoria más nueva."),
         ]),
         ("recent", "Las últimas memorias guardadas o cambiadas.", &[

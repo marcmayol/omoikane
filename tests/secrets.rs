@@ -663,3 +663,76 @@ fn redact_cleans_a_secret_left_only_in_the_history() {
     assert_eq!((h[0].content.as_str(), h[0].reason.as_deref()), ("export GH_TOKEN=[redacted:github-token]", Some("el viejo era [redacted:github-token]")));
     assert!(memory::redact(&mut db, &m.id, None).unwrap().redacted.is_empty());
 }
+
+/// The history warnings of `review` for every memory (`history_secret`), with their detail.
+fn history_warnings(db: &rusqlite::Connection) -> Vec<omoikane::review::Notice> {
+    omoikane::review::notices(db, &omoikane::memory::Scope::All).unwrap().into_iter().filter(|a| a.kind == "history_secret").collect()
+}
+
+/// 1.22: Review warns about a memory whose text is clean but whose history still holds a secret (an
+/// earlier version and the reason of a change), without showing it; «Redact» cleans it and the warning
+/// goes away at once, although nothing the review fingerprint looks at changed.
+#[test]
+fn review_warns_about_a_secret_left_only_in_the_history() {
+    use omoikane::memory::{self, Changes, Kind, NewMemory};
+    let dir = common::TempDir::new("secretos-historial-aviso");
+    let mut db = omoikane::db::open(&dir.join("o.db")).unwrap();
+    let m = memory::save(&mut db, NewMemory { project: String::new(), kind: Some(Kind::Fact), title: "Token de CI".into(), content: "Algo.".into(), ..Default::default() }, None).unwrap();
+    let clean = memory::save(&mut db, NewMemory { project: String::new(), kind: Some(Kind::Fact), title: "Otra cosa".into(), content: "Nada.".into(), ..Default::default() }, None).unwrap();
+    memory::update(&mut db, &m.id, Changes { content: Some("Rotado, ya no vale.".into()), reason: Some("x".into()), ..Default::default() }, None).unwrap();
+    memory::update(&mut db, &clean.id, Changes { content: Some("Sigue sin nada.".into()), reason: Some("y".into()), ..Default::default() }, None).unwrap();
+    // As a copy from before redaction (or OMOIKANE_REDACT=0) left it: only in the earlier version and its reason.
+    db.execute("UPDATE memory_version SET content = ?2, reason = ?3 WHERE memory_id = ?1", rusqlite::params![m.id, format!("export GH_TOKEN={TOKEN}"), format!("el viejo era {TOKEN}")]).unwrap();
+    let all = omoikane::review::notices(&db, &memory::Scope::All).unwrap();
+    assert!(!all.iter().any(|a| a.kind == omoikane::review::SECRET), "the live text is clean: {all:?}");
+    let w = history_warnings(&db);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(w[0].memory_id, m.id);
+    assert_eq!(w[0].detail, "looks like a secret in its change reasons, earlier versions: 2 (github-token); redact it");
+    assert!(!format!("{w:?}").contains("ghp_"));
+    // The second read comes from what was checked, the same.
+    assert_eq!(history_warnings(&db).len(), 1);
+    // «Redact» cleans the history, and the warning goes.
+    let r = memory::redact(&mut db, &m.id, None).unwrap();
+    assert_eq!(r.redacted, vec!["github-token", "github-token"]);
+    assert!(history_warnings(&db).is_empty());
+    // A new version with a secret (a change with redaction off) warns again: its stamp changed.
+    memory::update(&mut db, &clean.id, Changes { content: Some("Tercera.".into()), reason: Some("z".into()), ..Default::default() }, None).unwrap();
+    let v: i64 = db.query_row("SELECT max(version) FROM memory_version WHERE memory_id = ?1", [&clean.id], |r| r.get(0)).unwrap();
+    db.execute("UPDATE memory_version SET title = ?3 WHERE memory_id = ?1 AND version = ?2", rusqlite::params![clean.id, v, format!("Otra cosa {TOKEN}")]).unwrap();
+    let w = history_warnings(&db);
+    assert_eq!(w.iter().map(|a| a.memory_id.as_str()).collect::<Vec<_>>(), vec![clean.id.as_str()], "{w:?}");
+    // «It's fine as it is» silences it, like the other warnings.
+    omoikane::review::dismiss(&db, &clean.id, "history_secret", "").unwrap();
+    assert!(history_warnings(&db).is_empty());
+}
+
+/// 1.22: the same for what `extra` keeps (its data, the reason of its review date, its evidence),
+/// which no version holds: Review warns and «Redact» cleans it, even with redaction off.
+#[test]
+fn review_warns_about_a_secret_in_the_data_and_redact_cleans_it() {
+    use omoikane::memory::{self, Kind, NewMemory};
+    let dir = common::TempDir::new("secretos-extra-aviso");
+    let mut db = omoikane::db::open(&dir.join("o.db")).unwrap();
+    let m = memory::save(&mut db, NewMemory { project: String::new(), kind: Some(Kind::Fact), title: "Base de pruebas".into(), content: "Datos de conexión.".into(), ..Default::default() }, None).unwrap();
+    // As a version before 1.21 (or a peer's sync) left it.
+    let extra = serde_json::json!({
+        "data": { "db": { "user": "app", "password": "Fake#Pass99" } },
+        "review_reason": format!("caduca el {TOKEN}"),
+        "evidence": [{ "kind": "tested", "detail": format!("curl -H 'Authorization: {TOKEN}' ok") }],
+    });
+    db.execute("UPDATE memory SET extra = ?2 WHERE id = ?1", rusqlite::params![m.id, extra.to_string()]).unwrap();
+    let w = history_warnings(&db);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(w[0].detail, "looks like a secret in its data, review reason, evidence: 3 (password, github-token); redact it");
+    assert!(!format!("{w:?}").contains("Fake#Pass99"));
+
+    let r = memory::redact(&mut db, &m.id, None).unwrap();
+    assert_eq!(r.redacted, vec!["password", "github-token", "github-token"]);
+    let stored = memory::data_of(&db, &[&m.id]).unwrap()[&m.id].clone();
+    assert_eq!(stored, serde_json::json!({ "db": { "user": "app", "password": "[redacted:password]" } }));
+    assert_eq!(r.review_reason.as_deref(), Some("caduca el [redacted:github-token]"));
+    assert_eq!(r.evidence[0].detail, "curl -H 'Authorization: [redacted:github-token]' ok");
+    assert!(history_warnings(&db).is_empty());
+    assert!(memory::redact(&mut db, &m.id, None).unwrap().redacted.is_empty());
+}

@@ -173,7 +173,7 @@ A memory based only on `inferred` ranks a little lower in search (×0.85) and co
 
 ## It doesn't keep secrets
 
-If a token, a private key or a password slips into a memory, it becomes `[redacted:<type>]` before it is saved, and the reply tells the agent. What was saved before shows in Review with a button to redact it, history included, and none of it leaves the computer when syncing. `OMOIKANE_REDACT=0` turns redaction off; `omoi doctor` says so while it is off.
+If a token, a private key or a password slips into a memory, it becomes `[redacted:<type>]` before it is saved, and the reply tells the agent. What was saved before shows in Review with a button to redact it, history included, and none of it leaves the computer when syncing. Since 1.22.0 Review also warns when the text is clean but the secret is still in an earlier version, the reason of a change, or the memory's data or evidence («Secrets in the history»); the same button cleans all of it. `OMOIKANE_REDACT=0` turns redaction off; `omoi doctor` says so while it is off.
 
 ## History with reasons
 
