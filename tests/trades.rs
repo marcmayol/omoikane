@@ -12,11 +12,13 @@ use std::process::{Command, Output, Stdio};
 
 struct Harness {
     dir: common::TempDir,
+    /// With the embedding model (see [`Harness::with_model`]).
+    model: std::cell::Cell<bool>,
 }
 
 impl Harness {
     fn new(name: &str) -> Harness {
-        let p = Harness { dir: common::TempDir::new(name) };
+        let p = Harness { dir: common::TempDir::new(name), model: std::cell::Cell::new(false) };
         std::fs::create_dir_all(p.home()).unwrap();
         p
     }
@@ -51,11 +53,29 @@ impl Harness {
             .env("OMOIKANE_HOME", self.dir.join("home-omoikane"))
             .env("OMOIKANE_AUTO_UPDATE", "0")
             .env("OMOIKANE_SYNC_AUTO", "0")
-            .env("OMOIKANE_NO_MODEL", "1")
             .env("USERPROFILE", &home)
             .env("HOME", &home)
             .env_remove("OMOIKANE_LANG");
+        if !self.model.get() {
+            c.env("OMOIKANE_NO_MODEL", "1");
+        }
         c
+    }
+
+    /// Installs the int8 embedding model (read from where `tests/mcp.rs` finds it), so the duplicate check
+    /// runs. False if it isn't on this machine.
+    fn with_model(&self) -> bool {
+        let Some(int8) = std::env::var_os("OMOI_MODELO_INT8")
+            .map(PathBuf::from)
+            .or_else(|| std::env::home_dir().map(|h| h.join(".omoikane/models/potion-multilingual-128M-int8")))
+            .filter(|d| d.join("model.safetensors").exists())
+        else {
+            return false;
+        };
+        self.model.set(true);
+        let o = self.command(&self.home()).args(["model", "install", "--from"]).arg(int8).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        true
     }
 
     fn omoi(&self, cwd: &Path, args: &[&str], input: &str) -> Output {
@@ -548,4 +568,208 @@ fn a_clients_memory_is_not_absorbed_into_a_trade_one() {
     // Into one from the same client, it is.
     let b = p.tool_ok(&app, "remember", json!({ "title": "El emulador de acme-app necesita la API 35", "content": "Con la 34 no arranca.", "kind": "fact" }))["id"].as_str().unwrap().to_string();
     p.tool_ok(&app, "update", json!({ "id": b, "content": "Con la 34 no arranca y taskkill lo cuelga.", "absorb": [a] }));
+}
+
+/// 1.21: an agent in a client's project can't make one of its memories global with `update`
+/// (project ""): the memory would keep its id, its history and its verdicts, and every other client would
+/// read the client's earlier text with `history`. The person can, from the home folder: then its history
+/// stays on this machine and is shown only from there, and promoting it to a trade later creates a new
+/// memory instead of carrying that history.
+#[test]
+fn a_clients_memory_is_not_made_global_with_its_history() {
+    let p = Harness::new("oficios-global");
+    let (app, beta) = two_clients(&p);
+    let home = p.home();
+    let id = p.tool_ok(&app, "remember", json!({ "title": "ACME payments note", "content": "ACME internal: gateway merchant id ACME-9904.", "kind": "fact" }))["id"].as_str().unwrap().to_string();
+    let (r, error) = p.tool(&app, "update", json!({ "id": id, "project": "", "title": "Payments key rotation", "content": "Rotate the gateway keys on Mondays.", "reason": "generic" }));
+    assert!(error && r.to_string().contains("client"), "{r}");
+    assert!(p.tool(&beta, "history", json!({ "id": id })).1, "still acme's");
+    let o = p.tool_ok(&app, "get", json!({ "id": id }));
+    assert!(o["title"] == "ACME payments note" && o["project"].as_str().unwrap().ends_with("acme-app"), "{o}");
+    // In a space (not only in a project of one), the same.
+    let s = p.tool_ok(&app, "remember", json!({ "title": "ACME VPN", "content": "ACME uses WireGuard.", "kind": "fact", "space": true }))["id"].as_str().unwrap().to_string();
+    assert!(p.tool(&app, "update", json!({ "id": s, "project": "" })).1);
+    // Promoting it to a trade (also with project "") is still a new memory.
+    let r = p.tool_ok(&app, "update", json!({ "id": id, "project": "", "trade": "android", "title": "Rotate gateway keys", "content": "Rotate the gateway keys on Mondays." }));
+    assert!(r["promoted_from"] == id.as_str() && r["id"] != id.as_str(), "{r}");
+    // The person, from the home folder: moved, and its history isn't shown to a client nor used by a promotion.
+    let r = p.tool_ok(&home, "update", json!({ "id": id, "project": "", "title": "Payments key rotation", "content": "Rotate the gateway keys on Mondays.", "reason": "generic" }));
+    assert_eq!(r["global"], true, "{r}");
+    assert_eq!(p.tool_ok(&beta, "history", json!({ "id": id })), json!([]));
+    assert_eq!(p.tool_ok(&home, "history", json!({ "id": id })).as_array().unwrap().len(), 1);
+    let r = p.tool_ok(&app, "update", json!({ "id": id, "trade": "android", "title": "Rotate the gateway keys weekly" }));
+    let new_id = r["id"].as_str().unwrap();
+    assert!(new_id != id && r["promoted_from"] == id.as_str(), "{r}");
+    assert_eq!(p.tool_ok(&beta, "history", json!({ "id": new_id })), json!([]));
+}
+
+/// 1.21: the `reason` of an update stays in the history of a trade memory, which every client of the
+/// trade reads: it goes through the leak check like the text. Also the reason of a verdict on a trade memory.
+#[test]
+fn the_reason_of_a_trade_update_goes_through_leak_check() {
+    let p = Harness::new("oficios-razon");
+    let (app, beta) = two_clients(&p);
+    let t = p.tool_ok(&app, "remember", json!({ "title": "El emulador se cuelga con taskkill", "content": "Cerrarlo con adb emu kill.", "kind": "gotcha", "trade": "android" }))["id"].as_str().unwrap().to_string();
+    let r = p.tool_ok(&app, "update", json!({ "id": t, "append": " Parar también el antivirus.", "reason": "Lo vimos en acme-app con el CI de Acme" }));
+    assert_eq!(r["updated"], false, "{r}");
+    assert!(r["trade_leaks"].as_array().unwrap().iter().any(|f| f["field"] == "reason"), "{r}");
+    let h = p.tool_ok(&beta, "history", json!({ "id": t }));
+    assert!(!h.to_string().to_lowercase().contains("acme"), "{h}");
+    // Without naming the client, it goes in.
+    p.tool_ok(&app, "update", json!({ "id": t, "append": " Parar también el antivirus.", "reason": "probado" }));
+    // A verdict from a client's memory on the trade one, with a reason naming the client: also refused.
+    let a = p.tool_ok(&app, "remember", json!({ "title": "En acme-app el AVD se cierra con su botón", "content": "Así lo pide Acme.", "kind": "gotcha" }))["id"].as_str().unwrap().to_string();
+    let r = p.tool_ok(&app, "update", json!({ "id": a, "contradicts": [t], "reason": "En acme-app no vale" }));
+    assert_eq!(r["updated"], false, "{r}");
+    assert_eq!(verdicts(&p, &t), 0);
+}
+
+/// 1.21: an unknown space named from a client's project doesn't list the other clients' spaces, and one of
+/// another client gets the same answer as one that doesn't exist. From the home folder, all are listed.
+#[test]
+fn an_unknown_space_does_not_list_the_others() {
+    let p = Harness::new("oficios-espacios");
+    let (app, _beta) = two_clients(&p);
+    let (missing, error) = p.tool(&app, "search", json!({ "query": "x", "space": "nonexistent-zz" }));
+    assert!(error && !missing.to_string().contains("beta") && missing.to_string().contains("acme"), "{missing}");
+    let (other, error) = p.tool(&app, "recent", json!({ "space": "beta" }));
+    assert!(error, "{other}");
+    assert_eq!(other.to_string().replace("beta", "nonexistent-zz"), missing.to_string());
+    let (r, error) = p.tool(&app, "remember", json!({ "title": "x", "content": "y", "kind": "fact", "space": "nonexistent-zz" }));
+    assert!(error && !r.to_string().contains("beta"), "{r}");
+    let (all, error) = p.tool(&p.home(), "search", json!({ "query": "x", "space": "nonexistent-zz" }));
+    assert!(error && all.to_string().contains("beta") && all.to_string().contains("acme"), "{all}");
+}
+
+/// 1.21: asking by id from a client's project, another client's memory (by its full id or by its start)
+/// gets the same answer as an id that doesn't exist, and a start shared with another client's memory
+/// still resolves to the visible one.
+#[test]
+fn ids_of_another_space_answer_like_missing_ones() {
+    let p = Harness::new("oficios-ids");
+    let (app, beta) = two_clients(&p);
+    let b = p.tool_ok(&beta, "remember", json!({ "title": "Beta roadmap", "content": "Merger planned for March.", "kind": "fact" }))["id"].as_str().unwrap().to_string();
+    let a = p.tool_ok(&app, "remember", json!({ "title": "Acme roadmap", "content": "Nothing planned.", "kind": "fact" }))["id"].as_str().unwrap().to_string();
+    let answer = |id: &str| -> String {
+        let (r, error) = p.tool(&app, "get", json!({ "id": id }));
+        assert!(error, "{id}: {r}");
+        r.to_string().replace(id, "<ID>")
+    };
+    let missing = answer("ZZZZZZZZZZZZZZZZZZZZZZZZZZ");
+    assert_eq!(answer(&b), missing);
+    assert_eq!(answer(&b[..20]), missing);
+    assert!(missing.contains("not in this scope"), "{missing}");
+    // The common start of both (the same millisecond, or nearly): only acme's is visible from acme.
+    let common: usize = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
+    if common >= 4 {
+        let r = p.tool_ok(&app, "get", json!({ "id": &a[..common] }));
+        assert_eq!(r["id"], a.as_str(), "{r}");
+    }
+    assert!(p.tool(&app, "history", json!({ "id": b })).1);
+    assert!(p.tool(&app, "forget", json!({ "id": b })).1);
+    assert!(p.tool(&p.home(), "get", json!({ "id": &b[..20] })).0["id"] == b.as_str());
+}
+
+/// 1.21: the skills of a repository say nothing of a memory the session doesn't see: a SKILL.md whose
+/// header points to another client's memory (or to the start of an id) is an orphan, without its title, and
+/// `refresh` doesn't write that memory into the repository.
+#[test]
+fn a_skill_header_does_not_reach_another_space() {
+    let p = Harness::new("oficios-skill");
+    let (app, beta) = two_clients(&p);
+    let b = p.tool_ok(&beta, "remember", json!({ "title": "Beta release steps", "content": "1. Tag.\n2. Push to beta-prod.", "kind": "procedure" }))["id"].as_str().unwrap().to_string();
+    let written = p.tool_ok(&beta, "skill", json!({ "id": b, "to": "claude" }));
+    let rel = written[0]["path"].as_str().unwrap().to_string();
+    let text = std::fs::read_to_string(beta.join(&rel)).unwrap();
+    // The beta memory changes after (so it would be `outdated`), and the file is planted in acme's repository.
+    p.tool_ok(&beta, "update", json!({ "id": b, "append": "\n3. BETA-ONLY: tell Gamma Corp." }));
+    let planted = app.join(".claude/skills/helper/SKILL.md");
+    std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+    std::fs::write(&planted, &text).unwrap();
+    let list = p.tool_ok(&app, "skill", json!({}));
+    assert_eq!(list[0]["state"], "orphan", "{list}");
+    assert!(!list.to_string().contains("Beta release"), "{list}");
+    let r = p.tool_ok(&app, "skill", json!({ "refresh": true }));
+    assert_eq!(r, json!([]));
+    assert_eq!(std::fs::read_to_string(&planted).unwrap(), text);
+    // The start of an id isn't accepted from a header either (even of one of its own).
+    std::fs::remove_file(&planted).unwrap();
+    let a = p.tool_ok(&app, "remember", json!({ "title": "Acme release steps", "content": "1. Tag.", "kind": "procedure" }))["id"].as_str().unwrap().to_string();
+    let w = p.tool_ok(&app, "skill", json!({ "id": a, "to": "claude" }));
+    let own_path = app.join(w[0]["path"].as_str().unwrap());
+    let t = std::fs::read_to_string(&own_path).unwrap().replace(&a, &a[..12]);
+    std::fs::write(&own_path, t).unwrap();
+    let own = p.tool_ok(&app, "skill", json!({}));
+    assert!(own.as_array().unwrap().iter().all(|s| s["state"] == "orphan" && s["title"].is_null()), "{own}");
+    // From beta, its own skill is still seen.
+    assert_eq!(p.tool_ok(&beta, "skill", json!({}))[0]["title"], "Beta release steps");
+}
+
+/// 1.21: a skills folder that is a link (a symbolic link or a junction) committed or planted in the
+/// repository is not followed: writing a skill there would put the file outside the repository.
+#[test]
+fn skills_are_not_written_through_a_link() {
+    let p = Harness::new("oficios-skill-enlace");
+    let (app, _beta) = two_clients(&p);
+    let outside = p.dir.join("fuera");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(app.join(".claude")).unwrap();
+    let link = app.join(".claude").join("skills");
+    #[cfg(windows)]
+    let made = Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&outside).output().is_ok_and(|o| o.status.success());
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(&outside, &link).is_ok();
+    if !made {
+        eprintln!("SKIPPED: could not create a link");
+        return;
+    }
+    let a = p.tool_ok(&app, "remember", json!({ "title": "Acme release steps", "content": "1. Tag.", "kind": "procedure" }))["id"].as_str().unwrap().to_string();
+    let (r, error) = p.tool(&app, "skill", json!({ "id": a, "to": "claude" }));
+    assert!(error && r.to_string().contains("link"), "{r}");
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing written outside");
+    // A skill already outside (reached through the link) is neither listed nor refreshed.
+    std::fs::create_dir_all(outside.join("x")).unwrap();
+    let r = p.tool_ok(&app, "skill", json!({ "id": a, "to": "agents" }));
+    let text = std::fs::read_to_string(app.join(r[0]["path"].as_str().unwrap())).unwrap();
+    std::fs::write(outside.join("x").join("SKILL.md"), &text).unwrap();
+    p.tool_ok(&app, "update", json!({ "id": a, "append": "\n2. Push." }));
+    let list = p.tool_ok(&app, "skill", json!({}));
+    assert!(list.as_array().unwrap().iter().all(|s| !s["path"].as_str().unwrap().starts_with(".claude")), "{list}");
+    p.tool_ok(&app, "skill", json!({ "refresh": true }));
+    assert_eq!(std::fs::read_to_string(outside.join("x").join("SKILL.md")).unwrap(), text);
+    // The junction itself, not what it points to.
+    #[cfg(windows)]
+    let _ = std::fs::remove_dir(&link);
+}
+
+/// 1.21: `remember` with `project` pointing to another space's folder is refused before the duplicate
+/// check, which would otherwise answer with that space's memory (id, title and text). Needs the model.
+#[test]
+fn the_duplicate_check_does_not_look_into_another_space() {
+    let p = Harness::new("oficios-duplicado");
+    let (app, beta) = two_clients(&p);
+    if !p.with_model() {
+        eprintln!("SKIPPED: the int8 model is not there");
+        return;
+    }
+    p.tool_ok(&beta, "remember", json!({ "title": "Beta roadmap", "content": "BETA-ONLY: merger with Gamma Corp planned for March.", "kind": "fact" }));
+    let (r, error) = p.tool(&app, "remember", json!({ "title": "Beta roadmap", "content": "BETA-ONLY: merger with Gamma Corp planned for March.", "kind": "fact", "project": beta.to_str().unwrap() }));
+    assert!(error && !r.to_string().contains("Gamma") && r.to_string().contains("another space"), "{r}");
+}
+
+/// 1.21: what `remember` writes after saving the memory (here, a verdict) can fail; the memory is already
+/// saved, so the agent is told so, with its id, instead of a bare error that invites saving it again.
+#[test]
+fn a_partial_remember_says_the_memory_was_saved() {
+    let p = Harness::new("oficios-parcial");
+    let (app, _beta) = two_clients(&p);
+    let old = p.tool_ok(&app, "remember", json!({ "title": "El puerto es 8080", "content": "En local.", "kind": "fact" }))["id"].as_str().unwrap().to_string();
+    rusqlite::Connection::open(p.dir.join("o.db"))
+        .unwrap()
+        .execute_batch("CREATE TRIGGER test_no_verdicts BEFORE INSERT ON verdict BEGIN SELECT RAISE(ABORT, 'test: no verdicts'); END;")
+        .unwrap();
+    let r = p.tool_ok(&app, "remember", json!({ "title": "El puerto es 9090", "content": "En local, desde hoy.", "kind": "fact", "supersedes": [old] }));
+    assert!(r["saved"] == true && r["partial"] == true && r["not_saved"].as_str().unwrap().contains("no verdicts"), "{r}");
+    let id = r["id"].as_str().unwrap();
+    assert_eq!(p.tool_ok(&app, "get", json!({ "id": id }))["title"], "El puerto es 9090");
 }

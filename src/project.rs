@@ -1135,6 +1135,25 @@ pub fn find_space(db: &Connection, text: &str) -> Result<i64> {
     })
 }
 
+/// [`find_space`] for someone who only sees `base` (an agent's session): a space it can't see is
+/// answered like one that doesn't exist, and the error lists only those it sees (from a project, its
+/// own; from a general folder, all). So a session in one client's project doesn't learn the others'.
+pub fn find_space_in(db: &Connection, text: &str, base: &crate::memory::Scope) -> Result<i64> {
+    if matches!(base, crate::memory::Scope::All) {
+        return find_space(db, text);
+    }
+    let t = text.trim();
+    let found = find_space(db, t).ok().filter(|id| base.allows(&crate::memory::Scope::Space(Some(*id))));
+    found.ok_or_else(|| {
+        let own = space_key(db, base.space()).unwrap_or_default();
+        anyhow::anyhow!(tr!(
+            "no space «{t}» here (from this project: {}); create it with `omoi space add {t}`",
+            "no hay ningún espacio «{t}» aquí (desde este proyecto: {}); créalo con `omoi space add {t}`",
+            if own.is_empty() { "-".to_string() } else { own }
+        ))
+    })
+}
+
 /// The key of a space by its id (empty if there is none).
 pub fn space_key(db: &Connection, id: Option<i64>) -> Result<String> {
     let Some(id) = id else { return Ok(String::new()) };

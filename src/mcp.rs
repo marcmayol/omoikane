@@ -447,7 +447,7 @@ fn limit_of(n: Option<usize>) -> usize {
 fn requested_scope(db: &Connection, session_project: &str, project: Option<&str>, space: Option<&str>, all: bool) -> Result<Scope> {
     let base = Scope::from_project(db, session_project)?;
     let requested = if let Some(s) = space.map(str::trim).filter(|s| !s.is_empty()) {
-        Scope::Space(Some(project::find_space(db, s)?))
+        Scope::Space(Some(project::find_space_in(db, s, &base)?))
     } else if let Some(p) = project.map(str::trim).filter(|p| !p.is_empty()) {
         let id = project::find_in(db, p, &base)?;
         Scope::Project { id, space: project::space_of(db, id)? }
@@ -473,32 +473,52 @@ fn outside_space(base: &Scope, requested: &Scope) -> Result<()> {
 /// it can't be seen from the session: from a project, only those of its space (or, with no space, those
 /// with none) and the global ones; from a general folder, all of them. So `get`, `history`, `update` and
 /// `forget` don't leak anything of another client even if the agent has its id.
+///
+/// The start of an id is resolved only among the memories the session sees, and one that doesn't exist
+/// and one of another space get the same error: otherwise the answer (unique, ambiguous, «another space»)
+/// would tell which ids exist in other clients' spaces.
 fn id_in_scope(db: &Connection, session_project: &str, id: &str, trash: bool) -> Result<String> {
-    let id = if trash {
-        let requested = id.trim().to_uppercase();
-        let mut q = db.prepare("SELECT id FROM forgotten WHERE id >= ?1 AND id < ?1 || '~' ORDER BY id LIMIT 2")?;
-        let ids: Vec<String> = q.query_map([&requested], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
-        // Without exactly one match, `memory::restore` will say so.
-        match <[String; 1]>::try_from(ids) {
-            Ok([single]) => single,
-            Err(_) => return Ok(requested),
-        }
-    } else {
-        memory::resolve_id(db, id)?
-    };
     let base = Scope::from_project(db, session_project)?;
-    if trash {
-        // In the trash there are no trades to check: only its space.
-        let own = project::space_key(db, base.space())?;
-        return match memory::memory_placement(db, &id)? {
-            Some((global, space)) if !matches!(base, Scope::All) && !global && space != own => anyhow::bail!(
-                "that memory is not in this scope: it belongs to another space, and from this project you only reach its own space and the global memories; open the session in that project, or in the home folder"
-            ),
-            _ => Ok(id),
-        };
+    if !trash && matches!(base, Scope::All) {
+        return memory::resolve_id(db, id);
     }
-    memory::in_scope(db, &base, &id)?;
-    Ok(id)
+    let requested = id.trim().to_uppercase();
+    anyhow::ensure!(requested.len() >= 4, crate::tr!("id too short: «{requested}»", "id demasiado corto: «{requested}»"));
+    anyhow::ensure!(requested.chars().all(|c| c.is_ascii_alphanumeric()), crate::tr!("invalid id: «{requested}»", "id no válido: «{requested}»"));
+    // In the trash there are no trades to check: only its space.
+    let own = project::space_key(db, base.space())?;
+    let visible = |id: &str| -> Result<bool> {
+        if !trash {
+            return Ok(memory::in_scope(db, &base, id).is_ok());
+        }
+        Ok(match memory::memory_placement(db, id)? {
+            Some((global, space)) => matches!(base, Scope::All) || global || space == own,
+            None => false,
+        })
+    };
+    let table = if trash { "forgotten" } else { "memory" };
+    let mut q = db.prepare(&format!("SELECT id FROM {table} WHERE id >= ?1 AND id < ?1 || '~' ORDER BY id"))?;
+    let mut found: Vec<String> = Vec::new();
+    for candidate in q.query_map([&requested], |row| row.get::<_, String>(0))? {
+        let candidate = candidate?;
+        if visible(&candidate)? {
+            found.push(candidate);
+            if found.len() == 2 {
+                break;
+            }
+        }
+    }
+    match <[String; 1]>::try_from(found) {
+        Ok([single]) => Ok(single),
+        Err(v) if v.is_empty() => anyhow::bail!(crate::tr!(
+            "no memory with that id here: it doesn't exist, or it is not in this scope (from this project you only reach its own space, the global memories and those of its trades); open the session in that project, or in the home folder",
+            "no hay ninguna memoria con ese id aquí: no existe, o no es de este ámbito (desde este proyecto solo se llega a su espacio, a las globales y a las de sus oficios); abre la sesión en ese proyecto, o en tu carpeta de usuario"
+        )),
+        Err(_) => anyhow::bail!(crate::tr!(
+            "several memories here start with that: type more characters of the id",
+            "hay varias memorias de aquí que empiezan así: escribe más caracteres del id"
+        )),
+    }
 }
 
 /// The trades `remember` or `update` ask for: those in `trade` and those in the `trade:` tags the
@@ -530,7 +550,7 @@ fn requested_space(db: &Connection, session_project: &str, p: Option<SpaceParam>
             anyhow::anyhow!("this project is not in a space: give the space's name, or put the project in one with `omoi space assign <space>`")
         })?,
         Some(SpaceParam::Name(n)) if n.trim().is_empty() => return Ok(None),
-        Some(SpaceParam::Name(n)) => project::find_space(db, &n)?,
+        Some(SpaceParam::Name(n)) => project::find_space_in(db, &n, &base)?,
     };
     outside_space(&base, &Scope::Space(Some(id)))?;
     Ok(Some(id))
@@ -618,6 +638,11 @@ impl Server {
                     Some(d) => (project::of_given_folder(std::path::Path::new(d))?, p.paths.unwrap_or_default()),
                     None => project::for_saving(session_project, &p.paths.unwrap_or_default(), &format!("{} {}", p.title, p.content)),
                 };
+                // Before the duplicate check: that one searches where the memory would go, and its answer
+                // (an existing memory's id, title and text) must not come from another space.
+                if space_id.is_none() && !project.is_empty() {
+                    outside_space(&Scope::from_project(db, session_project)?, &Scope::from_project(db, &project)?)?;
+                }
                 let search_in = if !project.is_empty() && project::is_general(session_project) { session_project.to_string() } else { project.clone() };
                 let key = p.key.as_deref().map(str::trim).filter(|k| !k.is_empty()).map(str::to_string);
                 // With data and no text, the memory is mostly its data: its content is the title.
@@ -640,9 +665,6 @@ impl Server {
                         "similarity": (sim * 1000.0).round() / 1000.0,
                         "hint": "A very similar memory exists. Update it with `update` (give a reason), or call `remember` again with force=true if it is a different memory.",
                     }));
-                }
-                if space_id.is_none() && !project.is_empty() {
-                    outside_space(&Scope::from_project(db, session_project)?, &Scope::from_project(db, &project)?)?;
                 }
                 // The memories it judges (`supersedes`, `contradicts`), checked BEFORE saving anything,
                 // as in `update`: each one can be seen from here and can go together with where the new one
@@ -694,39 +716,55 @@ impl Server {
                 if let Some(d) = &data {
                     anyhow::ensure!(serde_json::to_string(d)?.len() <= memory::DATA_MAX, "data over {} bytes", memory::DATA_MAX);
                 }
+                // With a key the data goes in the save's transaction; without one, right after it.
+                let (data, data_without_key) = if key.is_some() { (data, None) } else { (None, data) };
                 let before = crate::review::before(db)?;
                 // With a key: the one with that key in this scope, created or updated in the same transaction
                 // (with its data, if given).
-                let (mut m, by_key, hidden) = match &key {
+                let (mut m, by_key, mut hidden) = match &key {
                     Some(k) => {
                         let r = memory::save_by_key(db, k, new, data, model)?;
                         (r.memory, Some((r.created, r.similar_keys)), r.redacted)
                     }
-                    None => {
-                        let m = memory::save(db, new, model)?;
-                        let hidden = match data {
-                            Some(d) => memory::set_data(db, &m.id, Some(d))?,
-                            None => Vec::new(),
-                        };
-                        (m, None, hidden)
+                    None => (memory::save(db, new, model)?, None, Vec::new()),
+                };
+                // Once the memory is saved, what comes with it is written in its own steps (each in its
+                // transaction). If one fails, the agent is told the memory exists, with its id and what is
+                // missing, so it completes it with `update` instead of calling `remember` again and
+                // saving it twice.
+                let rest = (|| -> Result<usize> {
+                    if let Some(d) = data_without_key {
+                        hidden = memory::set_data(db, &m.id, Some(d))?;
+                    }
+                    // With a key it may have updated one that already existed: the evidence is added to it.
+                    if !evidence.is_empty() && memory::add_evidence(db, &m.id, &evidence)? {
+                        m = memory::get(db, &m.id)?;
+                    }
+                    if let Some(x) = &review_reason
+                        && memory::set_review_reason(db, &m.id, x)?
+                    {
+                        m = memory::get(db, &m.id)?;
+                    }
+                    if let Some(v) = &valid
+                        && memory::set_validity(db, &m.id, Some(v.from.as_deref().unwrap_or("")), Some(v.until.as_deref().unwrap_or("")))?.1
+                    {
+                        m = memory::get(db, &m.id)?;
+                    }
+                    // The reason for a verdict given when saving is the new memory itself: its title.
+                    judge(db, &m.id, Some(supersedes), Some(contradicts), None, &m.title, &source)
+                })();
+                let judged = match rest {
+                    Ok(n) => n,
+                    Err(e) => {
+                        return Ok(serde_json::json!({
+                            "saved": true,
+                            "partial": true,
+                            "id": m.id,
+                            "not_saved": format!("{e:#}"),
+                            "hint": "The memory was saved, but not everything that came with it (see not_saved: its data, evidence, review reason, validity or verdicts). Don't call remember again (it would save it twice): complete it with `update` on this id.",
+                        }));
                     }
                 };
-                // The reason for a verdict given when saving is the new memory itself: its title.
-                // With a key it may have updated one that already existed: it is added to it.
-                if !evidence.is_empty() && memory::add_evidence(db, &m.id, &evidence)? {
-                    m = memory::get(db, &m.id)?;
-                }
-                if let Some(x) = &review_reason
-                    && memory::set_review_reason(db, &m.id, x)?
-                {
-                    m = memory::get(db, &m.id)?;
-                }
-                if let Some(v) = &valid
-                    && memory::set_validity(db, &m.id, Some(v.from.as_deref().unwrap_or("")), Some(v.until.as_deref().unwrap_or("")))?.1
-                {
-                    m = memory::get(db, &m.id)?;
-                }
-                let judged = judge(db, &m.id, Some(supersedes), Some(contradicts), None, &m.title, &source)?;
                 let place = if is_trade {
                     format!("(trade {}{})", trades.join(", "), audience.as_deref().map(|x| format!(", {x} projects only")).unwrap_or_default())
                 } else if m.space_only() {
@@ -859,11 +897,19 @@ impl Server {
                 let review_reason = review_reason_for(new_date, p.review_reason.as_deref())?.or_else(|| p.review_reason.as_deref().and_then(memory::clean_review_reason));
                 // Checked before changing anything.
                 crate::validity::changed(current.valid.as_ref(), p.valid_from.as_deref(), p.valid_until.as_deref())?;
-                // In a trade memory (or one that will be), the reason goes through the leak check like the text.
-                if let Some(x) = &review_reason
-                    && (!crate::trades::from_tags(&current.tags).is_empty() || p.trade.as_deref().is_some_and(|t| !t.trim().is_empty()))
-                {
-                    let leaks = crate::trades::blocking_leaks(crate::trades::leaks_in(db, &crate::trades::leak_fields(&[("review_reason", x)], &[], None, None))?, p.allow_leaks.unwrap_or(false));
+                // In a trade memory (or one that will be), the review reason and the reason (kept in its history,
+                // and in the verdicts it carries) go through the leak check like the text: every client of the
+                // trade reads them. Also when one of the memories it judges is a trade memory.
+                let judges_trade = [&p.supersedes, &p.contradicts, &p.compatible].into_iter().flatten().flatten().any(|other| {
+                    id_in_scope(db, session_project, other, false).and_then(|o| memory::get(db, &o)).is_ok_and(|o| !crate::trades::from_tags(&o.tags).is_empty())
+                });
+                let touches_trade = judges_trade || !crate::trades::from_tags(&current.tags).is_empty() || p.trade.as_deref().is_some_and(|t| !t.trim().is_empty());
+                let reason_text = p.reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
+                if touches_trade && (review_reason.is_some() || reason_text.is_some()) {
+                    let mut fields: Vec<(&'static str, &str)> = Vec::new();
+                    fields.extend(review_reason.as_deref().map(|x| ("review_reason", x)));
+                    fields.extend(reason_text.map(|x| ("reason", x)));
+                    let leaks = crate::trades::blocking_leaks(crate::trades::leaks_in(db, &crate::trades::leak_fields(&fields, &[], None, None))?, p.allow_leaks.unwrap_or(false));
                     if !leaks.is_empty() {
                         return Ok(serde_json::json!({ "updated": false, "trade_leaks": leaks, "hint": crate::trades::LEAKS_NOTICE }));
                     }
@@ -897,6 +943,13 @@ impl Server {
                     Ok(plan) => plan,
                     Err(leaks) => return Ok(serde_json::json!({ "updated": false, "trade_leaks": leaks, "hint": crate::trades::LEAKS_NOTICE })),
                 };
+                // A client's memory made global from an agent's session would keep its id, its history and its
+                // verdicts (client text) where every client reads them. Promoting it to a trade creates a new
+                // memory instead (`create_new`); a plain move is left to the person, from the home folder.
+                anyhow::ensure!(
+                    matches!(base, Scope::All) || current.space.is_empty() || plan.create_new || !(c.project.as_deref() == Some("") && c.space_id.is_none()),
+                    "that memory is a client's (it is in a space): making it global would take its history to every client. Save what holds for everyone as a new memory with `remember` (global=true, written without client details), or make it a trade memory with `trade` (that also creates a new one); moving it as it is can only be done from the home folder"
+                );
                 c.tags = plan.tags.clone();
                 let absorb = p.absorb.filter(|ids| !ids.is_empty());
                 // Absorbing takes the history, tags and paths of the absorbed ones: a client's things

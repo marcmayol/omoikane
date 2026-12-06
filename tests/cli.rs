@@ -569,7 +569,8 @@ fn tools_without_mcp() {
 
     let o = e.omoi_with(&["tool", "get"], Some(r#"{"id":"ZZZZZZ"}"#), &[]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stdout).contains("ZZZZZZ"));
+    // 1.21: from a project the error doesn't echo the id (it would be the same for another space's).
+    assert!(String::from_utf8_lossy(&o.stdout).contains("no memory with that id"));
 }
 
 /// `omoi import` with an engram export: kinds, personal scope → global, deleted ones left out,
