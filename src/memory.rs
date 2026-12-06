@@ -2176,11 +2176,37 @@ pub fn add_evidence(db: &mut Connection, id: &str, new_ones: &[crate::evidence::
 
 /// The texts of a JSON without whatever looks like a secret.
 fn redact_json(v: serde_json::Value, redacted_kinds: &mut Vec<&'static str>) -> serde_json::Value {
+    redact_json_under(v, None, redacted_kinds)
+}
+
+/// [`redact_json`] knowing the key the value is under (`None` at the top): `{"password": "Fake#Pass99"}`
+/// has the word that makes it a password in the key, not in the text (`secrets::redact_keyed`). An
+/// array's items keep their key: `{"tokens": […]}` no, `{"token": [...]}` yes.
+fn redact_json_under(v: serde_json::Value, key: Option<&str>, redacted_kinds: &mut Vec<&'static str>) -> serde_json::Value {
     use serde_json::Value;
+    let keyed = |s: &str, found: &mut Vec<&'static str>| -> String {
+        if !crate::secrets::enabled() {
+            return s.to_string();
+        }
+        let (r, hs) = match key {
+            Some(k) => crate::secrets::redact_keyed(k, s),
+            None => crate::secrets::redact(s),
+        };
+        found.extend(hs.iter().map(|h| h.kind));
+        r
+    };
     match v {
-        Value::String(s) => Value::String(strip_secrets(&s, redacted_kinds)),
-        Value::Array(a) => Value::Array(a.into_iter().map(|x| redact_json(x, redacted_kinds)).collect()),
-        Value::Object(o) => Value::Object(o.into_iter().map(|(k, x)| (k, redact_json(x, redacted_kinds))).collect()),
+        Value::String(s) => Value::String(keyed(&s, redacted_kinds)),
+        // A number under a secret's name (`"pin": 1234` no, `"password": 12345678` yes) is a secret too.
+        Value::Number(n) if key.and_then(crate::secrets::key_kind).is_some() => {
+            let r = keyed(&n.to_string(), redacted_kinds);
+            if r.starts_with("[redacted:") { Value::String(r) } else { Value::Number(n) }
+        }
+        Value::Array(a) => Value::Array(a.into_iter().map(|x| redact_json_under(x, key, redacted_kinds)).collect()),
+        Value::Object(o) => Value::Object(o.into_iter().map(|(k, x)| {
+            let x = redact_json_under(x, Some(&k), redacted_kinds);
+            (k, x)
+        }).collect()),
         other => other,
     }
 }

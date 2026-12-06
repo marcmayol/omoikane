@@ -564,3 +564,63 @@ fn passwords_after_multibyte_chars() {
     e.omoi(&["review", "--all"], None, &[]);
     e.omoi(&["--json", "review", "--all"], None, &[]);
 }
+
+/// 1.21: Hugging Face tokens (no digit needed) and the value after a key named like a secret, `/` and
+/// `+` included: an AWS secret key is not cut at its slashes into chunks that stay in the clear.
+#[test]
+fn hf_tokens_and_values_of_secret_keys() {
+    let hf = concat!("hf", "_AbCdEfGhIjKlMnOpQrStUvWxYzAbCdEfGh");
+    assert_eq!(kinds_of(&format!("export HUGGINGFACE_HUB_TOKEN={hf}")), vec!["hf-token"]);
+    assert_eq!(redact(&format!("el token es {hf}")).0, "el token es [redacted:hf-token]");
+    let aws = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY+9z";
+    for (t, kind) in [
+        (format!("aws_secret_access_key = {aws}"), "aws-secret"),
+        (format!("AWS_SECRET_ACCESS_KEY={aws}"), "aws-secret"),
+        (format!("\"client_secret\": \"{aws}\""), "secret"),
+        (format!("api_key: {aws}."), "secret"),
+        (format!("STRIPE_WEBHOOK_TOKEN := {aws}"), "secret"),
+    ] {
+        let (s, found) = redact(&t);
+        assert_eq!(kinds(&found), vec![kind], "{t}");
+        assert!(!s.contains("bPxRfiCY") && !s.contains("K7MDENG"), "{t} → {s}");
+    }
+    // A word, a number, a placeholder or code after the name is not a secret.
+    for t in [
+        "the token: required",
+        "max_token = 4096",
+        "api_key = os.environ[\"API_KEY\"]",
+        "secret: ${{ secrets.AWS_SECRET }}",
+        "token == previous_token",
+        "hf_hub_download(repo_id)",
+        "Secret::new(value)",
+    ] {
+        assert_clean(t);
+    }
+}
+
+/// 1.21: a memory's structured data is redacted with its key as context: `{"password": "Fake#Pass99"}`
+/// has the word that says it is a password in the key, not in the value.
+#[test]
+fn data_values_are_redacted_with_their_key() {
+    let dir = common::TempDir::new("secretos-datos");
+    let mut db = omoikane::db::open(&dir.join("o.db")).unwrap();
+    let new = omoikane::memory::NewMemory { project: String::new(), kind: Some(omoikane::memory::Kind::Fact), title: "Base de datos de pruebas".into(), content: "Datos de conexión.".into(), ..Default::default() };
+    let m = omoikane::memory::save(&mut db, new, None).unwrap();
+    let data = serde_json::json!({
+        "db": { "user": "app", "password": "Fake#Pass99", "DB_PASSWORD": "otra-clave-1", "pin_password": 12345678 },
+        "api_key": "abcdEFGH1234", "tokens": ["aqui-no-hay-nada"], "pass": "yes", "pwd": "Xy7#k2pq",
+        "contraseña": "$CONTRASENA", "notes": "todo bien"
+    });
+    let kinds = omoikane::memory::set_data(&mut db, &m.id, Some(data)).unwrap();
+    assert!(!kinds.is_empty());
+    let stored = omoikane::memory::data_of(&db, &[&m.id]).unwrap()[&m.id].clone();
+    assert_eq!(stored["db"]["password"], "[redacted:password]", "{stored}");
+    assert_eq!(stored["db"]["DB_PASSWORD"], "[redacted:password]", "{stored}");
+    assert_eq!(stored["db"]["pin_password"], "[redacted:password]", "{stored}");
+    assert_eq!(stored["db"]["user"], "app");
+    assert_eq!(stored["api_key"], "[redacted:secret]", "{stored}");
+    assert_eq!(stored["pwd"], "[redacted:password]", "{stored}");
+    // Not a secret: «pass: yes», a placeholder, an ordinary field.
+    assert_eq!((stored["pass"].as_str(), stored["contraseña"].as_str(), stored["notes"].as_str()), (Some("yes"), Some("$CONTRASENA"), Some("todo bien")));
+    assert_eq!(stored["tokens"][0], "aqui-no-hay-nada");
+}
