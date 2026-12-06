@@ -17,10 +17,6 @@ Hecho en la **1.18.0**: `omoi brain` abre tu cerebro en el navegador, sin Obsidi
 
 ## Lo siguiente
 
-Ideas que vimos en otras herramientas de memoria:
-
-- **Los benchmarks públicos en el README**: los números de LongMemEval y LoCoMo están en [BENCHMARK.es.md](BENCHMARK.es.md) desde la 1.19.0; pasan al README cuando se comprueben con el mismo modelo de embeddings que las otras herramientas.
-
 Huecos conocidos, sin orden fijo:
 
 - Una carpeta sin remoto de git que ya se sincronizó por el repositorio general antes de entrar en el espacio de un cliente conserva su clave de siempre, así que dos carpetas con el mismo nombre en dos clientes siguen pausándose la una a la otra en ese caso (se resuelve con `omoi projects keep`). Las que entran en un espacio antes de salir del equipo ya llevan el espacio en la clave desde la 1.9.0.

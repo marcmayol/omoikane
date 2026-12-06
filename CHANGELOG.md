@@ -18,6 +18,9 @@ How it works is in [docs/](docs/).
 - An `OMOIKANE_DB`, `OMOIKANE_HOME` or `OMOIKANE_MODELS` that arrives as an unexpanded reference (`${OMOIKANE_DB}`, `${OMOIKANE_DB:-}`, `$OMOIKANE_DB`) counts as not set. Before, `omoi` created a database with that name in the current folder.
 - Which agents pass these variables to the MCP server, and how that was checked: [docs/agents.md](docs/agents.md).
 
+### Documentation
+- The README shows the public benchmarks (LongMemEval, LoCoMo) next to mnem and MemPalace, all run on the same PC with the same model, EmbeddingGemma 300M: a tie on LongMemEval, ahead on LoCoMo. BENCHMARK.md gets that column and a corrected MemPalace figure (0.462 at R@5 on LoCoMo, not 0.508, which was its "any" score).
+
 ### Development
 - The CI runs the Claude Code plugin's checks on every push and pull request: a new `plugin` job installs the Claude Code CLI at a pinned version (2.1.337) and runs `claude plugin validate --strict .` and `claude plugin test .` (the `hooks/*.test.ts` tests). Neither needs a login, so the job has no secrets.
 

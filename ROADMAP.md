@@ -17,10 +17,6 @@ Done in **1.18.0**: `omoi brain` opens your brain in the browser, with no Obsidi
 
 ## Next
 
-Ideas seen in other memory tools:
-
-- **The public benchmarks in the README**: the numbers on LongMemEval and LoCoMo are in [BENCHMARK.md](BENCHMARK.md) since 1.19.0; they go into the README once checked with the same embedder as the other tools.
-
 Known gaps, in no fixed order:
 
 - A folder without a git remote that was already synced through the general repository before going into a client's space keeps its old key, so two folders with the same name at two clients still pause each other in that case (`omoi projects keep` settles it). Folders that go into a space before leaving the computer carry the space in their key since 1.9.0.
