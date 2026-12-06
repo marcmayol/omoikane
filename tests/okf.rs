@@ -1076,3 +1076,99 @@ fn obsidian_export_keeps_a_note_it_cannot_read() {
     omoikane::obsidian::export(&db, &vault, ExportScope::Personal).unwrap();
     assert_eq!(read(&note), edited);
 }
+
+/// A link to a folder, `link` -> `target`: a junction on Windows (no permission needed), a symlink elsewhere.
+fn dir_link(link: &Path, target: &Path) {
+    #[cfg(windows)]
+    let ok = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(target).output().unwrap().status.success();
+    #[cfg(unix)]
+    let ok = std::os::unix::fs::symlink(target, link).is_ok();
+    assert!(ok, "could not link {}", link.display());
+}
+
+/// The first subfolder of `dir` (by name).
+fn first_folder(dir: &Path) -> String {
+    let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    v.sort();
+    v.into_iter().find(|n| !n.starts_with('.')).unwrap()
+}
+
+fn is_empty(dir: &Path) -> bool {
+    std::fs::read_dir(dir).unwrap().next().is_none()
+}
+
+/// 1.21: neither export writes through a link left inside the destination (a shared repository, a
+/// synced vault): a group folder or `<vault>/omoikane` that is a junction/symlink stops the export with
+/// an error naming it, and nothing lands where the link points.
+#[test]
+fn exports_do_not_follow_links() {
+    let dir = common::TempDir::new("okf-enlaces");
+    let mut db = db::open(&dir.join("o.db")).unwrap();
+    save(&mut db, "/q", Kind::Fact, "Un hecho", "Algo que se exporta.", &[], &[]);
+
+    // OKF: a group folder of the bundle is a link to somewhere else.
+    let probe = dir.join("probe");
+    okf::export(&db, &probe, ExportScope::Personal).unwrap();
+    let group = first_folder(&probe);
+    let (bundle, outside) = (dir.join("bundle"), dir.join("fuera1"));
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("overview.md"), "not ours").unwrap();
+    dir_link(&bundle.join(&group), &outside);
+    let e = okf::export(&db, &bundle, ExportScope::Personal).unwrap_err().to_string();
+    assert!(e.contains(&group) && e.contains("link"), "{e}");
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
+    assert_eq!(read(&outside.join("overview.md")), "not ours");
+
+    // Obsidian: `<vault>/omoikane` itself, and a group folder inside it.
+    let (vault, outside) = (dir.join("vault"), dir.join("fuera2"));
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    dir_link(&vault.join("omoikane"), &outside);
+    let e = omoikane::obsidian::export(&db, &vault, ExportScope::Personal).unwrap_err().to_string();
+    assert!(e.contains("omoikane") && e.contains("link"), "{e}");
+    assert!(is_empty(&outside));
+
+    let probe = dir.join("probe-vault");
+    omoikane::obsidian::export(&db, &probe, ExportScope::Personal).unwrap();
+    let group = first_folder(&probe.join("omoikane"));
+    let vault = dir.join("vault2");
+    std::fs::create_dir_all(vault.join("omoikane")).unwrap();
+    dir_link(&vault.join("omoikane").join(&group), &outside);
+    let e = omoikane::obsidian::export(&db, &vault, ExportScope::Personal).unwrap_err().to_string();
+    assert!(e.contains(&group) && e.contains("link"), "{e}");
+    assert!(is_empty(&outside));
+
+    // A clean export still works, and again without changes.
+    let clean = dir.join("limpio");
+    okf::export(&db, &clean, ExportScope::Personal).unwrap();
+    let c = okf::export(&db, &clean, ExportScope::Personal).unwrap();
+    assert_eq!((c.created, c.updated), (0, 0), "{c:?}");
+}
+
+/// 1.21: a file of the export that is a symbolic link is not written through either.
+#[cfg(unix)]
+#[test]
+fn exports_do_not_write_through_a_linked_file() {
+    let dir = common::TempDir::new("okf-enlace-fichero");
+    let mut db = db::open(&dir.join("o.db")).unwrap();
+    save(&mut db, "/q", Kind::Fact, "Un hecho", "Algo que se exporta.", &[], &[]);
+    let probe = dir.join("probe");
+    okf::export(&db, &probe, ExportScope::Personal).unwrap();
+    let group = first_folder(&probe);
+    let concept = std::fs::read_dir(probe.join(&group)).unwrap().flatten().map(|e| e.path()).find(|p| p.is_dir()).map(|d| first_md(&d)).unwrap_or_else(|| first_md(&probe.join(&group)));
+    let rel = concept.strip_prefix(&probe).unwrap().to_path_buf();
+    let bundle = dir.join("bundle");
+    std::fs::create_dir_all(bundle.join(rel.parent().unwrap())).unwrap();
+    let victim = dir.join("victima.md");
+    std::fs::write(&victim, "not ours").unwrap();
+    std::os::unix::fs::symlink(&victim, bundle.join(&rel)).unwrap();
+    let e = okf::export(&db, &bundle, ExportScope::Personal).unwrap_err().to_string();
+    assert!(e.contains("link"), "{e}");
+    assert_eq!(read(&victim), "not ours");
+}
+
+#[cfg(unix)]
+fn first_md(dir: &Path) -> std::path::PathBuf {
+    std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "md") && !p.ends_with("index.md") && !p.ends_with("overview.md")).unwrap()
+}
