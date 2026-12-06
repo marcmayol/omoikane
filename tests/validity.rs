@@ -276,3 +276,32 @@ fn as_of_with_numbers_and_explain() {
     assert!(out.contains("2 that didn't hold that day"), "{out}");
 }
 
+
+/// 1.21: an impossible date that came in `extra` (a peer, a copy) is ignored the same way by the SQL
+/// filter of `context` (session start) and by the reader (`from_column`): the memory has no validity
+/// and holds, instead of being hidden as "not yet" or "ended" by a text comparison.
+#[test]
+fn impossible_dates_are_ignored_by_context_like_by_the_reader() {
+    let dir = common::TempDir::new("vigencia-imposible");
+    let mut db = omoikane::db::open(&dir.join("o.db")).unwrap();
+    let mut ids = Vec::new();
+    for (title, valid) in [
+        ("Desde un mes 99", json!({ "from": "2999-99-99" })),
+        ("Desde un 30 de febrero", json!({ "from": "2999-02-30" })),
+        ("Hasta un 30 de febrero", json!({ "until": "2020-02-30" })),
+        ("Hasta un día de verdad", json!({ "until": "2020-02-28" })),
+    ] {
+        let n = omoikane::memory::NewMemory { project: String::new(), kind: Some(omoikane::memory::Kind::Preference), title: title.into(), content: "Algo.".into(), ..Default::default() };
+        let m = omoikane::memory::save(&mut db, n, None).unwrap();
+        db.execute("UPDATE memory SET extra = ?2 WHERE id = ?1", rusqlite::params![m.id, json!({ "valid": valid }).to_string()]).unwrap();
+        ids.push(m.id);
+    }
+    let context: Vec<String> = omoikane::memory::context(&db, &omoikane::memory::Scope::All, 30).unwrap().into_iter().map(|m| m.title).collect();
+    for t in ["Desde un mes 99", "Desde un 30 de febrero", "Hasta un 30 de febrero"] {
+        assert!(context.iter().any(|c| c == t), "{t}: {context:?}");
+    }
+    assert!(!context.iter().any(|c| c == "Hasta un día de verdad"), "a real date still ends it: {context:?}");
+    for id in &ids[..3] {
+        assert_eq!(omoikane::memory::get(&db, id).unwrap().valid, None);
+    }
+}

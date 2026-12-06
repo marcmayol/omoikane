@@ -177,13 +177,14 @@ pub fn changed(before: Option<&Validity>, from: Option<&str>, until: Option<&str
 }
 
 /// SQL condition on `m` (a `memory` row): true unless its dates say it doesn't hold today. The same
-/// rule as `holds_on`, for queries that take only what holds (`memory::context`); a date that isn't
-/// `YYYY-MM-DD` counts as missing, as in `from_column`.
+/// rule as `holds_on`, for queries that take only what holds (`memory::context`); a date that isn't a
+/// real `YYYY-MM-DD` day counts as missing, as in `from_column` (`is_day`): `date(x) = x` only holds for
+/// one, since SQLite gives NULL for `2026-99-99` and moves `2026-02-30` into March.
 /// Every comparison goes through `IFNULL(…, 0)`: a missing end is NULL in SQL, and a NULL anywhere
 /// would turn the whole `NOT (…)` into NULL and leave the row out.
 pub const HOLDS_TODAY_SQL: &str = "NOT IFNULL(instr(m.extra, '\"valid\"') > 0 AND json_valid(m.extra) AND (\
-     IFNULL(json_extract(m.extra, '$.valid.from') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND json_extract(m.extra, '$.valid.from') > date('now', 'localtime'), 0) OR \
-     IFNULL(json_extract(m.extra, '$.valid.until') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND json_extract(m.extra, '$.valid.until') < date('now', 'localtime'), 0)), 0)";
+     IFNULL(date(json_extract(m.extra, '$.valid.from')) = json_extract(m.extra, '$.valid.from') AND json_extract(m.extra, '$.valid.from') > date('now', 'localtime'), 0) OR \
+     IFNULL(date(json_extract(m.extra, '$.valid.until')) = json_extract(m.extra, '$.valid.until') AND json_extract(m.extra, '$.valid.until') < date('now', 'localtime'), 0)), 0)";
 
 /// The ids of the memories that don't hold on `day` (they ended, or don't hold yet). Few have dates:
 /// the `instr` skips reading the JSON of the rest.
