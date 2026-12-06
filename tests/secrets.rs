@@ -643,3 +643,23 @@ fn reasons_of_changes_and_verdicts_are_redacted() {
     let reason: String = db.query_row("SELECT reason FROM verdict WHERE memory_id = ?1", [&a.id], |r| r.get(0)).unwrap();
     assert_eq!(reason, "el nuevo es [redacted:github-token]");
 }
+
+/// 1.21: «Redact» also cleans a secret that is left only in the history (saved with redaction off and
+/// then replaced), version reasons included.
+#[test]
+fn redact_cleans_a_secret_left_only_in_the_history() {
+    use omoikane::memory::{self, Changes, Kind, NewMemory};
+    let dir = common::TempDir::new("secretos-historial");
+    let mut db = omoikane::db::open(&dir.join("o.db")).unwrap();
+    let m = memory::save(&mut db, NewMemory { project: String::new(), kind: Some(Kind::Fact), title: "Token de CI".into(), content: "Algo.".into(), ..Default::default() }, None).unwrap();
+    // As a copy or redaction off would have left it: the secret only in an earlier version and its reason.
+    memory::update(&mut db, &m.id, Changes { content: Some("Rotado, ya no vale.".into()), reason: Some("x".into()), ..Default::default() }, None).unwrap();
+    db.execute("UPDATE memory_version SET content = ?2, reason = ?3 WHERE memory_id = ?1", rusqlite::params![m.id, format!("export GH_TOKEN={TOKEN}"), format!("el viejo era {TOKEN}")]).unwrap();
+    let r = memory::redact(&mut db, &m.id, None).unwrap();
+    assert_eq!(r.content, "Rotado, ya no vale.");
+    assert_eq!(r.redacted, vec!["github-token", "github-token"]);
+    let h = memory::history(&db, &m.id).unwrap();
+    assert_eq!(h.len(), 1, "the live text was clean: no new version");
+    assert_eq!((h[0].content.as_str(), h[0].reason.as_deref()), ("export GH_TOKEN=[redacted:github-token]", Some("el viejo era [redacted:github-token]")));
+    assert!(memory::redact(&mut db, &m.id, None).unwrap().redacted.is_empty());
+}

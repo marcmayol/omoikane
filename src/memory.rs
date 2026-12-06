@@ -1396,34 +1396,54 @@ pub fn absorb(db: &mut Connection, id: &str, ids: &[String], mut c: Changes, mod
 /// Redacts a memory that is already stored (the «Redactar» / Redact button in Review): title and content without
 /// their secrets, with the reason «redacted» on the previous version, and its history too (otherwise the
 /// secret would remain in the earlier version). The person asks for it, so it is done even with
-/// `OMOIKANE_REDACT=0`. With nothing to remove, it leaves it as it is (`redacted` empty).
+/// `OMOIKANE_REDACT=0`. The history is cleaned even when the live text is already clean (a secret left
+/// only in an earlier version, saved with redaction off), and both go in one transaction: a failure
+/// halfway can't leave the secret in the history with the live memory already clean. With nothing to
+/// remove, it leaves it as it is (`redacted` empty).
 pub fn redact(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<Memory> {
-    let m = get(db, id)?;
+    let id = resolve_id(db, id)?;
+    let tx = write_tx(db)?;
+    let m = read(&tx, &id)?;
     let (title, ht) = crate::secrets::redact(&m.title);
     let (content, hc) = crate::secrets::redact(&m.content);
-    if ht.is_empty() && hc.is_empty() {
-        return Ok(m);
-    }
-    let c = Changes {
-        title: (!ht.is_empty()).then_some(title),
-        content: (!hc.is_empty()).then_some(content),
-        reason: Some("redacted".into()),
-        ..Changes::default()
+    let mut found: Vec<&'static str> = ht.iter().chain(&hc).map(|h| h.kind).collect();
+    let r = if found.is_empty() {
+        m
+    } else {
+        let c = Changes {
+            title: (!ht.is_empty()).then_some(title),
+            content: (!hc.is_empty()).then_some(content),
+            reason: Some("redacted".into()),
+            ..Changes::default()
+        };
+        update_in(&tx, &id, c, None, model)?.0
     };
-    let (r, _) = update_from(db, &m.id, c, None, model)?;
-    let tx = write_tx(db)?;
-    let versions: Vec<(i64, String, String)> = {
-        let mut q = tx.prepare("SELECT version, title, content FROM memory_version WHERE memory_id = ?1")?;
-        q.query_map([&m.id], |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?)))?.collect::<rusqlite::Result<_>>()?
+    // After the change: the version it has just saved holds the secret too.
+    let versions: Vec<(i64, String, String, Option<String>)> = {
+        let mut q = tx.prepare("SELECT version, title, content, reason FROM memory_version WHERE memory_id = ?1")?;
+        q.query_map([&id], |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?, f.get(3)?)))?.collect::<rusqlite::Result<_>>()?
     };
-    for (version, v_title, v_content) in versions {
-        let (t, c) = (crate::secrets::redact(&v_title).0, crate::secrets::redact(&v_content).0);
-        if t != v_title || c != v_content {
-            tx.execute("UPDATE memory_version SET title = ?3, content = ?4 WHERE memory_id = ?1 AND version = ?2", params![m.id, version, t, c])?;
+    let old_kinds = found.len();
+    for (version, v_title, v_content, v_reason) in versions {
+        let (t, ft) = crate::secrets::redact(&v_title);
+        let (c, fc) = crate::secrets::redact(&v_content);
+        let (reason, fr) = match &v_reason {
+            Some(x) => {
+                let (x, f) = crate::secrets::redact(x);
+                (Some(x), f)
+            }
+            None => (None, Vec::new()),
+        };
+        if !ft.is_empty() || !fc.is_empty() || !fr.is_empty() {
+            tx.execute("UPDATE memory_version SET title = ?3, content = ?4, reason = ?5 WHERE memory_id = ?1 AND version = ?2", params![id, version, t, c, reason])?;
+            // Only what was in the history alone counts as found there: the live secret is already counted.
+            if old_kinds == 0 {
+                found.extend(ft.iter().chain(&fc).chain(&fr).map(|h| h.kind));
+            }
         }
     }
     tx.commit()?;
-    Ok(Memory { redacted: ht.iter().chain(&hc).map(|h| h.kind).collect(), ..r })
+    Ok(Memory { redacted: found, ..r })
 }
 
 /// Rebuilds the word index from the table. Returns how many memories it indexed.
