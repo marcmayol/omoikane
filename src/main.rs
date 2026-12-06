@@ -2369,16 +2369,19 @@ fn recall_on_session_end(c: &Common) -> Result<()> {
         (None, true) => project::current()?,
     };
     let db = db::open(&db_path)?;
+    // The conversation is read once (at most its last `MAX_TRANSCRIPT_BYTES`) for the diary, the candidates
+    // and the recipe steps. If it can't be read, the diary still gets what the database knows.
+    let text = conversation.and_then(|p| omoikane::candidates::read_transcript(p).map_err(|err| eprintln!("omoikane: {err:#}")).ok());
     // The diary first: it is the fastest, and if the hook is cut off, it stays noted. Neither an error nor a
     // panic of its own cuts the hook or leaves the candidates unset aside.
-    let diary = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| omoikane::diary::record(&db, &project, &e.session_id, conversation)));
+    let diary = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| omoikane::diary::record_text(&db, &project, &e.session_id, conversation, text.as_deref())));
     match diary {
         Ok(Err(err)) => eprintln!("omoikane: {err:#}"),
         Err(_) => eprintln!("omoikane: the session diary failed"),
         Ok(Ok(_)) => {}
     }
-    // The conversation is read once for the candidates and for the recipe steps.
-    let turns = conversation.and_then(|r| omoikane::candidates::turns(r).map_err(|err| eprintln!("omoikane: {err:#}")).ok());
+    let turns = text.as_deref().map(omoikane::candidates::turns_from_text);
+    drop(text);
     // The memories the agent said it followed, citing their id: they go to the diary line.
     if let Some(t) = &turns {
         let texts = t.iter().filter_map(|x| match x {

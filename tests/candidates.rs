@@ -63,7 +63,8 @@ fn reads_each_agents_conversation() {
             json!({"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>cwd /w</environment_context>"}]}}),
             json!({"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": question}]}}),
             json!({"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": answer}]}}),
-            json!({"type": "response_item", "payload": {"type": "function_call", "name": "shell", "arguments": "{\"command\":[\"bash\",\"-lc\",\"git commit -m \\\"Portada azul\\\"\"]}"}}),
+            json!({"type": "response_item", "payload": {"type": "function_call", "name": "shell", "call_id": "c1", "arguments": "{\"command\":[\"bash\",\"-lc\",\"git commit -m \\\"Portada azul\\\"\"]}"}}),
+            json!({"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c1", "output": "Exit code: 0\nWall time: 0.1 seconds\nOutput:\n[main 1a2b3c] Portada azul"}}),
         ]),
         ("gemini", vec![
             json!({"sessionId": "s", "projectHash": "h", "startTime": "2026-10-29T10:00:00Z", "kind": "main"}),
@@ -112,11 +113,13 @@ fn reads_each_agents_conversation() {
         assert!(all.iter().any(|t| t.ends_with(&expected)), "{name}: {all:?}");
         // What the agent injects (context, skills, git status) doesn't come out as a decision.
         assert!(!all.iter().any(|t| t.contains("environment_context") || t.contains("skill") || t.contains("git_status") || t.contains("Tengo dos col →")), "{name}: {all:?}");
-        if name == "codex" || name == "grok" {
+        // 1.21: a milestone only from a command the transcript says went well (Codex gives the exit
+        // code); Grok and the generic format don't say, so the commit or the tag may have failed.
+        if name == "codex" {
             assert!(all.iter().any(|t| t == "[milestone] last commit: Portada azul"), "{all:?}");
         }
-        if name == "generico" {
-            assert!(all.iter().any(|t| t == "[milestone] published: tag v2.0.0"), "{all:?}");
+        if name == "grok" || name == "generico" {
+            assert!(!all.iter().any(|t| t.starts_with("[milestone]")), "{name}: {all:?}");
         }
     }
     // Gemini before June 2026: a whole JSON with `messages`.
@@ -265,4 +268,54 @@ fn with_no_session_start_after_compacting_the_next_message_brings_them() {
     // Once.
     let t = recall::on_prompt(&mut db, "/web", &p, None).unwrap().unwrap_or_default();
     assert!(!t.contains("were compacted"), "{t}");
+}
+
+/// 1.21: a commit or a publication that failed is not a milestone. Codex and Copilot give the result
+/// of each call (exit code, `success`): only one that went well counts; a call without a result, no.
+#[test]
+fn milestones_only_from_commands_that_went_well() {
+    let d = dir("hitos-fallidos");
+    let call = |id: &str, cmd: &str| json!({"type": "response_item", "payload": {"type": "function_call", "name": "shell", "call_id": id, "arguments": json!({"command": ["bash", "-lc", cmd]}).to_string()}});
+    let output = |id: &str, out: &str| json!({"type": "response_item", "payload": {"type": "function_call_output", "call_id": id, "output": out}});
+    let codex = [
+        call("a", "git commit -m \"Funciona\""),
+        output("a", "{\"output\":\"[main 1a2b] Funciona\",\"metadata\":{\"exit_code\":0}}"),
+        call("b", "git commit -m \"Rechazado por el hook\""),
+        output("b", "Exit code: 1\nOutput:\npre-commit failed"),
+        call("c", "cargo publish"),
+        output("c", "Process exited with code 101"),
+        call("d", "git tag -a v9.9.9 -m x"),
+    ];
+    let path = d.join("codex.jsonl");
+    std::fs::write(&path, codex.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n")).unwrap();
+    let all: Vec<String> = candidates::from_transcript(&path).unwrap().iter().map(|c| format!("[{}] {}", c.kind, c.text)).collect();
+    assert!(all.contains(&"[milestone] last commit: Funciona".to_string()), "{all:?}");
+    assert!(!all.iter().any(|t| t.contains("published") || t.contains("Rechazado")), "{all:?}");
+    // The steps for recipes still see every command called.
+    let turns = candidates::turns(&path).unwrap();
+    assert_eq!(turns.iter().filter(|t| matches!(t, candidates::Turn::Called(c) if c.contains("git tag"))).count(), 1, "{turns:?}");
+    let copilot = [
+        json!({"type": "tool.execution_start", "data": {"toolCallId": "x", "arguments": {"command": "git tag -a v2.0.0 -m 2.0.0"}}}),
+        json!({"type": "tool.execution_complete", "data": {"toolCallId": "x", "success": false}}),
+        json!({"type": "tool.execution_start", "data": {"toolCallId": "y", "arguments": {"command": "git commit -m \"Sale bien\""}}}),
+        json!({"type": "tool.execution_complete", "data": {"toolCallId": "y", "success": true}}),
+    ];
+    let path = d.join("copilot.jsonl");
+    std::fs::write(&path, copilot.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n")).unwrap();
+    let all: Vec<String> = candidates::from_transcript(&path).unwrap().iter().map(|c| format!("[{}] {}", c.kind, c.text)).collect();
+    assert!(all.contains(&"[milestone] last commit: Sale bien".to_string()) && !all.iter().any(|t| t.contains("published")), "{all:?}");
+}
+
+/// 1.21: a transcript is read at most up to its last `MAX_TRANSCRIPT_BYTES`, from the first whole line.
+#[test]
+fn a_huge_transcript_is_read_from_its_end() {
+    let d = dir("enorme");
+    let path = d.join("grande.jsonl");
+    let lines: Vec<String> = (0..200).map(|i| user(&format!("mensaje número {i} con algo de texto para que ocupe")).to_string()).collect();
+    std::fs::write(&path, lines.join("\n")).unwrap();
+    let text = candidates::read_capped(&path, 1000).unwrap();
+    assert!(text.len() <= 1000 && !text.is_empty());
+    assert!(text.lines().all(|l| serde_json::from_str::<serde_json::Value>(l).is_ok()), "only whole lines: {text}");
+    assert!(text.contains("mensaje número 199"));
+    assert_eq!(candidates::read_transcript(&path).unwrap(), std::fs::read_to_string(&path).unwrap(), "under the cap, the whole file");
 }

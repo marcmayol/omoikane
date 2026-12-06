@@ -412,3 +412,20 @@ fn no_space_view_leaves_out_general_folder_sessions_and_unseen_memories() {
     assert_eq!(all.len(), 2);
     assert!(all.iter().any(|l| l.recalled.iter().any(|m| m.title.as_deref() == Some("Tarifas secretas de acme"))));
 }
+
+/// 1.21: the close hook reads the conversation once and passes its text; without the text (it couldn't
+/// be read) the line is still written with what the database knows.
+#[test]
+fn record_with_the_text_already_read_or_without_it() {
+    let d = dir("texto-leido");
+    let repo = omoikane::project::of_dir(&d.join("repo")).unwrap();
+    let db = db::open(&d.join("o.db")).unwrap();
+    let conv = d.join("c.jsonl");
+    let text = json!({"parentUuid": null, "type": "assistant", "timestamp": "2026-11-03T09:00:00.000Z", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "Edit", "input": {"file_path": format!("{repo}/src/a.rs")}}]}}).to_string();
+    assert!(diary::record_text(&db, &repo, "s1", Some(&conv), Some(&text)).unwrap());
+    assert!(diary::record_text(&db, &repo, "s2", Some(&conv), None).unwrap(), "the file doesn't exist: the line is written anyway");
+    let v = diary::entries(&db, &Scope::All, &Filter { limit: 10, ..Default::default() }).unwrap();
+    let s1 = v.iter().find(|l| l.session == "s1").unwrap();
+    assert_eq!(s1.files, vec!["src/a.rs"]);
+    assert!(v.iter().any(|l| l.session == "s2"));
+}

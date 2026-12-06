@@ -320,15 +320,19 @@ fn time_of(line: &str) -> Option<String> {
 /// What the conversation says: the files touched and the memories saved or changed. `root` is
 /// the project folder: files inside it are made relative to it.
 pub fn read(path: &Path, root: &str) -> Result<Reading> {
-    // Without requiring UTF-8: a conversation cut in the middle of a character (the agent is still writing) is read anyway.
-    let bytes = std::fs::read(path)?;
-    let text = String::from_utf8_lossy(&bytes);
+    // Without requiring UTF-8: a conversation cut in the middle of a character (the agent is still writing) is
+    // read anyway. Capped like every transcript read on close (`candidates::read_transcript`).
+    Ok(read_text(&crate::candidates::read_transcript(path)?, root))
+}
+
+/// [`read`] from the conversation's text, already read.
+pub fn read_text(text: &str, root: &str) -> Reading {
     let mut reader = Reader { l: Reading::default(), pending: HashMap::new() };
     // Gemini CLI before June 2026: a whole JSON with `messages`.
-    if let Ok(whole) = serde_json::from_str::<serde_json::Value>(&text)
+    if let Ok(whole) = serde_json::from_str::<serde_json::Value>(text)
         && whole["messages"].is_array()
     {
-        reader.l.first_at = time_of(&text);
+        reader.l.first_at = time_of(text);
         reader.visit(&whole["messages"]);
     } else {
         // Claude Code (and Cursor) only call with `"tool_use"`: one pass per line instead of all of them.
@@ -353,7 +357,7 @@ pub fn read(path: &Path, root: &str) -> Result<Reading> {
     l.requested.extend(reader.pending.into_values().filter_map(|(_, requested)| requested));
     let mut seen = BTreeSet::new();
     l.files = l.files.iter().map(|f| relative(f, root)).filter(|f| seen.insert(f.clone())).take(MAX_FILES).collect();
-    Ok(l)
+    l
 }
 
 /// `f` relative to `root` if it falls inside, with `/`; otherwise as is (with `/`). First comparing the
@@ -437,6 +441,17 @@ pub fn session_name(session: &str, conversation: Option<&Path>) -> String {
 /// the conversation's path, if the agent gives it; without it, only what the database knows (the memories
 /// received). Without a session id, the conversation file's name.
 pub fn record(db: &Connection, project: &str, session: &str, conversation: Option<&Path>) -> Result<bool> {
+    let text = match conversation {
+        Some(c) => Some(crate::candidates::read_transcript(c)?),
+        None => None,
+    };
+    record_text(db, project, session, conversation, text.as_deref())
+}
+
+/// [`record`] with the conversation's text already read (`text`; the close hook reads it once for the
+/// diary, the candidates and the recipes). With `conversation` but no `text` (it could not be read),
+/// the line is written with what the database knows, as without a conversation.
+pub fn record_text(db: &Connection, project: &str, session: &str, conversation: Option<&Path>, text: Option<&str>) -> Result<bool> {
     let session_key = session_name(session, conversation);
     if session_key.is_empty() {
         return Ok(false);
@@ -445,10 +460,7 @@ pub fn record(db: &Connection, project: &str, session: &str, conversation: Optio
     let general = crate::project::is_general(project);
     let project_id = if general || project.is_empty() { 0 } else { crate::project::resolve(db, project)?.map(|(id, _)| id).unwrap_or(0) };
     let root = if general { "" } else { project };
-    let mut reading = match conversation {
-        Some(c) => read(c, root)?,
-        None => Reading::default(),
-    };
+    let mut reading = text.map(|t| read_text(t, root)).unwrap_or_default();
     // What its subagents did (Claude Code keeps them separately): their files and memories belong to
     // the session. One that cannot be read does not spoil the line.
     let mut read_bytes = 0u64;

@@ -150,6 +150,63 @@ pub enum Turn {
     Answer(String, String),
     /// A command that ran fine (for milestones: commit, tag, release).
     Command(String),
+    /// A command the agent called whose outcome the transcript doesn't give (Cursor, Grok, Qwen, the
+    /// generic format, or a call without its result): a step, never a milestone.
+    Called(String),
+}
+
+/// How much of a transcript is read at most (the end of it, where the session finished): a session
+/// that never ends or an abnormal file can't take the close hook's memory and time. Larger ones are read
+/// from `MAX_TRANSCRIPT_BYTES` before the end, from the first whole line.
+pub const MAX_TRANSCRIPT_BYTES: u64 = 64 << 20;
+
+/// A transcript's text, read once on close for the diary, the candidates and the recipes: as bytes (when
+/// compacting, it may be cut in the middle of a character) and at most its last
+/// [`MAX_TRANSCRIPT_BYTES`].
+pub fn read_transcript(path: &Path) -> Result<String> {
+    read_capped(path, MAX_TRANSCRIPT_BYTES)
+}
+
+/// [`read_transcript`] with the cap given.
+pub fn read_capped(path: &Path, max: u64) -> Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path)?;
+    let size = f.metadata()?.len();
+    if size <= max {
+        let mut b = Vec::new();
+        f.read_to_end(&mut b)?;
+        return Ok(String::from_utf8_lossy(&b).into_owned());
+    }
+    f.seek(SeekFrom::Start(size - max))?;
+    let mut b = Vec::new();
+    f.take(max).read_to_end(&mut b)?;
+    // The first line is cut: it is not JSON any more.
+    let start = b.iter().position(|&c| c == b'\n').map_or(b.len(), |i| i + 1);
+    Ok(String::from_utf8_lossy(&b[start..]).into_owned())
+}
+
+/// What a tool's result says of the command: `Some(true)` if it ended with exit code 0, `Some(false)`
+/// with another one or marked as failed, `None` if it doesn't say. Codex gives either JSON with
+/// `metadata.exit_code` or text starting with `Exit code: N`.
+fn exit_ok(output: &serde_json::Value) -> Option<bool> {
+    let text = match output {
+        serde_json::Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
+        && let Some(code) = v["metadata"]["exit_code"].as_i64().or_else(|| v["exit_code"].as_i64())
+    {
+        return Some(code == 0);
+    }
+    for key in ["Exit code: ", "Process exited with code ", "exit code "] {
+        if let Some(i) = text.find(key) {
+            let n: String = text[i + key.len()..].chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
+            if let Ok(code) = n.parse::<i64>() {
+                return Some(code == 0);
+            }
+        }
+    }
+    None
 }
 
 fn parts_text(v: &serde_json::Value) -> String {
@@ -201,21 +258,37 @@ fn cursor_query(t: &str) -> Option<String> {
 /// Gemini CLI, Qwen Code, Copilot CLI, Cursor), or from a generic JSONL with `role`/`type` and
 /// `text`/`content`/`parts` (Kiro, the one the OpenCode plugin writes, new formats).
 pub fn turns(path: &Path) -> Result<Vec<Turn>> {
-    // As bytes: when compacting, the transcript may be cut in the middle of a character.
-    let text = String::from_utf8_lossy(&std::fs::read(path)?).into_owned();
+    Ok(turns_from_text(&read_transcript(path)?))
+}
+
+/// [`turns`] from the transcript's text, already read ([`read_transcript`]).
+pub fn turns_from_text(text: &str) -> Vec<Turn> {
     // Gemini CLI before June 2026: a whole JSON with `messages`.
-    if let Ok(whole) = serde_json::from_str::<serde_json::Value>(&text)
+    if let Ok(whole) = serde_json::from_str::<serde_json::Value>(text)
         && let Some(ms) = whole["messages"].as_array()
     {
         let mut r = Vec::new();
         for m in ms {
             generic_turn(m, &mut r);
         }
-        return Ok(r);
+        return r;
     }
     // (id, turn): Gemini repeats the same message with the same id while it grows; the last one counts.
     let mut r: Vec<(Option<String>, Turn)> = Vec::new();
     let mut tools: std::collections::HashMap<String, (String, serde_json::Value)> = std::collections::HashMap::new();
+    // Codex and Copilot calls waiting for their result (by call id): only a result that says it went well
+    // makes a `Command`; one that failed, nothing; one that doesn't say, or never arrives, `Called`.
+    let mut calls: Vec<(String, String)> = Vec::new();
+    let finish = |calls: &mut Vec<(String, String)>, r: &mut Vec<(Option<String>, Turn)>, id: &str, ok: Option<bool>| {
+        if let Some(i) = calls.iter().position(|(x, _)| x == id) {
+            let (_, c) = calls.remove(i);
+            match ok {
+                Some(true) => r.push((None, Turn::Command(c))),
+                Some(false) => {}
+                None => r.push((None, Turn::Called(c))),
+            }
+        }
+    };
     let put = |r: &mut Vec<(Option<String>, Turn)>, id: Option<String>, t: Turn| {
         if let Some(id) = &id
             && let Some(slot) = r.iter_mut().find(|(x, _)| x.as_deref() == Some(id.as_str()))
@@ -276,8 +349,14 @@ pub fn turns(path: &Path) -> Result<Vec<Turn>> {
                 },
                 "function_call" | "custom_tool_call" | "local_shell_call" => {
                     if let Some(c) = command_of(&p["arguments"]).or_else(|| command_of(&p["input"])).or_else(|| command_of(&p["action"])) {
-                        put(&mut r, None, Turn::Command(c));
+                        match p["call_id"].as_str().filter(|id| !id.is_empty()) {
+                            Some(id) => calls.push((id.to_string(), c)),
+                            None => put(&mut r, None, Turn::Called(c)),
+                        }
                     }
+                }
+                "function_call_output" | "custom_tool_call_output" | "local_shell_call_output" => {
+                    finish(&mut calls, &mut r, p["call_id"].as_str().unwrap_or_default(), exit_ok(&p["output"]));
                 }
                 _ => {}
             }
@@ -298,8 +377,16 @@ pub fn turns(path: &Path) -> Result<Vec<Turn>> {
         }
         if kind == "tool.execution_start" {
             if let Some(c) = command_of(&d["data"]["arguments"]) {
-                put(&mut r, None, Turn::Command(c));
+                match d["data"]["toolCallId"].as_str().filter(|id| !id.is_empty()) {
+                    Some(id) => calls.push((id.to_string(), c)),
+                    None => put(&mut r, None, Turn::Called(c)),
+                }
             }
+            continue;
+        }
+        if kind == "tool.execution_complete" {
+            let ok = d["data"]["success"].as_bool().or_else(|| exit_ok(&d["data"]["result"]));
+            finish(&mut calls, &mut r, d["data"]["toolCallId"].as_str().unwrap_or_default(), ok);
             continue;
         }
         // Gemini CLI (JSONL since June 2026): `$set` rebuilds the list; each message carries its id.
@@ -320,7 +407,7 @@ pub fn turns(path: &Path) -> Result<Vec<Turn>> {
             for b in d["message"]["content"].as_array().into_iter().flatten() {
                 if b["type"] == "tool_use" {
                     if let Some(c) = command_of(&b["input"]) {
-                        put(&mut r, None, Turn::Command(c));
+                        put(&mut r, None, Turn::Called(c));
                     }
                 } else if let Some(t) = b["text"].as_str() {
                     match role {
@@ -352,7 +439,7 @@ pub fn turns(path: &Path) -> Result<Vec<Turn>> {
                 }
                 for c in d["tool_calls"].as_array().into_iter().flatten() {
                     if let Some(c) = command_of(&c["arguments"]) {
-                        put(&mut r, None, Turn::Command(c));
+                        put(&mut r, None, Turn::Called(c));
                     }
                 }
                 continue;
@@ -365,7 +452,9 @@ pub fn turns(path: &Path) -> Result<Vec<Turn>> {
             put(&mut r, d["id"].as_str().filter(|_| d["type"] == "gemini" || d["type"] == "user").map(String::from), x);
         }
     }
-    Ok(r.into_iter().map(|(_, t)| t).collect())
+    // Calls whose result never came (the session was cut): they ran or not, nobody knows.
+    r.extend(calls.into_iter().map(|(_, c)| (None, Turn::Called(c))));
+    r.into_iter().map(|(_, t)| t).collect()
 }
 
 /// A record with a role (`role`, `type`, `author` or `sender`) and text (`text`, `content`, `message`
@@ -373,7 +462,7 @@ pub fn turns(path: &Path) -> Result<Vec<Turn>> {
 fn generic_turn(d: &serde_json::Value, r: &mut Vec<Turn>) {
     let role = ["role", "type", "author", "sender"].iter().find_map(|k| d[k].as_str()).unwrap_or_default();
     if let Some(c) = command_of(d).filter(|_| matches!(role, "tool" | "command" | "shell")) {
-        r.push(Turn::Command(c));
+        r.push(Turn::Called(c));
         return;
     }
     let Some(is_user) = is_user_role(role) else { return };
@@ -387,7 +476,7 @@ fn generic_turn(d: &serde_json::Value, r: &mut Vec<Turn>) {
     // Qwen: tool calls go in `message.parts[].functionCall`.
     for p in d["message"]["parts"].as_array().into_iter().flatten() {
         if let Some(c) = command_of(&p["functionCall"]["args"]) {
-            r.push(Turn::Command(c));
+            r.push(Turn::Called(c));
         }
     }
     if !t.trim().is_empty() {
@@ -414,6 +503,8 @@ pub fn from_turns(turns: Vec<Turn>) -> Vec<Candidate> {
                 }
             }
             Turn::Answer(p, answer) => r.push(Candidate { kind: DECISION, text: one_line(&format!("{p} → {answer}")), score: 2.5 }),
+            // A command whose outcome is unknown could have failed: no milestone from it.
+            Turn::Called(_) => {}
             Turn::Command(cmd) => {
                 if let Some(i) = cmd.find("git commit") {
                     let rest = &cmd[i..];

@@ -222,7 +222,7 @@ pub fn steps(path: &Path) -> Result<Vec<String>> {
 pub fn steps_from_turns(turns: &[crate::candidates::Turn]) -> Vec<String> {
     let mut r: Vec<String> = Vec::new();
     for t in turns {
-        if let crate::candidates::Turn::Command(c) = t {
+        if let crate::candidates::Turn::Command(c) | crate::candidates::Turn::Called(c) = t {
             for p in command_steps(c) {
                 if r.last() != Some(&p) {
                     r.push(p);
