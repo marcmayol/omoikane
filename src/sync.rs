@@ -2294,6 +2294,10 @@ impl<'a> Applier<'a> {
                 // The fields this version doesn't know are stored with it, to write them back.
                 let extra = extra_to_text(&extra);
                 let o = Origin { created_at: &created_at, updated_at: &updated_at, hlc: &hlc, content_hlc: &content_hlc, author: &author, extra: &extra };
+                // The live text, if it carries a redaction (see `memory::adopt_redaction`, after the update).
+                let marked = |t: &str| t.contains("[redacted:");
+                let redacted_live = (local.is_some() && (marked(&title) || marked(&content) || versions.iter().any(|v| marked(&v.title) || marked(&v.content))))
+                    .then(|| (title.clone(), content.clone()));
                 // A line that doesn't pass the checks (empty or long title, empty content…) is
                 // skipped and counted: it never stops the sync.
                 if local.is_some() {
@@ -2339,6 +2343,10 @@ impl<'a> Applier<'a> {
                 // Whatever history comes: what already exists with that number stays.
                 for v in &versions {
                     memory::put_version(db, &id, v)?;
+                }
+                // Except a redaction made there: the versions here that only lack it take it.
+                if let Some((title, content)) = &redacted_live {
+                    memory::adopt_redaction(db, &id, (title, content), &versions)?;
                 }
                 Ok(())
             }

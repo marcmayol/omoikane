@@ -3393,6 +3393,35 @@ fn a_verdict_from_the_far_future_is_refused() {
     assert_eq!(open_db(&a).query_row("SELECT count(*) FROM verdict", [], |f| f.get::<_, i64>(0)).unwrap(), 0);
 }
 
+/// Redacting on one machine (the Redact button: `memory::redact`) also cleans the history of the
+/// others that had already received the secret: the version they keep of their previous text.
+#[test]
+fn a_redaction_reaches_the_other_machines_history() {
+    let p = Fixture::new("redactar-pares");
+    let a = p.machine("pc-a");
+    let no_redact = [("OMOIKANE_REDACT", "0")];
+    let secret = "ghp_Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2";
+    let text = format!("Use token {secret} on the verifier box");
+    let out = a.ok_at(&a.dir, &["--json", "remember", "-k", "fact", "-t", "Verifier token note", "--global", &text], &no_redact);
+    let id = serde_json::from_str::<serde_json::Value>(&out).unwrap()["id"].as_str().unwrap().to_string();
+    a.ok_at(&a.dir, &["sync", "init", &p.url(), "--yes"], &no_redact);
+    let b = p.machine("pc-b");
+    b.ok(&["sync", "join", a.ok(&["sync", "code"]).trim(), "--yes"]);
+    assert!(content_of(&b, &id).contains(secret), "B received it in clear");
+    {
+        let mut db = omoikane::db::open(&a.dir.join("o.db")).unwrap();
+        omoikane::memory::redact(&mut db, &id, None).unwrap();
+    }
+    a.sync();
+    b.sync();
+    assert!(!content_of(&b, &id).contains(secret));
+    let in_history = |what: &str| -> i64 {
+        open_db(&b).query_row(&format!("SELECT count(*) FROM memory_version WHERE memory_id = ?1 AND {what}"), [&id], |f| f.get(0)).unwrap()
+    };
+    assert_eq!(in_history("(content LIKE '%ghp_%' OR title LIKE '%ghp_%')"), 0, "nothing of the secret is left in B's history");
+    assert!(in_history("content LIKE '%[redacted:%'") > 0, "the history is still there, redacted");
+}
+
 /// A join code is someone else's text: a URL with git's `ext::` transport never runs its command, even
 /// if the user's git configuration allows that transport.
 #[test]

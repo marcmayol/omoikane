@@ -1643,6 +1643,44 @@ pub(crate) fn put_version(db: &Connection, id: &str, v: &Version) -> Result<()> 
     Ok(())
 }
 
+/// A redaction made on another computer (`redact`) reaching this one through a line of memory `id`:
+/// each version here whose title or content, redacted, is exactly what the line brings (its version with
+/// the same number, or its live text: the snapshot this computer just saved of its own previous text)
+/// takes that text, so the secret doesn't stay in this computer's history. Only text carrying a
+/// `[redacted:` mark, and only where it is the redaction of what is here: a line can't rewrite history
+/// with anything else. Returns how many versions changed.
+pub(crate) fn adopt_redaction(db: &Connection, id: &str, live: (&str, &str), incoming: &[Version]) -> Result<usize> {
+    const MARK: &str = "[redacted:";
+    let carries = |t: &str| t.contains(MARK);
+    if !carries(live.0) && !carries(live.1) && !incoming.iter().any(|v| carries(&v.title) || carries(&v.content)) {
+        return Ok(0);
+    }
+    let here: Vec<(i64, String, String)> = {
+        let mut q = db.prepare("SELECT version, title, content FROM memory_version WHERE memory_id = ?1")?;
+        q.query_map([id], |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?)))?.collect::<rusqlite::Result<_>>()?
+    };
+    // The text that replaces `mine`: the first candidate that is its redaction.
+    let pick = |mine: &str, candidates: &[&str]| -> Option<String> {
+        let redacted = crate::secrets::redact(mine).0;
+        candidates.iter().find(|c| carries(c) && **c != mine && **c == redacted).map(|c| c.to_string())
+    };
+    let mut n = 0;
+    for (version, title, content) in here {
+        let same = incoming.iter().find(|v| v.version == version);
+        let titles: Vec<&str> = same.map(|v| v.title.as_str()).into_iter().chain([live.0]).collect();
+        let contents: Vec<&str> = same.map(|v| v.content.as_str()).into_iter().chain([live.1]).collect();
+        let (t, c) = (pick(&title, &titles), pick(&content, &contents));
+        if t.is_some() || c.is_some() {
+            db.execute(
+                "UPDATE memory_version SET title = ?3, content = ?4 WHERE memory_id = ?1 AND version = ?2",
+                params![id, version, t.unwrap_or(title), c.unwrap_or(content)],
+            )?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
 /// A `memory_version` version from the columns `version, kind, title, content, paths, tags,
 /// changed_at, reason, extra` (starting at column `start`).
 fn version_from_row(f: &Row, start: usize) -> rusqlite::Result<Version> {
