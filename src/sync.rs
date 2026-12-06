@@ -558,7 +558,7 @@ impl KeyCheck {
 
     /// The clone's one; `None` if the repository doesn't have it.
     fn read(clone_dir: &Path) -> Option<KeyCheck> {
-        std::fs::read_to_string(clone_dir.join(CHECK_FILE)).ok().map(|t| KeyCheck::parse(&t))
+        read_regular(&clone_dir.join(CHECK_FILE)).map(|t| KeyCheck::parse(&t))
     }
 
     /// The id of the repository's current key.
@@ -1295,13 +1295,53 @@ fn reset_clone(clone_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+// The clone holds whatever anyone with push access committed, links included (git checks a link out as
+// a link). Nothing here follows one: following it would read or write outside the clone.
+
+/// Whether `path` is a link (to a file or a folder, broken or not).
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// Removes the link at `path`, never what it points to (on Windows a link to a folder is removed as a folder).
+fn remove_link(path: &Path) -> Result<()> {
+    if std::fs::remove_file(path).is_err() {
+        std::fs::remove_dir(path).with_context(|| format!("{}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// A regular folder of the clone (not a link to one).
+fn is_real_dir(e: &std::fs::DirEntry) -> bool {
+    e.file_type().is_ok_and(|t| t.is_dir())
+}
+
+/// The text of a file of the clone, only if it is a regular file (`None` if it is missing, a link or
+/// anything else).
+fn read_regular(path: &Path) -> Option<String> {
+    let m = std::fs::symlink_metadata(path).ok()?;
+    if !m.file_type().is_file() {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+/// Writes a fixed file of the clone: a link in its place is removed first and the file is written there.
+fn write_regular(path: &Path, text: &str) -> Result<()> {
+    if is_link(path) {
+        remove_link(path)?;
+    }
+    std::fs::write(path, text)?;
+    Ok(())
+}
+
 /// The repository's fixed files: no text conversions, and the key check.
 fn write_fixed_files(clone_dir: &Path, cipher: &Cipher) -> Result<()> {
     let attributes = clone_dir.join(".gitattributes");
-    if !attributes.exists() {
-        std::fs::write(attributes, "* -text\n")?;
+    if is_link(&attributes) || !attributes.exists() {
+        write_regular(&attributes, "* -text\n")?;
     }
-    let before = std::fs::read_to_string(clone_dir.join(CHECK_FILE)).ok();
+    let before = read_regular(&clone_dir.join(CHECK_FILE));
     let mut ch = before.as_deref().map(KeyCheck::parse).unwrap_or_default();
     let (opened, failed) = ch.verify(cipher);
     if !failed.is_empty() || (opened == 0 && !ch.lines.is_empty()) {
@@ -1317,20 +1357,20 @@ fn write_fixed_files(clone_dir: &Path, cipher: &Cipher) -> Result<()> {
     ch.current = ch.current_id();
     let text = ch.text();
     if before.as_deref() != Some(text.as_str()) {
-        std::fs::write(clone_dir.join(CHECK_FILE), text)?;
+        write_regular(&clone_dir.join(CHECK_FILE), &text)?;
     }
     // `omoikane.format`: if it's missing, this version's; if it is encrypted with a key older than the
     // local current one (a rotation), the same contents with the current one. Whatever can't be opened is not
     // touched.
     let format_file = clone_dir.join(REPO_FORMAT_FILE);
-    match std::fs::read_to_string(&format_file) {
-        Err(_) => std::fs::write(&format_file, cipher.encrypt(&serde_json::json!({ "min_reader": REPO_READER }).to_string())? + "\n")?,
-        Ok(t) => {
+    match read_regular(&format_file) {
+        None => write_regular(&format_file, &(cipher.encrypt(&serde_json::json!({ "min_reader": REPO_READER }).to_string())? + "\n"))?,
+        Some(t) => {
             if let Some((id, _)) = split_key_id(t.trim())
                 && id < cipher.current_id()
                 && let Ok(plain) = cipher.decrypt(t.trim())
             {
-                std::fs::write(&format_file, cipher.encrypt(&plain)? + "\n")?;
+                write_regular(&format_file, &(cipher.encrypt(&plain)? + "\n"))?;
             }
         }
     }
@@ -1339,7 +1379,7 @@ fn write_fixed_files(clone_dir: &Path, cipher: &Cipher) -> Result<()> {
 
 /// The `min_reader` of `omoikane.format` in the clone, if it has one and this machine can open it.
 fn required_reader(clone_dir: &Path, cipher: &Cipher) -> Option<u64> {
-    let t = std::fs::read_to_string(clone_dir.join(REPO_FORMAT_FILE)).ok()?;
+    let t = read_regular(&clone_dir.join(REPO_FORMAT_FILE))?;
     let plain = cipher.decrypt(t.trim()).ok()?;
     serde_json::from_str::<serde_json::Value>(&plain).ok()?.get("min_reader")?.as_u64()
 }
@@ -1368,12 +1408,12 @@ fn remove_old_files(clone_dir: &Path, machine: &str, cipher: &Cipher) -> Result<
         return Ok(());
     }
     for e in std::fs::read_dir(clone_dir)?.flatten() {
-        if e.file_name().to_string_lossy().starts_with('.') || !e.path().is_dir() {
+        if e.file_name().to_string_lossy().starts_with('.') || !is_real_dir(&e) {
             continue;
         }
         for n in &old_names {
             let f = e.path().join(n);
-            if f.exists() {
+            if std::fs::symlink_metadata(&f).is_ok() {
                 std::fs::remove_file(f)?;
             }
         }
@@ -1537,11 +1577,11 @@ fn export(db: &Connection, clone_dir: &Path, machine: &str, config: &Config, cip
     // This machine's files that no longer have anything are deleted.
     for e in std::fs::read_dir(clone_dir)?.flatten() {
         let folder = e.file_name().to_string_lossy().into_owned();
-        if folder.starts_with('.') || !e.path().is_dir() {
+        if folder.starts_with('.') || !is_real_dir(&e) {
             continue;
         }
         let f = e.path().join(&name);
-        if f.exists() && !files.contains_key(&folder) {
+        if std::fs::symlink_metadata(&f).is_ok() && !files.contains_key(&folder) {
             std::fs::remove_file(&f)?;
         }
     }
@@ -1549,12 +1589,17 @@ fn export(db: &Connection, clone_dir: &Path, machine: &str, config: &Config, cip
         // Sorted (by ciphertext, which is deterministic): the same contents give the same file.
         lines.sort();
         let dir = clone_dir.join(&folder);
+        // A link where this folder goes (committed by someone) is removed, not followed.
+        if is_link(&dir) {
+            remove_link(&dir)?;
+        }
         std::fs::create_dir_all(&dir)?;
         let dest = dir.join(&name);
         let text = lines.join("\n") + "\n";
-        if std::fs::read_to_string(&dest).ok().as_deref() != Some(text.as_str()) {
+        if read_regular(&dest).as_deref() != Some(text.as_str()) {
             let tmp = dir.join(format!(".{name}.tmp"));
-            std::fs::write(&tmp, text)?;
+            // (`rename` replaces a link at `dest` instead of following it.)
+            write_regular(&tmp, &text)?;
             std::fs::rename(&tmp, &dest)?;
         }
     }
@@ -1592,7 +1637,7 @@ fn files_to_read(db: &Connection, clone_dir: &Path, machine: &str, cipher: &Ciph
         None => {
             let mut all = Vec::new();
             for e in std::fs::read_dir(clone_dir)?.flatten() {
-                if e.file_name().to_string_lossy().starts_with('.') || !e.path().is_dir() {
+                if e.file_name().to_string_lossy().starts_with('.') || !is_real_dir(&e) {
                     continue;
                 }
                 for f in std::fs::read_dir(e.path())?.flatten() {
@@ -2732,7 +2777,7 @@ fn save_config(db: &Connection, r: &SyncPaths, config: &Config, cipher: &Cipher)
 
 fn has_memories_in(clone_dir: &Path) -> bool {
     std::fs::read_dir(clone_dir).into_iter().flatten().flatten().any(|e| {
-        e.path().is_dir()
+        is_real_dir(&e)
             && !e.file_name().to_string_lossy().starts_with('.')
             && std::fs::read_dir(e.path()).into_iter().flatten().flatten().any(|f| f.path().extension().is_some_and(|x| x == "jsonl"))
     })
@@ -2837,10 +2882,10 @@ pub fn join(db: &mut Connection, db_path: &Path, config: &Config, id: u32, key: 
         // A repository without a check (or still empty): the first line there is.
         None => std::fs::read_dir(&r.clone_dir)?
             .flatten()
-            .filter(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.'))
+            .filter(|e| is_real_dir(e) && !e.file_name().to_string_lossy().starts_with('.'))
             .flat_map(|e| std::fs::read_dir(e.path()).into_iter().flatten().flatten())
             .filter(|f| f.path().extension().is_some_and(|x| x == "jsonl"))
-            .find_map(|f| std::fs::read_to_string(f.path()).ok().and_then(|t| t.lines().next().map(String::from)))
+            .find_map(|f| read_regular(&f.path()).and_then(|t| t.lines().next().map(String::from)))
             .is_none_or(|l| cipher.decrypt(&l).is_ok()),
     };
     if !valid {
@@ -3772,5 +3817,55 @@ mod tests {
         // Another key with the same id doesn't pass, nor does one key's line placed as another's.
         assert_eq!(parsed.verify(&old.with_key(2, (1..65).collect())), (1, vec![2]));
         assert!(!both.opens(2, &ch.lines[&1]));
+    }
+
+    /// A link to a folder (on Windows a junction, which needs no privilege). `false` if it can't be made here.
+    fn link_dir(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(target, link).is_ok();
+        #[cfg(windows)]
+        return std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .is_ok_and(|o| o.status.success());
+    }
+
+    /// 1.21: a link committed to the repository (git checks it out as a link) is never followed: neither a
+    /// folder of the clone when writing this machine's file into it, nor the fixed files, nor a file to read.
+    #[test]
+    fn the_clone_never_follows_links() {
+        let t = crate::common::TempDir::new("sync-enlaces");
+        let (clone, outside) = (t.join("clone"), t.join("fuera"));
+        std::fs::create_dir_all(&clone).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        if !link_dir(&outside, &clone.join("global")) {
+            eprintln!("links can't be made here: skipped");
+            return;
+        }
+        let mut db = crate::db::open(&t.join("o.db")).unwrap();
+        let new = NewMemory { kind: Some(Kind::Fact), title: "Algo global".into(), content: "Para el clon.".into(), source: "cli".into(), ..Default::default() };
+        crate::memory::save(&mut db, new, None).unwrap();
+        let choice = SyncChoice { preferences: false, global: true, projects: Vec::new(), spaces: Vec::new(), author: None };
+        let config = config_for("x", &choice);
+        let cipher = Cipher::single(1, (1..65).collect());
+        // Reading through it: not a file of the repository.
+        std::fs::write(outside.join("m-x.jsonl"), "x\n").unwrap();
+        assert!(read_clone_file(&clone, &clone.join("global").join("m-x.jsonl")).is_err());
+        assert_eq!(export(&db, &clone, "pc-a", &config, &cipher).unwrap(), 1);
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1, "nothing was written outside the clone");
+        assert!(!is_link(&clone.join("global")) && clone.join("global").join(cipher.file("pc-a")).is_file());
+        #[cfg(unix)]
+        {
+            for f in [".gitattributes", CHECK_FILE, REPO_FORMAT_FILE] {
+                std::os::unix::fs::symlink(outside.join(f), clone.join(f)).unwrap();
+            }
+            write_fixed_files(&clone, &cipher).unwrap();
+            for f in [".gitattributes", CHECK_FILE, REPO_FORMAT_FILE] {
+                assert!(!outside.join(f).exists(), "{f} was written outside the clone");
+                assert!(std::fs::symlink_metadata(clone.join(f)).unwrap().file_type().is_file(), "{f}");
+            }
+        }
     }
 }
