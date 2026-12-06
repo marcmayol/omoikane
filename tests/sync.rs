@@ -435,6 +435,21 @@ fn warns_if_it_has_been_failing_for_a_while() {
     assert!(a.ok(&["doctor"]).contains("FAILING"));
 }
 
+/// 1.20.6: a profile that only syncs a space (a client's repository, no personal one) is warned too.
+#[test]
+fn warns_if_a_spaces_sync_has_been_failing_without_a_general_one() {
+    let p = Fixture::new("aviso-espacio");
+    let a = p.machine("pc-a");
+    let acme = p.other_repo("acme");
+    a.ok(&["sync", "init", "--space", "acme", &acme, "--yes"]);
+    assert!(!a.dir.join("o.sync.json").exists(), "no general repository");
+    let two_hours_ago = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - 7200;
+    let status = serde_json::json!({ "ultimo_ok": null, "ultimo_error": "git push: could not read from remote", "error_desde": two_hours_ago.to_string() });
+    std::fs::write(a.dir.join("o.sync-spaces/acme/estado.json"), status.to_string()).unwrap();
+    let o = a.ok_at(&a.dir, &["recall", "--session-start", "--format", "plain"], &[]);
+    assert!(o.contains("sync (space «acme») has been failing for 2 h"), "{o}");
+}
+
 impl Fixture {
     /// Pushes to the shared repository a hand-written file (what another program or a machine with
     /// another key would do).

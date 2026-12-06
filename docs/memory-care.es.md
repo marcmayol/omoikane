@@ -174,7 +174,7 @@ La verificación solo la da una persona. Una etiqueta `verified` es una etiqueta
 
 ## Copia diaria
 
-Al empezar la primera sesión de cada día, Omoikane copia la base a `~/.omoikane/backups/omoikane-<fecha>.db` y conserva las 7 últimas (`OMOIKANE_BACKUPS`; 0 = apagado). `omoi backup` la hace ahora (`--list` enseña las que hay) y `omoi doctor` dice cuándo fue la última.
+Al empezar la primera sesión de cada día, Omoikane copia la base a `~/.omoikane/backups/omoikane-<fecha>.db` y conserva las 7 últimas (`OMOIKANE_BACKUPS`; 0 = apagado). Si la copia falla, la siguiente sesión lo vuelve a intentar, y la papelera se vacía solo después de copiar. `omoi backup` la hace ahora (`--list` enseña las que hay) y `omoi doctor` dice cuándo fue la última.
 
 ## Importar de otras herramientas
 

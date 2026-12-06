@@ -106,6 +106,25 @@ pub fn auto_update(on: bool) -> Result<bool> {
     Ok(true)
 }
 
+/// Whether `claude plugin list` shows the Omoikane plugin installed but turned off («Status: ✘ disabled»).
+pub fn disabled_in(list: &str) -> bool {
+    let mut inside = false;
+    for line in list.lines() {
+        let t = line.trim();
+        if t.starts_with('❯') || t.is_empty() {
+            inside = t.trim_start_matches('❯').trim().starts_with(&format!("{PLUGIN}@"));
+        } else if inside && t.starts_with("Status:") {
+            return t.contains("disabled");
+        }
+    }
+    false
+}
+
+/// Whether the Omoikane plugin is installed in Claude Code but disabled: then it brings neither tools nor recall.
+pub fn disabled() -> bool {
+    claude(&["plugin", "list"]).is_ok_and(|o| disabled_in(&output_text(&o)))
+}
+
 /// Whether the Omoikane plugin is installed in Claude Code.
 pub fn installed() -> bool {
     claude(&["plugin", "list"]).is_ok_and(|o| output_text(&o).contains(&format!("{PLUGIN}@")))
@@ -120,4 +139,28 @@ pub fn run(steps: &[Step]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_disabled_plugin_is_told_apart() {
+        let list = "Installed plugins:
+
+  ❯ humanizar@drac
+    Version: 2.1.1
+    Status: ✘ disabled
+
+  ❯ omoikane@drac
+    Version: 1.20.5
+    Scope: user
+    Status: ✔ enabled
+";
+        assert!(!disabled_in(list), "another plugin's status isn't ours");
+        assert!(disabled_in(&list.replace("✔ enabled", "✘ disabled")));
+        assert!(!disabled_in("Installed plugins:
+"));
+    }
 }

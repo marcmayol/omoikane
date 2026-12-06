@@ -2297,7 +2297,20 @@ fn setup(agent: &str, yes: bool, dry_run: bool, no_auto_update: bool) -> Result<
     }
     let steps = omoikane::setup::plan()?;
     if steps.is_empty() {
-        println!("{}", tr!("Claude Code already has Omoikane: nothing to do.", "Claude Code ya tiene Omoikane: nada que hacer."));
+        if omoikane::setup::disabled() {
+            // Turned off on purpose or not, it isn't turned back on behind the user's back: it is said.
+            println!(
+                "{}",
+                tr!(
+                    "Claude Code has the Omoikane plugin installed but DISABLED: no memory tools nor automatic recall. To turn it on: claude plugin enable {}@{}",
+                    "Claude Code tiene el plugin de Omoikane instalado pero DESHABILITADO: sin herramientas de memoria ni recall automático. Para encenderlo: claude plugin enable {}@{}",
+                    omoikane::setup::PLUGIN,
+                    omoikane::setup::MARKETPLACE
+                )
+            );
+        } else {
+            println!("{}", tr!("Claude Code already has Omoikane: nothing to do.", "Claude Code ya tiene Omoikane: nada que hacer."));
+        }
         if omoikane::update::preference().is_none() || no_auto_update {
             ask_auto_update(yes, no_auto_update, dry_run)?;
         }

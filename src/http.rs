@@ -297,10 +297,22 @@ impl Viewpoint {
     }
 }
 
+/// The most a request body may bring (a memory, an import from the panel). A client on this machine
+/// that sends endless data gets an error instead of filling the memory of the server.
+const MAX_BODY: u64 = 32 * 1024 * 1024;
+
+/// The body of a request, up to `MAX_BODY`.
+fn read_body(request: &mut tiny_http::Request) -> Result<String> {
+    let mut body = String::new();
+    use std::io::Read as _;
+    std::io::Read::take(request.as_reader(), MAX_BODY + 1).read_to_string(&mut body)?;
+    anyhow::ensure!(body.len() as u64 <= MAX_BODY, "the request body is over {} MB", MAX_BODY / 1024 / 1024);
+    Ok(body)
+}
+
 /// The JSON body of a POST.
 fn json_body(request: &mut tiny_http::Request) -> Result<serde_json::Value> {
-    let mut body = String::new();
-    request.as_reader().read_to_string(&mut body)?;
+    let body = read_body(request)?;
     Ok(serde_json::from_str(&body)?)
 }
 
@@ -615,6 +627,14 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
                         Err(e) => Ok(error(400, &format!("{e:#}"))),
                     }
                 }
+                // Whether an edit's draft looks like it holds a secret: then the panel keeps it only in
+                // the open page, never in the browser's storage.
+                (Method::Post, "/api/looks-secret") => {
+                    let v = json_body(&mut request)?;
+                    let text = format!("{}
+{}", v["title"].as_str().unwrap_or_default(), v["content"].as_str().unwrap_or_default());
+                    Ok(json(200, serde_json::json!({ "secret": !crate::secrets::findings(&text).is_empty() }).to_string()))
+                }
                 (Method::Post, "/api/redact") => {
                     let v = json_body(&mut request)?;
                     let id = match memory::resolve_id(&base, v["id"].as_str().unwrap_or_default()) {
@@ -795,8 +815,7 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
                 (Method::Post, r) if r.starts_with("/tools/") => {
                     drop(base);
                     let name = &r["/tools/".len()..];
-                    let mut body = String::new();
-                    request.as_reader().read_to_string(&mut body)?;
+                    let body = read_body(&mut request)?;
                     match mcp::run_tool_full(db_path, m.dir, Some(name), &body, "http") {
                         Ok(out) => Ok(with_counts(json(if out.is_error { 400 } else { 200 }, out.text), out.counts)),
                         Err(e) => Ok(error(400, &format!("{e:#}"))),

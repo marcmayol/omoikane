@@ -48,6 +48,20 @@ if [ -z "$expected" ] || [ "$expected" != "$real" ]; then
   exit 1
 fi
 
+# The checksum only proves the download is whole: SHA256SUMS comes from the same place. Its Ed25519
+# signature proves it is Omoikane's (the same key `omoi upgrade` checks). It needs OpenSSL 3; with
+# LibreSSL (macOS) or no openssl, it says so and goes on with the checksum alone.
+if command -v openssl >/dev/null 2>&1 && openssl version 2>/dev/null | grep -q '^OpenSSL [3-9]'; then
+  curl -fsSL "$base/SHA256SUMS.sig" -o "$tmp/SHA256SUMS.sig"
+  printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAN58YHBFelYt4PAxtPJ+qmBYzq9702MN8Nh1KsBpqCbk=\n-----END PUBLIC KEY-----\n' > "$tmp/omoikane.pem"
+  if ! openssl pkeyutl -verify -pubin -inkey "$tmp/omoikane.pem" -rawin -in "$tmp/SHA256SUMS" -sigfile "$tmp/SHA256SUMS.sig" >/dev/null 2>&1; then
+    echo "omoikane: the release signature doesn't match Omoikane's key; nothing was installed." >&2
+    exit 1
+  fi
+else
+  echo "omoikane: no OpenSSL 3 here, so the release signature wasn't checked (the SHA-256 checksum was)." >&2
+fi
+
 tar -xzf "$tmp/$package" -C "$tmp"
 mkdir -p "$dir"
 mv "$tmp/omoi" "$dir/omoi"

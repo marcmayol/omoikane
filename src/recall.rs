@@ -608,6 +608,11 @@ fn path_ids(db: &Connection, project: &str, prompt: &str) -> Result<Vec<String>>
 }
 
 fn already_injected(db: &Connection, session: &str) -> Result<BTreeSet<String>> {
+    // An agent that sends no session id: there is no session to remember, and the empty key would
+    // be shared by every such agent (one would hide from another what it never showed).
+    if session.trim().is_empty() {
+        return Ok(BTreeSet::new());
+    }
     let mut q = db.prepare("SELECT memory_id FROM recall_log WHERE session = ?1")?;
     let v = q.query_map([session], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
     Ok(v)
@@ -620,7 +625,7 @@ fn record_injected(db: &mut Connection, session: &str, ids: &[String], project_i
         return Ok(());
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    for id in ids {
+    for id in ids.iter().filter(|_| !session.trim().is_empty()) {
         tx.execute(
             &format!("INSERT OR IGNORE INTO recall_log(session, memory_id, at, project_id) VALUES (?1, ?2, {}, ?3)", memory::NOW),
             params![session, id, project_id],

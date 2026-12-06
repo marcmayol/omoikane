@@ -3077,14 +3077,22 @@ pub fn notice(db_path: &Path) -> Option<String> {
                 .into(),
         );
     }
-    read_config(db_path).ok().flatten()?;
-    let e = read_status(db_path);
-    let failing_since = seconds(e.failing_since.as_deref()?);
+    // Every repository counts, the general one and each space's: a profile can have only spaces.
+    // The one failing for longest is told.
     let now = seconds(&now());
-    (now.saturating_sub(failing_since) >= 3600).then(|| {
+    let (since, space, e) = repos(db_path)
+        .into_iter()
+        .filter_map(|r| {
+            let e = read_status_from(&r);
+            let since = seconds(e.failing_since.as_deref()?);
+            Some((since, r.space, e))
+        })
+        .min_by_key(|(since, ..)| *since)?;
+    (now.saturating_sub(since) >= 3600).then(|| {
+        let which = space.map(|s| format!(" (space «{s}»)")).unwrap_or_default();
         format!(
-            "Omoikane sync has been failing for {} h (last error: {}). Tell the user; `omoi sync status` shows more.",
-            (now - failing_since) / 3600,
+            "Omoikane sync{which} has been failing for {} h (last error: {}). Tell the user; `omoi sync status` shows more.",
+            (now - since) / 3600,
             short_error(e.last_error.as_deref().unwrap_or_default())
         )
     })

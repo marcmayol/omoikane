@@ -376,3 +376,26 @@ fn one_refresh_at_a_time() {
     let remains: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM meta WHERE k = ?1)", [&key], |row| row.get(0)).unwrap();
     assert!(!remains, "it is released when done");
 }
+
+/// 1.20.6: a subfolder that can't be read during a refresh isn't "gone": its files stay in the index.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_folder_keeps_its_files_in_the_index() {
+    use std::os::unix::fs::PermissionsExt;
+    let (base, project, db) = setup("ilegible");
+    let docs = base.join("repo").join("docs");
+    let (folder, _) = d::add(&db, &project, &docs).unwrap();
+    assert_eq!(d::list(&db, &project).unwrap()[0].files, 2);
+    let guides = docs.join("guias");
+    std::fs::set_permissions(&guides, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // As root everything can be read: then there is nothing to check.
+    let readable = std::fs::read_dir(&guides).is_ok();
+    let r = d::refresh(&db, &folder);
+    std::fs::set_permissions(&guides, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if readable {
+        return;
+    }
+    let r = r.unwrap();
+    assert_eq!(r.removed, 0, "{r:?}");
+    assert_eq!(d::list(&db, &project).unwrap()[0].files, 2);
+}

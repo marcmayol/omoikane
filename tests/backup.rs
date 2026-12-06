@@ -494,3 +494,32 @@ fn made_personal_does_not_return_to_a_space_without_force() {
     e.ok("o.db", &["space", "unassign", "--force"]);
     e.ok("o.db", &["projects", "move", ".", "--space", "acme", "--force"]);
 }
+
+/// 1.20.6: a daily copy that fails isn't marked as done (the next session tries again the same
+/// day), it leaves the trash alone, and a new copy never removes the good one before it is in place.
+#[test]
+fn a_failed_daily_backup_is_retried_and_keeps_the_previous_copy() {
+    let e = Env::new("copia-diaria");
+    e.id("o.db", "fact", "Algo", "Para que haya base.");
+    let path = e.file("o.db");
+    let db = omoikane::db::open(&path).unwrap();
+    let folder = omoikane::backup::backups_dir(&path);
+    // The backups folder is a file: the copy can't be made.
+    std::fs::write(&folder, "no soy una carpeta").unwrap();
+    assert!(omoikane::backup::daily_backup(&db, &path).is_none());
+    let marked: Option<String> = db.query_row("SELECT v FROM meta WHERE k = 'copia_dia'", [], |r| r.get(0)).ok();
+    assert_eq!(marked, None, "a failed copy must not mark the day");
+    // Fixed, the same day: the next session makes it.
+    std::fs::remove_file(&folder).unwrap();
+    let made = omoikane::backup::daily_backup(&db, &path).expect("the retry makes the copy");
+    assert!(made.exists());
+    // And only once a day.
+    assert!(omoikane::backup::daily_backup(&db, &path).is_none());
+    // A manual copy over it leaves no temporary files and a copy that opens.
+    omoikane::backup::make_backup(&db, &path).unwrap();
+    let names: Vec<String> = std::fs::read_dir(&folder).unwrap().flatten().map(|x| x.file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    let copy = rusqlite::Connection::open(&made).unwrap();
+    let n: i64 = copy.query_row("SELECT count(*) FROM memory", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1);
+}

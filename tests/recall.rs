@@ -403,3 +403,26 @@ fn recall_says_what_it_left_out() {
     assert!(t.lines().rev().nth(1).unwrap().contains("1 over the per-prompt limit"), "{t}");
     assert!(recall::on_prompt(&mut db, "/p", &entry("s1", "vale, sigue"), None).unwrap().is_none());
 }
+
+/// 1.20.6: two agents that send no session id don't share "already shown in this session": the same
+/// prompt brings the memory to each, and nothing is recorded under an empty session.
+#[test]
+fn without_a_session_id_nothing_is_hidden_as_already_shown() {
+    let (_dir, mut db) = base("sin-sesion");
+    memory::save(
+        &mut db,
+        NewMemory { project: "/p".into(), kind: Some(Kind::Decision), title: "Pasarela de pago: Redsys".into(), content: "Se eligió Redsys y no Stripe porque el banco lo exige.".into(), ..Default::default() },
+        None,
+    )
+    .unwrap();
+    let prompt = "Estoy pensando en cambiar la pasarela de pago a Stripe";
+    for _ in 0..2 {
+        let t = recall::on_prompt(&mut db, "/p", &entry("", prompt), None).unwrap();
+        assert!(t.is_some_and(|t| t.contains("Redsys")));
+    }
+    let logged: i64 = db.query_row("SELECT count(*) FROM recall_log WHERE trim(session) = ''", [], |r| r.get(0)).unwrap();
+    assert_eq!(logged, 0);
+    // With an id, the second time it is already shown.
+    assert!(recall::on_prompt(&mut db, "/p", &entry("s", prompt), None).unwrap().is_some_and(|t| t.contains("Redsys")));
+    assert!(recall::on_prompt(&mut db, "/p", &entry("s", prompt), None).unwrap().is_none_or(|t| !t.contains("Redsys")));
+}

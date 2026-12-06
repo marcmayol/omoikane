@@ -4,6 +4,24 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.20.6 (2026-12-06)
+
+### Fixes from an outside review
+An independent review of 1.20.1 (code read and installed, with tests) found these; each fix has its test.
+- **Daily backup.** A copy that failed (a full disk, a locked folder) still marked the day as done, so no session tried again until the next day, and the trash was purged before the copy. Now the day is marked only once the copy is made, a failure is retried by the next session, and the purge comes after the copy. A new copy is written under a name of its own and put in place with one rename: the good copy of the day is never deleted first, and two sessions starting together don't share a temporary file.
+- **Obsidian export.** A note edited in Obsidian that can't be read (its YAML header broken by hand, not UTF-8, over 1 MB) was overwritten by the next export. Now it is kept as it is, and if the vault can't be looked at nothing is written.
+- **Updating on Windows.** The new binary is copied whole next to the old one and then put in place with two renames, so a cut copy never leaves `omoi.exe` half written; if putting it back fails too, the error says where each binary is.
+- **Release signature when installing.** `install.sh`, `install.ps1` and the Claude Code plugin's first download now also check the Ed25519 signature of `SHA256SUMS` (as `omoi upgrade` already did) with OpenSSL 3 when the system has it (on Windows, the one Git brings). Without it they say so and check the checksum alone, as before.
+- **Agent setup.** `omoi setup <agent>` said all was well when the MCP entry pointed to an `omoi` that had been moved or reinstalled elsewhere; now it repairs that entry (only the `command`) and leaves a working one alone. `omoi setup claude` says when the plugin is installed but disabled, with the command to turn it on, instead of "nothing to do".
+- **Drafts in the panel.** What you write while editing a memory was kept in the browser's `localStorage`, which outlives the browser, and without the secret check that saving applies: a key pasted and left unsaved stayed in Chrome's files. Now drafts live only in the tab (`sessionStorage`, gone when the browser closes), and one that looks like it holds a key, a token or a password is kept only in the open page. Drafts left by earlier versions move to the tab once and are erased from `localStorage`.
+- **Documentation index.** A subfolder that couldn't be read during a refresh made its files count as deleted; now the refresh counts as incomplete and keeps them.
+- **Sync notice.** The "sync has been failing for N h" notice at session start only looked at the personal repository; a profile that syncs only spaces is warned too, naming the space.
+- **Agents without a session id** shared "already shown in this session" under an empty key: one could hide from another a memory it never showed. Without an id nothing is recorded as shown.
+- **Smaller ones.** An unreadable trash history stops the export with the memory's id instead of exporting it empty. An import whose dates can't be set keeps the memory and goes on. Panel request bodies are capped at 32 MB. A damaged tokenizer cache is refused and rebuilt instead of trusting its sizes. The plugin module type-checks cleanly (no `setTimeout`: it uses the engine's clock) and declares `github.com` as its network host. A CLI test no longer depends on the agent that runs it.
+
+### Compatibility
+- Nothing that is stored or exchanged changes: database schema (10), sync, exports, MCP and HTTP are the same as in 1.20.5, so 1.20.6 and every earlier 1.x sync with each other.
+
 ## 1.20.5 (2026-12-05)
 
 ### Validity in time: what held on day X

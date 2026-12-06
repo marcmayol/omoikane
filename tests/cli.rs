@@ -382,8 +382,10 @@ fn obsidian_what_does_not_get_in_is_not_lost() {
     assert_eq!(e.json(&["import", "--obsidian", v])["created"].as_u64(), Some(1));
     let m = e.json(&["recent"]).as_array().unwrap().iter().find(|m| m["content"] == "La base de datos es Postgres.").cloned().unwrap();
     e.ok(&["update", &id(&m), "--pin", "-c", "La base de datos es Postgres 16 (revisado).", "-r", "a mano"]);
-    let as_person: Vec<(String, &str)> = std::env::vars().map(|(k, _)| k).filter(|k| k.starts_with("CLAUDE") || k == "AI_AGENT").map(|k| (k, "")).collect();
-    let as_person: Vec<(&str, &str)> = as_person.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+    // As a person: without any agent's variables (Claude Code, Codex… whoever runs the tests) and
+    // with a name of its own, not the system user's (a sandbox can have none).
+    let as_person: Vec<(&str, &str)> =
+        omoikane::verified::AGENT_ENV_VARS.iter().map(|k| (*k, "")).chain([("OMOIKANE_AUTHOR", "Persona de prueba")]).collect();
     let o = e.omoi_with(&["verify", &id(&m), "--yes"], None, &as_person);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(e.json(&["get", &id(&m)])["verified"].is_object());

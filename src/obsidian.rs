@@ -73,8 +73,12 @@ fn export_with(db: &Connection, vault: &Path, what: ExportScope, overwrite: &BTr
 
     // What was edited in Obsidian and not yet imported is neither overwritten nor deleted (see `pending`).
     let by_id: HashMap<&str, usize> = p.notes.iter().enumerate().map(|(i, n)| (n.m.id.as_str(), i)).collect();
-    let mut kept: BTreeSet<PathBuf> = BTreeSet::new();
-    for (path, l) in vault_notes(&root, &mut Vec::new()).unwrap_or_default() {
+    // A note that can't be read (not UTF-8, its YAML header broken by hand, too big) may hold an
+    // edit too: it is kept as it is. And if the vault can't be looked at, nothing is written.
+    let mut unread = Vec::new();
+    let notes = vault_notes_with(&root, &mut Vec::new(), &mut unread)?;
+    let mut kept: BTreeSet<PathBuf> = unread.into_iter().filter(|p| !overwrite.contains(p)).collect();
+    for (path, l) in notes {
         if !overwrite.contains(&path) && pending(&l, &p, &by_id, &sign_key, &scope) {
             kept.insert(path);
         }
@@ -668,6 +672,11 @@ fn scope_of(db: &Connection, what: ExportScope) -> Result<String> {
 /// The notes in `<vault>/omoikane/` (except `_ficheros/`, hidden ones and symbolic links), with the
 /// limits of an OKF bundle. What gets skipped goes to `notices`.
 fn vault_notes(root: &Path, notices: &mut Vec<String>) -> Result<Vec<(PathBuf, ReadNote)>> {
+    vault_notes_with(root, notices, &mut Vec::new())
+}
+
+/// [`vault_notes`], also giving the `.md` notes it had to skip (`unread`).
+fn vault_notes_with(root: &Path, notices: &mut Vec<String>, unread: &mut Vec<PathBuf>) -> Result<Vec<(PathBuf, ReadNote)>> {
     let mut r = Vec::new();
     let mut seen = 0usize;
     let mut stack = vec![root.to_path_buf()];
@@ -706,15 +715,20 @@ fn vault_notes(root: &Path, notices: &mut Vec<String>) -> Result<Vec<(PathBuf, R
             }
             if std::fs::metadata(&p).is_ok_and(|m| m.len() > crate::okf::MAX_CONCEPT) {
                 notices.push(tr!("{rel}: over 1 MB, skipped", "{rel}: de más de 1 MB, saltada"));
+                unread.push(p);
                 continue;
             }
             let Ok(text) = std::fs::read_to_string(&p) else {
                 notices.push(tr!("{rel}: not UTF-8 text, skipped", "{rel}: no es texto UTF-8, saltada"));
+                unread.push(p);
                 continue;
             };
             match parse_note(&stem_of(Path::new(&name)), &text) {
                 Some(l) => r.push((p, l)),
-                None => notices.push(tr!("{rel}: its YAML header can't be read, skipped", "{rel}: no se puede leer su cabecera YAML, saltada")),
+                None => {
+                    notices.push(tr!("{rel}: its YAML header can't be read, skipped", "{rel}: no se puede leer su cabecera YAML, saltada"));
+                    unread.push(p);
+                }
             }
         }
     }

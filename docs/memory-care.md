@@ -174,7 +174,7 @@ Verification only ever comes from a person. A `verified` tag is just a tag, on e
 
 ## Daily copy
 
-At the first session start of each day, Omoikane copies the database to `~/.omoikane/backups/omoikane-<date>.db` and keeps the last 7 (`OMOIKANE_BACKUPS`; 0 = off). `omoi backup` does it now (`--list` shows the copies there are), and `omoi doctor` says when the last one was.
+At the first session start of each day, Omoikane copies the database to `~/.omoikane/backups/omoikane-<date>.db` and keeps the last 7 (`OMOIKANE_BACKUPS`; 0 = off). If the copy fails, the next session tries again; the trash is purged only after the copy. `omoi backup` does it now (`--list` shows the copies there are), and `omoi doctor` says when the last one was.
 
 ## Importing from other tools
 

@@ -36,9 +36,9 @@ let seenSession: string | undefined
 let askedBeforeCompaction = false
 let compactionThreshold: number | undefined
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
   // Subagents named "Project: task" (it was the agent-names plugin): see names.ts.
-  registerNames(on)
+  registerNames(on, options)
   on('session.start', async ($, e, next) => {
     const prep = await ready($)
     if (prep !== undefined) await registerTools($, prep)
@@ -251,7 +251,8 @@ function notOlder(v: string | undefined, version: string): boolean {
   if (v === undefined) return false
   const a = v.split('.').map(Number), b = version.split('.').map(Number)
   if (a.length !== 3 || b.length !== 3 || a.some(isNaN) || b.some(isNaN) || a[0] !== b[0]) return v === version
-  return a[1] > b[1] || (a[1] === b[1] && a[2] >= b[2])
+  const [, a1 = 0, a2 = 0] = a, [, b1 = 0, b2 = 0] = b
+  return a1 > b1 || (a1 === b1 && a2 >= b2)
 }
 
 async function versionOf($: any, omoi: string): Promise<string | undefined> {
@@ -278,13 +279,14 @@ async function install($: any, version: string, windows: boolean, binDir: string
       'Darwin arm64': 'aarch64-apple-darwin',
       'Darwin x86_64': 'x86_64-apple-darwin',
     }
-    target = table[`${os} ${machine}`]
-    if (target === undefined) throw new Error(`no prebuilt omoi for ${os} ${machine}; install it with: cargo install omoikane`)
+    const found = table[`${os} ${machine}`]
+    if (found === undefined) throw new Error(`no prebuilt omoi for ${os} ${machine}; install it with: cargo install omoikane`)
+    target = found
   }
   const pkg = `omoi-${target}.${windows ? 'zip' : 'tar.gz'}`
   const base = `https://github.com/${REPO}/releases/download/v${version}`
 
-  const sums = await withTimeout($.http.fetch(`${base}/SHA256SUMS`), 60_000, "SHA256SUMS didn't arrive in 60 s")
+  const sums: { ok: boolean; status: number; text: string } = await withTimeout($, $.http.fetch(`${base}/SHA256SUMS`), 60_000, "SHA256SUMS didn't arrive in 60 s")
   if (!sums.ok) throw new Error(`can't download SHA256SUMS (HTTP ${sums.status})`)
   const expected = sums.text
     .split('\n')
@@ -294,6 +296,7 @@ async function install($: any, version: string, windows: boolean, binDir: string
 
   if (windows) await $.process.run(['cmd', '/c', 'mkdir', binDir.replaceAll('/', '\\')])
   else await $.process.run(['mkdir', '-p', binDir])
+  await checkSignature($, base, binDir, windows)
   const file = `${binDir}/${pkg}`
   await download($, `${base}/${pkg}`, file, windows)
 
@@ -355,15 +358,55 @@ async function download($: any, url: string, file: string, windows: boolean): Pr
 }
 
 // `p`, or an error if it takes longer than `ms`.
-async function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const limit = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), ms)
-  })
+// With the engine's clock: a hooks module has no `setTimeout`.
+async function withTimeout<T>($: any, p: Promise<T>, ms: number, message: string): Promise<T> {
+  const stop = new AbortController()
+  // When `p` wins, the wait is aborted and the limit never settles.
+  const limit = $.clock.sleep(ms, { signal: stop.signal }).then(
+    () => {
+      throw new Error(message)
+    },
+    () => new Promise<never>(() => {}),
+  ) as Promise<never>
   try {
     return await Promise.race([p, limit])
   } finally {
-    clearTimeout(timer)
+    stop.abort()
+  }
+}
+
+// Omoikane's Releases key (the one `omoi upgrade` checks), as OpenSSL reads it.
+const RELEASE_KEY_PEM = '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAN58YHBFelYt4PAxtPJ+qmBYzq9702MN8Nh1KsBpqCbk=\n-----END PUBLIC KEY-----\n'
+
+// The checksum only proves the download is whole: SHA256SUMS comes from the same place. Its Ed25519
+// signature proves it is Omoikane's. The module has no Ed25519 of its own, so it uses OpenSSL 3 if the
+// system has one (on Windows, Git's); without it the checksum alone is checked, as before.
+async function checkSignature($: any, base: string, binDir: string, windows: boolean): Promise<void> {
+  const candidates = windows
+    ? ['openssl', 'C:/Program Files/Git/mingw64/bin/openssl.exe', 'C:/Program Files/Git/usr/bin/openssl.exe']
+    : ['openssl']
+  let openssl: string | undefined
+  for (const c of candidates) {
+    try {
+      const v = await $.process.run([c, 'version'])
+      if (v.exitCode === 0 && /^OpenSSL [3-9]/.test(v.stdout.trim())) {
+        openssl = c
+        break
+      }
+    } catch {
+      // Not there: try the next one.
+    }
+  }
+  if (openssl === undefined) return
+  const sums = `${binDir}/SHA256SUMS`, sig = `${binDir}/SHA256SUMS.sig`, pem = `${binDir}/omoikane-release.pem`
+  try {
+    await download($, `${base}/SHA256SUMS`, sums, windows)
+    await download($, `${base}/SHA256SUMS.sig`, sig, windows)
+    await $.fs.write(pem, RELEASE_KEY_PEM)
+    const r = await $.process.run([openssl, 'pkeyutl', '-verify', '-pubin', '-inkey', pem, '-rawin', '-in', sums, '-sigfile', sig])
+    if (r.exitCode !== 0) throw new Error("the release signature doesn't match Omoikane's key; nothing was installed")
+  } finally {
+    for (const f of [sums, sig, pem]) await remove($, f, windows)
   }
 }
 

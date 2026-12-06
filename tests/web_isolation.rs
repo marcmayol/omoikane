@@ -380,3 +380,21 @@ fn web_sync_only_shows_the_space_repository() {
     assert_eq!(v["configured"], false, "{v}");
     assert!(v["url"].is_null() && v["author"].is_null(), "{v}");
 }
+
+/// 1.20.6: the panel asks whether an edit's draft looks like it holds a secret before keeping it in
+/// the browser; the answer uses the same check as saving.
+#[test]
+fn the_panel_asks_whether_a_draft_holds_a_secret() {
+    let p = Fixture { dir: common::TempDir::new("borrador-secreto") };
+    let home = p.home();
+    std::fs::create_dir_all(&home).unwrap();
+    p.ok(&home, &["remember", "-k", "fact", "-t", "Algo", "--global", "Para que haya base."]);
+    let s = serve(&p, &home);
+    let ask = |content: &str| {
+        let (code, body) = s.post("/api/looks-secret", serde_json::json!({ "title": "Nota", "content": content }));
+        assert_eq!(code, 200, "{body}");
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["secret"].as_bool().unwrap()
+    };
+    assert!(!ask("Texto normal sin nada raro."));
+    assert!(ask("export GH_TOKEN=ghp_4f9KzR2mXq8LwT6vN1bJ7cY3sH5dA0pE9uQ2"));
+}

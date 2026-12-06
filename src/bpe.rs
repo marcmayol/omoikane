@@ -200,10 +200,20 @@ impl Bpe {
         for (i, x) in bytes.iter_mut().enumerate() {
             *x = u32_at(b, 44 + 4 * i);
         }
+        // The sizes in the header are checked against the file before using them: a cut or damaged
+        // cache must fail here (and be rebuilt), not overflow or reserve gigabytes.
         let chars_start = 44 + 1024;
-        let merges_start = chars_start + 8 * n_chars;
-        let mut i = merges_start + 16 * (1usize << bits);
-        ensure!(i <= b.len(), "{FILE}: truncated");
+        let merges_start = n_chars.checked_mul(8).and_then(|x| x.checked_add(chars_start));
+        let end = (bits < usize::BITS - 5)
+            .then(|| 1usize << bits)
+            .and_then(|slots| slots.checked_mul(16))
+            .zip(merges_start)
+            .and_then(|(m, s)| s.checked_add(m));
+        let Some((merges_start, mut i)) = merges_start.zip(end).filter(|(_, e)| *e <= b.len()) else {
+            bail!("{FILE}: truncated");
+        };
+        // Each added token takes at least 9 bytes (id, length and one byte).
+        ensure!(n_added <= (b.len() - i) / 9, "{FILE}: truncated");
         let mut added = HashMap::with_capacity(n_added);
         let mut lens = vec![Vec::new(); 256];
         for _ in 0..n_added {
@@ -385,5 +395,39 @@ impl Bpe {
             }
         }
         ids.extend(s.iter().filter(|x| x.alive).map(|x| x.c));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 1.20.6: a compiled cache with absurd sizes in its header is refused (and rebuilt by
+    /// `open_or_compile`) instead of overflowing or reserving memory it doesn't have.
+    #[test]
+    fn a_damaged_header_is_refused_not_trusted() {
+        let d = std::env::temp_dir().join(format!("omoi-bpe-cabecera-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let json = d.join("tokenizer.json");
+        std::fs::write(&json, "{}").unwrap();
+        let (len, mtime) = fingerprint(&json).unwrap();
+        let header = |bits: u32, n_chars: u32, n_added: u32| {
+            let mut o = Vec::new();
+            o.extend_from_slice(MAGIC);
+            o.extend_from_slice(&len.to_le_bytes());
+            o.extend_from_slice(&mtime.to_le_bytes());
+            for x in [0u32, 0, bits, n_chars, n_added] {
+                o.extend_from_slice(&x.to_le_bytes());
+            }
+            o.extend_from_slice(&[0xff; 1024]);
+            o.extend_from_slice(&[0; 64]);
+            o
+        };
+        let dest = d.join(FILE);
+        for (bits, n_chars, n_added) in [(70, 0, 0), (60, 0, 0), (2, u32::MAX, 0), (1, 0, u32::MAX)] {
+            std::fs::write(&dest, header(bits, n_chars, n_added)).unwrap();
+            assert!(Bpe::open(&json, &dest).is_err(), "bits {bits}, chars {n_chars}, added {n_added}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

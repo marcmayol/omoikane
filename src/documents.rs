@@ -221,19 +221,31 @@ type Seen = (String, i64, u64);
 /// or `SKIP`, and without following symbolic links, to files or folders: an `a.md` pointing to
 /// `/dev/zero` or to `~/.ssh/id_rsa` is not documentation. The second value, how many are left out for
 /// going past `MAX_FILES`.
-fn walk(root: &Path) -> Result<(Vec<Seen>, usize)> {
+fn walk(root: &Path) -> Result<(Vec<Seen>, usize, bool)> {
     let mut v = Vec::new();
     let mut pending = vec![root.to_path_buf()];
     let mut left_out = 0;
+    // A folder or entry that couldn't be looked at: what is under it isn't known to be gone.
+    let mut unreadable = false;
     while let Some(dir) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for e in entries.flatten() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            unreadable = true;
+            continue;
+        };
+        for e in entries {
+            let Ok(e) = e else {
+                unreadable = true;
+                continue;
+            };
             let name = e.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') {
                 continue;
             }
             // The type of the entry itself, without following the link: a link is neither folder nor file.
-            let Ok(kind) = e.file_type() else { continue };
+            let Ok(kind) = e.file_type() else {
+                unreadable = true;
+                continue;
+            };
             let path = e.path();
             if kind.is_dir() {
                 if !SKIP.contains(&name.as_str()) {
@@ -252,13 +264,16 @@ fn walk(root: &Path) -> Result<(Vec<Seen>, usize)> {
                 left_out += 1;
                 continue;
             }
-            let Ok(meta) = e.metadata() else { continue };
+            let Ok(meta) = e.metadata() else {
+                unreadable = true;
+                continue;
+            };
             let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
             let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
             v.push((rel, mtime, meta.len()));
         }
     }
-    Ok((v, left_out))
+    Ok((v, left_out, unreadable))
 }
 
 /// Reads a documentation file, or nothing if it isn't a regular file or goes past
@@ -542,8 +557,8 @@ fn refresh_with(db: &Connection, folder: &str, lock: Option<&Lock>) -> Result<Re
     if !root.is_dir() {
         return Ok(r);
     }
-    let (files, left_out) = walk(&root)?;
-    let truncated = left_out > 0;
+    let (files, left_out, unreadable) = walk(&root)?;
+    let truncated = left_out > 0 || unreadable;
     let heartbeat = || {
         if let Some(c) = lock {
             c.heartbeat();
@@ -587,7 +602,7 @@ fn refresh_with(db: &Connection, folder: &str, lock: Option<&Lock>) -> Result<Re
         batch.push(Indexed { path: rel.clone(), mtime: *mtime, size: *size as i64, chunks });
     }
     save_batch(db, folder, batch)?;
-    // What is gone, only if the whole folder was walked.
+    // What is gone, only if the whole folder was walked (nothing left out, nothing unreadable).
     if !truncated {
         let gone: Vec<i64> = before.iter().filter(|(p, _)| !seen.contains(p.as_str())).map(|(_, x)| x.0).collect();
         if !gone.is_empty() {

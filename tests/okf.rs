@@ -1055,3 +1055,24 @@ fn evidence_travels_in_the_bundle() {
     okf::import(&mut z, None, &okf::read(&bundle).unwrap(), &Destination::Project("/q".into()), false, true).unwrap();
     assert_eq!(all_memories(&z).remove(0).evidence.len(), 2);
 }
+
+/// 1.20.6: a note edited in Obsidian whose YAML header got broken can't be read, so it can't be
+/// imported either; exporting again must leave it as it is instead of writing the memory over it.
+#[test]
+fn obsidian_export_keeps_a_note_it_cannot_read() {
+    let dir = common::TempDir::new("obsidian-ilegible");
+    let mut db = db::open(&dir.join("o.db")).unwrap();
+    let id = save(&mut db, "", Kind::Fact, "Nota del vault", "Texto original.", &[], &[]);
+    let vault = dir.join("vault");
+    omoikane::obsidian::export(&db, &vault, ExportScope::Personal).unwrap();
+    let note = files(&vault.join("omoikane"))
+        .into_iter()
+        .map(|r| vault.join("omoikane").join(r))
+        .find(|p| read(p).contains("Texto original."))
+        .expect("the exported note");
+    let edited = "---\ntitle: [sin cerrar\n---\nMi edición a mano que no se puede perder.\n";
+    std::fs::write(&note, edited).unwrap();
+    memory::update(&mut db, &id, memory::Changes { content: Some("Texto cambiado en Omoikane.".into()), ..Default::default() }, None).unwrap();
+    omoikane::obsidian::export(&db, &vault, ExportScope::Personal).unwrap();
+    assert_eq!(read(&note), edited);
+}

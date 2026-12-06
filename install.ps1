@@ -30,6 +30,23 @@ try {
     $actual = (Get-FileHash (Join-Path $tmp $package) -Algorithm SHA256).Hash.ToLower()
     if (-not $expected -or $expected -ne $actual) { throw "the SHA-256 checksum of $package doesn't match; nothing was installed" }
 
+    # The checksum only proves the download is whole: SHA256SUMS comes from the same place. Its Ed25519
+    # signature proves it is Omoikane's (the same key `omoi upgrade` checks). Windows has no Ed25519 of
+    # its own: it is checked with OpenSSL 3 if there is one (Git for Windows brings it); if not, it says so.
+    $openssl = Get-Command openssl -ErrorAction SilentlyContinue
+    foreach ($c in @("$env:ProgramFiles\Git\mingw64\bin\openssl.exe", "$env:ProgramFiles\Git\usr\bin\openssl.exe")) {
+        if (-not $openssl -and (Test-Path $c)) { $openssl = Get-Command $c }
+    }
+    if ($openssl -and ((& $openssl version) -match '^OpenSSL [3-9]')) {
+        Invoke-WebRequest -UseBasicParsing "$base/SHA256SUMS.sig" -OutFile (Join-Path $tmp 'SHA256SUMS.sig')
+        $pem = Join-Path $tmp 'omoikane.pem'
+        [IO.File]::WriteAllText($pem, "-----BEGIN PUBLIC KEY-----`nMCowBQYDK2VwAyEAN58YHBFelYt4PAxtPJ+qmBYzq9702MN8Nh1KsBpqCbk=`n-----END PUBLIC KEY-----`n")
+        & $openssl pkeyutl -verify -pubin -inkey $pem -rawin -in (Join-Path $tmp 'SHA256SUMS') -sigfile (Join-Path $tmp 'SHA256SUMS.sig') *> $null
+        if ($LASTEXITCODE -ne 0) { throw "the release signature doesn't match Omoikane's key; nothing was installed" }
+    } else {
+        Write-Warning "no OpenSSL 3 here, so the release signature wasn't checked (the SHA-256 checksum was)."
+    }
+
     Expand-Archive (Join-Path $tmp $package) -DestinationPath $tmp -Force
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     $exe = Join-Path $dir 'omoi.exe'

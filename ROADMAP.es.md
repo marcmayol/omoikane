@@ -47,6 +47,7 @@ Decidido que no, con el motivo:
 
 | Versión | Fecha | Qué trajo |
 |---|---|---|
+| 1.20.6 | 2026-12-06 | Arreglos de una revisión externa: la copia diaria que falla se reintenta y nunca borra la buena, la exportación a Obsidian respeta las notas que no puede leer, el cambio de binario en Windows es más seguro, los instaladores comprueban la firma de la Release y `setup` repara una entrada MCP cuyo `omoi` se movió |
 | 1.20.5 | 2026-12-05 | Vigencia en el tiempo: `valid_from` / `valid_until` en una memoria, `search --as-of` para «qué valía el día X», un recall que deja de ofrecer lo que ya no vale, y las memorias de periodos distintos se guardan como historia y no como duplicadas |
 | 1.20.1 | 2026-12-04 | El grafo del segundo cerebro en 3D: arrastrar gira la nube y solo se mueve cuando la mueves tú; un botón pasa del 3D al mapa plano y vuelve |
 | 1.20.0 | 2026-12-04 | Un aviso al empezar la sesión cuando la memoria da una versión del proyecto más vieja que su etiqueta de git más nueva |

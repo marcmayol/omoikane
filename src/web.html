@@ -422,7 +422,7 @@ const T = ES ? {
   verifyT: 'Respondes de que este texto es correcto. Si alguien lo cambia, deja de estar verificada.',
   edit: 'Editar', editT: 'Cambiar el título y el texto', titleL: 'Título', write: 'Escribir', preview: 'Vista previa', save: 'Guardar', saving: 'Guardando…',
   discardSure: '¿Descartar los cambios?', discard: 'Descartar', keepEditing: 'Seguir editando', changedMeanwhile: 'Esta memoria ha cambiado mientras la editabas.', saveAnyway: 'Guardar igualmente',
-  emptyTitle: 'El título no puede quedar vacío.', editHint: 'Ctrl+Intro guarda. Lo escrito se queda en este navegador hasta que lo guardes o lo descartes.', draftKept: 'Borrador sin guardar',
+  emptyTitle: 'El título no puede quedar vacío.', editHint: 'Ctrl+Intro guarda. Lo escrito se queda en esta pestaña hasta que lo guardes o lo descartes (si parece llevar una clave, solo mientras la tengas abierta).', draftKept: 'Borrador sin guardar',
   noLink: n => `Ninguna memoria se llama [[${n}]]`,
   pin: 'Fijar', unpin: 'Desfijar', history: 'Historial completo', hideHistory: 'Ocultar historial', moveTo: 'Mover a…', move: 'Mover', otherFolder: 'Otra carpeta…', folderPrompt: 'Ruta de la carpeta del proyecto:',
   forget: 'Olvidar', forgetSure: '¿Olvidarla para siempre?', yesForget: 'Sí, olvidar', cancel: 'Cancelar', lastChange: 'Último cambio', noHistory: 'Sin cambios anteriores.', loading: 'Cargando…',
@@ -491,7 +491,7 @@ const T = ES ? {
   verifyT: 'You vouch that this text is right. If anyone changes it, it is no longer verified.',
   edit: 'Edit', editT: 'Change the title and the text', titleL: 'Title', write: 'Write', preview: 'Preview', save: 'Save', saving: 'Saving…',
   discardSure: 'Discard the changes?', discard: 'Discard', keepEditing: 'Keep editing', changedMeanwhile: 'This memory changed while you were editing it.', saveAnyway: 'Save anyway',
-  emptyTitle: 'The title cannot be empty.', editHint: 'Ctrl+Enter saves. What you write stays in this browser until you save or discard it.', draftKept: 'Unsaved draft',
+  emptyTitle: 'The title cannot be empty.', editHint: 'Ctrl+Enter saves. What you write stays in this tab until you save or discard it (if it seems to hold a key, only while the page is open).', draftKept: 'Unsaved draft',
   noLink: n => `No memory is called [[${n}]]`,
   pin: 'Pin', unpin: 'Unpin', history: 'Full history', hideHistory: 'Hide history', moveTo: 'Move to…', move: 'Move', otherFolder: 'Another folder…', folderPrompt: 'Path of the project folder:',
   forget: 'Forget', forgetSure: 'Forget it for good?', yesForget: 'Yes, forget', cancel: 'Cancel', lastChange: 'Last change', noHistory: 'No earlier versions.', loading: 'Loading…',
@@ -1019,13 +1019,47 @@ function resolveLink(name, from) {
 }
 
 /* ---------- Editing a memory (1.18): title and text, from any panel ---------- */
-// What is written is kept in this browser (localStorage) until it is saved or discarded on purpose:
-// closing the panel, changing page or reloading doesn't lose it.
-const editing = new Set(), editPreview = new Set();
+// What is written is kept until it is saved or discarded on purpose: closing the panel, changing page
+// or reloading doesn't lose it. Only in this tab (sessionStorage, gone when the browser closes), and
+// a draft that looks like it holds a key, a token or a password (the same check as when saving) is
+// not written even there: it lives only in the open page, so a secret never sits in the browser's files.
+const editing = new Set(), editPreview = new Set(), liveDrafts = new Map(), secretDrafts = new Set();
 const draftKey = id => 'omoi-draft:' + id;
-function draftOf(id) { try { return JSON.parse(localStorage.getItem(draftKey(id)) || 'null'); } catch (e) { return null; } }
-function saveDraft(id, d) { try { localStorage.setItem(draftKey(id), JSON.stringify(d)); } catch (e) {} }
-function dropDraft(id) { try { localStorage.removeItem(draftKey(id)); } catch (e) {} }
+function draftOf(id) {
+  if (liveDrafts.has(id)) return liveDrafts.get(id);
+  try { return JSON.parse(sessionStorage.getItem(draftKey(id)) || 'null'); } catch (e) { return null; }
+}
+const draftChecks = new Map();
+function saveDraft(id, d) {
+  liveDrafts.set(id, d);
+  // Written to the tab only once the server says it holds nothing that looks secret.
+  try { if (secretDrafts.has(id)) sessionStorage.removeItem(draftKey(id)); } catch (e) {}
+  clearTimeout(draftChecks.get(id));
+  draftChecks.set(id, setTimeout(async () => {
+    let secret = true;
+    try {
+      const r = await fetch('/api/looks-secret', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders }, body: JSON.stringify({ title: d.title, content: d.content }) });
+      if (r.ok) secret = (await r.json()).secret === true;
+    } catch (e) {}
+    if (liveDrafts.get(id) !== d) return;
+    if (secret) secretDrafts.add(id); else secretDrafts.delete(id);
+    try { if (secret) sessionStorage.removeItem(draftKey(id)); else sessionStorage.setItem(draftKey(id), JSON.stringify(d)); } catch (e) {}
+  }, 300));
+}
+// Up to 1.20.5 drafts went to localStorage, which outlives the browser: they are moved to this tab
+// once (through the same check) and erased from there.
+try {
+  for (const k of Object.keys(localStorage).filter(k => k.startsWith('omoi-draft:'))) {
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem(k)); } catch (e) {}
+    localStorage.removeItem(k);
+    if (d && !draftOf(k.slice(11))) saveDraft(k.slice(11), d);
+  }
+} catch (e) {}
+function dropDraft(id) {
+  liveDrafts.delete(id); secretDrafts.delete(id); clearTimeout(draftChecks.get(id));
+  try { sessionStorage.removeItem(draftKey(id)); } catch (e) {}
+}
 const vf = m => (m.valid && m.valid.from) || '', vu = m => (m.valid && m.valid.until) || '';
 const draftChanged = (m, d) => !!d && (d.title !== m.title || d.content !== m.content || (d.from ?? vf(m)) !== vf(m) || (d.until ?? vu(m)) !== vu(m));
 function editHTML(m) {

@@ -6,7 +6,7 @@
 
 use crate::embed::Model;
 use crate::memory::{self, NewMemory, Kind};
-use crate::{project, vectors};
+use crate::{project, tr, vectors};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, params};
 use serde::Deserialize;
@@ -234,17 +234,22 @@ pub fn save(db: &mut Connection, model: Option<&Model>, incoming: Vec<Incoming>,
             }
         };
         // The source dates, if they make sense: «2026-10-28 13:28:16» or already in our own format.
+        // The memory is already saved: if putting its dates fails, it keeps today's and the import goes
+        // on (cutting here would leave the rest out, and a retry would skip this one as a duplicate).
+        r.saved += 1;
         for (column, value) in [("created_at", e.created), ("updated_at", e.updated)] {
             if let Some(v) = value.filter(|v| !v.is_empty()) {
-                db.execute(
+                let dated = db.execute(
                     &format!(
                         "UPDATE memory SET {column} = strftime('%Y-%m-%dT%H:%M:%fZ', ?1) WHERE id = ?2 AND strftime('%Y-%m-%dT%H:%M:%fZ', ?1) IS NOT NULL"
                     ),
                     params![v.trim_end_matches('Z').replace('T', " "), id],
-                )?;
+                );
+                if let Err(err) = dated {
+                    eprintln!("omoikane: «{title}»: {}: {err:#}", tr!("saved without its original date", "guardada sin su fecha original"));
+                }
             }
         }
-        r.saved += 1;
     }
     Ok(r)
 }

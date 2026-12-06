@@ -303,7 +303,9 @@ pub fn export(db: &Connection, db_path: &Path, scope: &Scope, encrypt: bool, out
                 continue;
             }
             let (memory, versions_json): (String, String) = (row.get(1)?, row.get(2)?);
-            let versions = serde_json::from_str(&versions_json).unwrap_or_default();
+            // A history that can't be read stops the export: an empty one would lose it without saying so.
+            let versions = if versions_json.trim().is_empty() { Ok(Vec::new()) } else { serde_json::from_str(&versions_json) }
+                .with_context(|| tr!("the trash history of {id} can't be read", "no se puede leer el historial en la papelera de {id}"))?;
             let space = if everything { sync::trash_space(db, &memory)? } else { String::new() };
             let Some(l) = Line::forgotten(db, id, &memory, versions, row.get(3)?, row.get(4)?, row.get(5)?)? else { continue };
             write(&l, Some(&space), out)?;
@@ -593,30 +595,60 @@ pub fn make_backup(db: &Connection, db_path: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(&folder)?;
     let today: String = db.query_row("SELECT strftime('%Y-%m-%d', 'now')", [], |r| r.get(0))?;
     let dest = folder.join(format!("omoikane-{today}.db"));
-    // `VACUUM INTO` doesn't overwrite: it's written aside and renamed at the end.
-    let tmp = folder.join(format!(".omoikane-{today}.db.tmp"));
-    let _ = std::fs::remove_file(&tmp);
-    db.execute("VACUUM INTO ?1", [tmp.to_string_lossy().as_ref()])?;
-    let _ = std::fs::remove_file(&dest);
-    std::fs::rename(&tmp, &dest)?;
+    // `VACUUM INTO` doesn't overwrite: it's written aside, under a name of this run only (two sessions
+    // can start at once), and then put in place with a single rename, which replaces the old copy also
+    // on Windows. Until then the previous copy of the day stays whole.
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let tmp = folder.join(format!(".omoikane-{today}.{}-{stamp}.db.tmp", std::process::id()));
+    let made = db
+        .execute("VACUUM INTO ?1", [tmp.to_string_lossy().as_ref()])
+        .map_err(anyhow::Error::from)
+        .and_then(|_| std::fs::rename(&tmp, &dest).map_err(anyhow::Error::from));
+    if let Err(e) = made {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
     for (path, _) in backups(db_path).into_iter().skip(backups_to_keep().max(1)) {
         let _ = std::fs::remove_file(path);
     }
     Ok(dest)
 }
 
-/// When the first session of the day starts: the copy and the trash purge. Never fails nor repeats
-/// on the same day (it records it in `meta`).
+/// When the first session of the day starts: the copy and then the trash purge. Never fails nor
+/// repeats on the same day once the copy is made (it records it in `meta`); if the copy fails, the day
+/// is left unmarked and the trash untouched, so the next session tries again.
 pub fn daily_backup(db: &Connection, db_path: &Path) -> Option<PathBuf> {
     let today: String = db.query_row("SELECT strftime('%Y-%m-%d', 'now')", [], |r| r.get(0)).ok()?;
     let last: Option<String> = db.query_row("SELECT v FROM meta WHERE k = 'copia_dia'", [], |r| r.get(0)).optional().ok()?;
     if last.as_deref() == Some(today.as_str()) {
         return None;
     }
-    db.execute("INSERT OR REPLACE INTO meta(k, v) VALUES ('copia_dia', ?1)", [&today]).ok()?;
-    let _ = memory::purge(db, memory::trash_days());
-    if backups_to_keep() == 0 {
+    // The day is claimed first, so two sessions starting together don't both copy; a failed copy gives it back.
+    let claimed = db
+        .execute(
+            "INSERT INTO meta(k, v) VALUES ('copia_dia', ?1) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE v IS NOT excluded.v",
+            [&today],
+        )
+        .ok()?;
+    if claimed == 0 {
         return None;
     }
-    make_backup(db, db_path).ok()
+    if backups_to_keep() == 0 {
+        let _ = memory::purge(db, memory::trash_days());
+        return None;
+    }
+    match make_backup(db, db_path) {
+        Ok(path) => {
+            let _ = memory::purge(db, memory::trash_days());
+            Some(path)
+        }
+        Err(e) => {
+            eprintln!("omoikane: {}: {e:#}", tr!("today's backup failed; the next session tries again", "la copia de hoy ha fallado; la próxima sesión lo vuelve a intentar"));
+            let _ = match &last {
+                Some(v) => db.execute("UPDATE meta SET v = ?1 WHERE k = 'copia_dia'", [v]),
+                None => db.execute("DELETE FROM meta WHERE k = 'copia_dia'", []),
+            };
+            None
+        }
+    }
 }

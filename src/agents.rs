@@ -220,10 +220,7 @@ pub fn plan(agent: &str) -> Result<Vec<FileChange>> {
             let d = h.join(".gemini");
             if let Some(c) = json_change(d.join("settings.json"), tr!("MCP server and recall hooks", "servidor MCP y hooks del recall"), &|j| {
                 let servers = object_at(j, "mcpServers")?;
-                let a = !servers.contains_key("omoikane");
-                if a {
-                    servers.insert("omoikane".into(), json!({ "command": omoi, "args": ["mcp"] }));
-                }
+                let a = put_server(servers, json!({ "command": omoi, "args": ["mcp"] }));
                 let b = claude_style_hook(j, "SessionStart", Some("*"), &format!("{} recall --session-start --format gemini", command_prefix(&omoi, Shell::Powershell)))?;
                 let c = claude_style_hook(j, "BeforeAgent", Some("*"), &format!("{} recall --format gemini", command_prefix(&omoi, Shell::Powershell)))?;
                 let on_close = format!("{} recall --session-end", command_prefix(&omoi, Shell::Powershell));
@@ -242,11 +239,7 @@ pub fn plan(agent: &str) -> Result<Vec<FileChange>> {
             let d = h.join(".cursor");
             if let Some(c) = json_change(d.join("mcp.json"), tr!("MCP server", "servidor MCP"), &|j| {
                 let servers = object_at(j, "mcpServers")?;
-                if servers.contains_key("omoikane") {
-                    return Ok(false);
-                }
-                servers.insert("omoikane".into(), json!({ "type": "stdio", "command": omoi, "args": ["mcp"] }));
-                Ok(true)
+                Ok(put_server(servers, json!({ "type": "stdio", "command": omoi, "args": ["mcp"] })))
             })? {
                 v.push(c);
             }
@@ -279,11 +272,7 @@ pub fn plan(agent: &str) -> Result<Vec<FileChange>> {
             let d = from_env_var("XDG_CONFIG_HOME").map_or_else(|| h.join(".config").join("opencode"), |x| x.join("opencode"));
             if let Some(c) = json_change(d.join("opencode.json"), tr!("MCP server", "servidor MCP"), &|j| {
                 let servers = object_at(j, "mcp")?;
-                if servers.contains_key("omoikane") {
-                    return Ok(false);
-                }
-                servers.insert("omoikane".into(), json!({ "type": "local", "command": [omoi, "mcp"], "enabled": true }));
-                Ok(true)
+                Ok(put_server(servers, json!({ "type": "local", "command": [omoi, "mcp"], "enabled": true })))
             })? {
                 v.push(c);
             }
@@ -304,10 +293,7 @@ pub fn plan(agent: &str) -> Result<Vec<FileChange>> {
             let d = h.join(".qwen");
             if let Some(c) = json_change(d.join("settings.json"), tr!("MCP server and recall hooks", "servidor MCP y hooks del recall"), &|j| {
                 let servers = object_at(j, "mcpServers")?;
-                let a = !servers.contains_key("omoikane");
-                if a {
-                    servers.insert("omoikane".into(), json!({ "command": omoi, "args": ["mcp"] }));
-                }
+                let a = put_server(servers, json!({ "command": omoi, "args": ["mcp"] }));
                 let b = claude_style_hook(j, "SessionStart", Some("startup|resume|clear|compact"), &format!("{} recall --session-start", command_prefix(&omoi, Shell::Powershell)))?;
                 let c = claude_style_hook(j, "UserPromptSubmit", None, &format!("{} recall", command_prefix(&omoi, Shell::Powershell)))?;
                 let on_close = format!("{} recall --session-end", command_prefix(&omoi, Shell::Powershell));
@@ -428,10 +414,7 @@ pub fn plan(agent: &str) -> Result<Vec<FileChange>> {
             let rules_path = rules.to_string_lossy().replace('\\', "/");
             if let Some(c) = json_change(d.join("kilo.jsonc"), tr!("MCP server and instructions", "servidor MCP e instrucciones"), &|j| {
                 let servers = object_at(j, "mcp")?;
-                let a = !servers.contains_key("omoikane");
-                if a {
-                    servers.insert("omoikane".into(), json!({ "type": "local", "command": [omoi, "mcp"], "enabled": true }));
-                }
+                let a = put_server(servers, json!({ "type": "local", "command": [omoi, "mcp"], "enabled": true }));
                 if !j.get("instructions").is_some_and(Value::is_array) {
                     j["instructions"] = json!([]);
                 }
@@ -514,8 +497,64 @@ fn mcp_toml(v: &mut Vec<FileChange>, toml: PathBuf, omoi: &str) -> Result<()> {
         let sep = if current.is_empty() || current.ends_with('\n') { "" } else { "\n" };
         let content = format!("{current}{sep}\n[mcp_servers.omoikane]\ncommand = {}\nargs = [\"mcp\"]\n", toml_string(omoi));
         v.push(FileChange { file: toml, what: tr!("MCP server", "servidor MCP"), content, delete: false });
+    } else if let Some(content) = repair_toml_command(&current, omoi) {
+        v.push(FileChange { file: toml, what: tr!("MCP server (its omoi no longer exists)", "servidor MCP (su omoi ya no existe)"), content, delete: false });
     }
     Ok(())
+}
+
+/// The `config.toml` with the `command` of `[mcp_servers.omoikane]` pointing to `omoi`, if the one
+/// there is a path that no longer exists. Only that line changes; the rest of the file stays as it is.
+fn repair_toml_command(current: &str, omoi: &str) -> Option<String> {
+    let mut inside = false;
+    let mut changed = false;
+    let mut out = String::with_capacity(current.len());
+    for line in current.split_inclusive('\n') {
+        let t = line.trim();
+        if t.starts_with('[') {
+            inside = t == "[mcp_servers.omoikane]";
+        } else if inside
+            && !changed
+            && let Some(value) = t.strip_prefix("command").map(str::trim_start).and_then(|r| r.strip_prefix('='))
+        {
+            let value = value.trim();
+            let path = if let Some(x) = value.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+                Some(x.replace("\\\\", "\\").replace("\\\"", "\""))
+            } else {
+                value.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')).map(str::to_string)
+            };
+            if path.as_deref().is_some_and(missing_path) {
+                let end = if line.ends_with("\r\n") { "\r\n" } else if line.ends_with('\n') { "\n" } else { "" };
+                out.push_str(&format!("command = {}{end}", toml_string(omoi)));
+                changed = true;
+                continue;
+            }
+        }
+        out.push_str(line);
+    }
+    changed.then_some(out)
+}
+
+/// Puts Omoikane's MCP server in `servers` if it isn't there, or if the one there points to an
+/// `omoi` that no longer exists (moved, reinstalled elsewhere): that one can't start, and leaving it
+/// would leave the agent without memory while `setup` says all is well. One that works is left as it is.
+fn put_server(servers: &mut serde_json::Map<String, Value>, entry: Value) -> bool {
+    if servers.get("omoikane").is_some_and(|cur| !missing_binary(cur)) {
+        return false;
+    }
+    servers.insert("omoikane".into(), entry);
+    true
+}
+
+/// Whether an MCP entry (`"command": "…"` or `"command": ["…", "mcp"]`) runs a path that isn't there.
+fn missing_binary(entry: &Value) -> bool {
+    let c = &entry["command"];
+    c.as_str().or_else(|| c.get(0).and_then(Value::as_str)).is_some_and(missing_path)
+}
+
+/// A command written as a path (not a bare name looked up in the PATH) whose file doesn't exist.
+fn missing_path(command: &str) -> bool {
+    (command.contains('/') || command.contains('\\')) && !Path::new(command).exists()
 }
 
 /// Registers the MCP server as `entry` under `root` (`mcpServers`, `mcp`, `amp.mcpServers`…).
@@ -523,11 +562,7 @@ fn mcp_in(v: &mut Vec<FileChange>, file: PathBuf, root: &str, entry: Value) -> R
     let root = root.to_string();
     if let Some(c) = json_change(file, tr!("MCP server", "servidor MCP"), &move |j| {
         let servers = object_at(j, &root)?;
-        if servers.contains_key("omoikane") {
-            return Ok(false);
-        }
-        servers.insert("omoikane".into(), entry.clone());
-        Ok(true)
+        Ok(put_server(servers, entry.clone()))
     })? {
         v.push(c);
     }
@@ -721,5 +756,26 @@ mod tests {
             assert_eq!(with_spaces, "\"C:/Mis cosas/omoi.exe\"");
         }
         assert_eq!(command_prefix("C:/Mis cosas/omoi.exe", Shell::Unknown), "\"C:/Mis cosas/omoi.exe\"");
+    }
+
+    /// 1.20.6: an MCP entry whose `omoi` was moved is repaired; one that works, or a bare name
+    /// looked up in the PATH, is left alone, and so is the rest of the user's file.
+    #[test]
+    fn a_server_pointing_to_a_missing_omoi_is_repaired() {
+        let gone = "C:/no-existe/omoi-viejo/omoi.exe";
+        let toml = format!("model = \"o3\"\r\n\r\n[mcp_servers.omoikane]\r\ncommand = \"{gone}\"\r\nargs = [\"mcp\"]\r\n\r\n[mcp_servers.otro]\r\ncommand = \"/no/existe/otro\"\r\n");
+        let fixed = repair_toml_command(&toml, "D:/nuevo/omoi.exe").expect("repaired");
+        assert_eq!(fixed, toml.replace(&format!("command = \"{gone}\""), "command = \"D:/nuevo/omoi.exe\""));
+        assert!(fixed.contains("command = \"/no/existe/otro\""), "another server isn't touched");
+        let here = std::env::current_exe().unwrap().to_string_lossy().replace('\\', "/");
+        assert_eq!(repair_toml_command(&format!("[mcp_servers.omoikane]\ncommand = '{here}'\n"), "x"), None);
+        assert_eq!(repair_toml_command("[mcp_servers.omoikane]\ncommand = \"omoi\"\n", "x"), None);
+
+        let mut servers = serde_json::Map::new();
+        servers.insert("omoikane".into(), json!({ "command": [gone, "mcp"] }));
+        assert!(put_server(&mut servers, json!({ "command": "nuevo" })));
+        assert_eq!(servers["omoikane"]["command"], "nuevo");
+        servers.insert("omoikane".into(), json!({ "command": "omoi", "args": ["mcp", "--extra"] }));
+        assert!(!put_server(&mut servers, json!({ "command": "nuevo" })), "a working one is the user's");
     }
 }

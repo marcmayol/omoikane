@@ -47,6 +47,7 @@ Decided against, with the reason:
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.20.6 | 2026-12-06 | Fixes from an outside review: a daily backup that fails is retried and never deletes the good copy, the Obsidian export keeps notes it can't read, a safer binary swap on Windows, release signatures checked when installing, and setup repairs an MCP entry whose `omoi` moved |
 | 1.20.5 | 2026-12-05 | Validity in time: `valid_from` / `valid_until` on a memory, `search --as-of` for "what held on day X", recall that stops offering what no longer holds, and memories of different periods kept as history instead of duplicates |
 | 1.20.1 | 2026-12-04 | The second brain's graph in 3D: dragging turns the cloud, which only moves when you move it, and a button switches between 3D and the flat map |
 | 1.20.0 | 2026-12-04 | A warning at session start when the memory gives an older version of the project than its newest git tag |

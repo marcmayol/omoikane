@@ -240,10 +240,30 @@ pub fn download_version(new: &str, dir: &Path) -> Result<PathBuf> {
 pub fn replace(exe: &Path, new: &Path) -> Result<()> {
     let dir = exe.parent().context("dir")?;
     if cfg!(windows) {
-        let old = dir.join(format!("omoi.viejo-{VERSION}-{}.exe", now()));
-        std::fs::rename(exe, &old).context(tr!("can't move the running binary aside", "no se puede apartar el binario en uso"))?;
-        if let Err(e) = std::fs::copy(new, exe) {
-            let _ = std::fs::rename(&old, exe);
+        // The new one is copied whole next to it first; then two renames, which don't leave a half
+        // binary: the running one aside (it can be renamed while in use) and the new one in its place.
+        let stamp = now();
+        let staged = dir.join(format!("omoi.nuevo-{stamp}.exe"));
+        if let Err(e) = std::fs::copy(new, &staged) {
+            let _ = std::fs::remove_file(&staged);
+            return Err(e.into());
+        }
+        let old = dir.join(format!("omoi.viejo-{VERSION}-{stamp}.exe"));
+        if let Err(e) = std::fs::rename(exe, &old) {
+            let _ = std::fs::remove_file(&staged);
+            return Err(anyhow::Error::from(e).context(tr!("can't move the running binary aside", "no se puede apartar el binario en uso")));
+        }
+        if let Err(e) = std::fs::rename(&staged, exe) {
+            if let Err(back) = std::fs::rename(&old, exe) {
+                bail!(tr!(
+                    "{} couldn't be replaced ({e}) nor put back ({back}): the previous binary is {} and the new one {}",
+                    "no se pudo reemplazar {} ({e}) ni volver a dejarlo ({back}): el binario anterior está en {} y el nuevo en {}",
+                    exe.display(),
+                    old.display(),
+                    staged.display()
+                ));
+            }
+            let _ = std::fs::remove_file(&staged);
             return Err(e.into());
         }
     } else {
@@ -259,13 +279,14 @@ pub fn replace(exe: &Path, new: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Deletes the `omoi.viejo-*` an update left behind (if no longer in use).
+/// Deletes the `omoi.viejo-*` (and a `omoi.nuevo-*` cut halfway) an update left behind (if no longer in use).
 pub fn clean_old() {
     let Ok(exe) = std::env::current_exe() else { return };
     let Some(dir) = exe.parent() else { return };
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
-        if e.file_name().to_string_lossy().starts_with("omoi.viejo-") {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with("omoi.viejo-") || name.starts_with("omoi.nuevo-") {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -415,6 +436,13 @@ mod tests {
         std::fs::write(&new, "new").unwrap();
         replace(&exe, &new).unwrap();
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
+        // 1.20.6: nothing staged is left behind, and on Windows the old one is aside, whole.
+        let names: Vec<String> = std::fs::read_dir(d.join("")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert!(!names.iter().any(|n| n.starts_with("omoi.nuevo") || n.starts_with(".omoi.nuevo")), "{names:?}");
+        if cfg!(windows) {
+            let old = names.iter().find(|n| n.starts_with("omoi.viejo-")).expect("the old one aside");
+            assert_eq!(std::fs::read_to_string(d.join(old)).unwrap(), "old");
+        }
     }
 
     #[test]

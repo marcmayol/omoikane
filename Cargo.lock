@@ -2126,7 +2126,7 @@ dependencies = [
 
 [[package]]
 name = "omoikane"
-version = "1.20.5"
+version = "1.20.6"
 dependencies = [
  "aes-siv",
  "anyhow",
