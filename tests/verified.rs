@@ -543,3 +543,19 @@ fn the_brain() {
     assert!(page.contains(r"cerebro(\/[0-9A-Za-z]+)?"), "the token's `to` lets the brain through");
     assert!(page.contains("reason: 'edited from the web view'"), "an edit from the view says so in the history");
 }
+
+/// 1.21 (Codex 17): a verification date that can't be read (the `at` of an imported OKF seal) falls back
+/// to now, as documented, instead of failing and dropping the seal: SQLite's NULL is read as "none".
+#[test]
+fn an_unreadable_verification_date_means_now() {
+    let dir = common::TempDir::new("sello-fecha-mala");
+    let mut db = omoikane::db::open(&dir.join("o.db")).unwrap();
+    let n = omoikane::memory::NewMemory { project: "/p".into(), kind: Some(omoikane::memory::Kind::Fact), title: "T".into(), content: "C.".into(), ..Default::default() };
+    let id = omoikane::memory::save(&mut db, n, None).unwrap().id;
+    let today: String = db.query_row("SELECT strftime('%Y-%m-%d', 'now')", [], |f| f.get(0)).unwrap();
+    for bad in ["not a date", "2026-13-45", "yesterday"] {
+        let (m, _) = omoikane::verified::verify_at(&mut db, &id, "Marc", Some(bad)).unwrap_or_else(|e| panic!("{bad}: {e:#}"));
+        let v = m.verified.expect("still verified");
+        assert!(v.at.starts_with(&today), "{bad}: {}", v.at);
+    }
+}
