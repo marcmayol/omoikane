@@ -207,7 +207,7 @@ pub fn export(db: &Connection, dir: &Path, what: ExportScope) -> Result<ExportCo
         let description = description_of(&m.content, &m.title);
         let text = render_concept(m, r, &group_of(m).title, data.get(&m.id), &rel, &description, &footer, key.as_deref());
         let file = dir.join(format!("{r}.md"));
-        write_if_changed(&file, &text, Some(&mut c))?;
+        write_if_changed(dir, &file, &text, Some(&mut c))?;
         written.insert(file);
         // Into its folder's index, and each folder into the one above.
         let (parent, name) = r.rsplit_once('/').unwrap_or(("", r));
@@ -247,7 +247,7 @@ pub fn export(db: &Connection, dir: &Path, what: ExportScope) -> Result<ExportCo
             s += &format!("* [{}](/{r}.md) - {d}\n", link_text(t));
         }
         let file = dir.join(folder).join(format!("{OVERVIEW}.md"));
-        write_if_changed(&file, &s, None)?;
+        write_if_changed(dir, &file, &s, None)?;
         written.insert(file);
         folders.entry(folder.clone()).or_default().1.push((format!("{OVERVIEW}.md"), title.clone(), description));
         folders.entry(String::new()).or_default().0.insert(folder.clone());
@@ -281,7 +281,7 @@ pub fn export(db: &Connection, dir: &Path, what: ExportScope) -> Result<ExportCo
         }
         s += &format!("\n{MARKER}\n");
         let p = if folder.is_empty() { dir.join("index.md") } else { dir.join(folder).join("index.md") };
-        write_if_changed(&p, &s, None)?;
+        write_if_changed(dir, &p, &s, None)?;
         written.insert(p);
     }
 
@@ -300,7 +300,7 @@ pub fn export(db: &Connection, dir: &Path, what: ExportScope) -> Result<ExportCo
     }
     s += &format!("\n{MARKER}\n");
     let p = dir.join("log.md");
-    write_if_changed(&p, &s, None)?;
+    write_if_changed(dir, &p, &s, None)?;
     written.insert(p);
 
     c.deleted = prune(dir, &written)?;
@@ -719,9 +719,9 @@ fn is_relative(p: &str) -> bool {
     !p.starts_with('/') && !p.starts_with('~') && !p.contains(':') && !p.split('/').any(|x| x == "..")
 }
 
-/// Writes only if it changes (and counts it, if it's a concept).
-fn write_if_changed(path: &Path, text: &str, c: Option<&mut ExportCount>) -> Result<()> {
-    let existing = std::fs::read(path).ok();
+/// Writes only if it changes (and counts it, if it's a concept). `path` is below the bundle `root`.
+fn write_if_changed(root: &Path, path: &Path, text: &str, c: Option<&mut ExportCount>) -> Result<()> {
+    let existing = read_below(root, path)?;
     if existing.as_deref() == Some(text.as_bytes()) {
         if let Some(c) = c {
             c.unchanged += 1;
@@ -735,10 +735,76 @@ fn write_if_changed(path: &Path, text: &str, c: Option<&mut ExportCount>) -> Res
             c.created += 1;
         }
     }
-    if let Some(p) = path.parent() {
-        std::fs::create_dir_all(p)?;
+    write_below(root, path, text.as_bytes())
+}
+
+/// The error for a link found where an export writes: following it would write outside the folder.
+fn link_error(p: &Path) -> anyhow::Error {
+    anyhow::anyhow!(tr!(
+        "{} is a link (symbolic link or junction): an export does not write through links, so nothing lands outside the chosen folder; remove it or choose another folder",
+        "{} es un enlace (simbólico o junction): una exportación no escribe a través de enlaces, para no dejar nada fuera de la carpeta elegida; quítalo o elige otra carpeta",
+        p.display()
+    ))
+}
+
+/// Makes sure every folder from `root` (the folder the user chose, trusted as it is) down to `dir` is a
+/// real folder, creating the missing ones one by one: `create_dir_all` would go through a link someone
+/// left in a shared repository or a synced vault, and the export would land wherever it points.
+pub(crate) fn real_dir_below(root: &Path, dir: &Path) -> Result<()> {
+    let rest = dir.strip_prefix(root).with_context(|| format!("{} not below {}", dir.display(), root.display()))?;
+    if !root.is_dir() {
+        std::fs::create_dir_all(root).with_context(|| tr!("could not create {}", "no se pudo crear {}", root.display()))?;
     }
-    std::fs::write(path, text).with_context(|| tr!("could not write {}", "no se pudo escribir {}", path.display()))
+    let mut d = root.to_path_buf();
+    for part in rest.components() {
+        d.push(part);
+        match std::fs::symlink_metadata(&d) {
+            Ok(m) if m.file_type().is_symlink() || is_junction(&d) => return Err(link_error(&d)),
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => bail!(tr!("{} is not a folder", "{} no es una carpeta", d.display())),
+            Err(_) => std::fs::create_dir(&d).with_context(|| tr!("could not create {}", "no se pudo crear {}", d.display()))?,
+        }
+    }
+    Ok(())
+}
+
+/// What an export finds in `path` (below `root`), refusing links on the way: `None` if there is nothing.
+pub(crate) fn read_below(root: &Path, path: &Path) -> Result<Option<Vec<u8>>> {
+    if let Some(parent) = path.parent() {
+        real_dir_below(root, parent)?;
+    }
+    match std::fs::symlink_metadata(path) {
+        Err(_) => Ok(None),
+        Ok(m) if m.file_type().is_symlink() || is_junction(path) => Err(link_error(path)),
+        Ok(_) => Ok(std::fs::read(path).ok()),
+    }
+}
+
+/// Writes `path` (below `root`) without following links: the folders are checked, and the text goes to a
+/// new file next to it that then replaces it (a rename replaces a link itself, never what it points to).
+pub(crate) fn write_below(root: &Path, path: &Path, text: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let parent = path.parent().context("no parent")?;
+    real_dir_below(root, parent)?;
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) || is_junction(path) {
+        return Err(link_error(path));
+    }
+    let name = path.file_name().context("no file name")?.to_string_lossy();
+    let tmp = parent.join(format!(".{name}.{}.omoi-tmp", std::process::id()));
+    // A leftover from a run that died: removing it removes the entry, also if it were a link.
+    let _ = std::fs::remove_file(&tmp);
+    let written = (|| -> std::io::Result<()> {
+        // `create_new` never opens an existing entry, so it can't go through a link either.
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        f.write_all(text)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written.with_context(|| tr!("could not write {}", "no se pudo escribir {}", path.display()))
 }
 
 /// Deletes Omoikane's files that no longer come out (and the folders left empty): the concepts with
@@ -759,7 +825,8 @@ fn prune(root: &Path, written: &BTreeSet<PathBuf>) -> Result<usize> {
             let p = e.path();
             let Ok(t) = e.file_type() else { continue };
             if t.is_dir() {
-                if !e.file_name().to_string_lossy().starts_with('.') {
+                // A link to a folder is not walked: what it points to is not the bundle's.
+                if !e.file_name().to_string_lossy().starts_with('.') && not_a_link(&p) {
                     folders.push(p.clone());
                     pending.push(p);
                 }
@@ -2121,6 +2188,10 @@ pub mod yaml {
                 let n = l.n;
                 let text = l.text.clone();
                 let (key, rest) = split_key(&text).ok_or_else(|| format!("line {}: expected `key: value`", n + 1))?;
+                // A repeated key would silently replace the first value: the document says two things.
+                if m.contains_key(&key) {
+                    return Err(format!("line {}: duplicate key «{key}»", n + 1));
+                }
                 self.i += 1;
                 let v = self.value(indent, rest.trim(), n)?;
                 m.insert(key, v);
@@ -2342,6 +2413,9 @@ pub mod yaml {
         level: i64,
         quote: Option<char>,
         escaped: bool,
+        /// Whether something other than spaces came since the last `[`, `{`, `,` or `:`: a quote there is
+        /// part of a plain scalar (`[Agent's note]`), not the start of a quoted one.
+        in_token: bool,
     }
 
     impl Closing {
@@ -2350,13 +2424,24 @@ pub mod yaml {
                 match self.quote {
                     Some('"') if self.escaped => self.escaped = false,
                     Some('"') if c == '\\' => self.escaped = true,
-                    Some(q) if c == q => self.quote = None,
+                    Some(q) if c == q => {
+                        self.quote = None;
+                        self.in_token = true;
+                    }
                     Some(_) => {}
                     None => match c {
-                        '"' | '\'' => self.quote = Some(c),
-                        '[' | '{' => self.level += 1,
-                        ']' | '}' => self.level -= 1,
-                        _ => {}
+                        '"' | '\'' if !self.in_token => self.quote = Some(c),
+                        '[' | '{' => {
+                            self.level += 1;
+                            self.in_token = false;
+                        }
+                        ',' | ':' => self.in_token = false,
+                        ']' | '}' => {
+                            self.level -= 1;
+                            self.in_token = true;
+                        }
+                        c if c.is_whitespace() => {}
+                        _ => self.in_token = true,
                     },
                 }
             }
@@ -2473,8 +2558,12 @@ pub mod yaml {
                             return Err(format!("expected : after «{k}»"));
                         }
                         self.i += 1;
+                        let k = k.trim().to_string();
+                        if m.contains_key(&k) {
+                            return Err(format!("duplicate key «{k}»"));
+                        }
                         let v = self.value()?;
-                        m.insert(k.trim().to_string(), v);
+                        m.insert(k, v);
                         self.skip_spaces();
                         match self.c.get(self.i) {
                             Some(',') => self.i += 1,
@@ -2816,5 +2905,33 @@ mod tests {
             let b = read(&root).unwrap();
             assert!(b.version.is_none() && b.warnings.iter().any(|a| a.contains("index.md") && a.contains("symbolic link")), "{:?}", b.warnings);
         }
+    }
+
+    /// 1.21: a repeated key, in a block map or in a `{…}`, is an error with its line and key: before, the
+    /// second value silently replaced the first.
+    #[test]
+    fn duplicate_yaml_keys_are_refused() {
+        let e = yaml::parse("type: Fact\ntitle: A\ntype: Gotcha\n").unwrap_err();
+        assert!(e.contains("line 3") && e.contains("duplicate key «type»"), "{e}");
+        let e = yaml::parse("omoikane:\n  id: x\n  pinned: true\n  pinned: false\n").unwrap_err();
+        assert!(e.contains("line 4") && e.contains("«pinned»"), "{e}");
+        let e = yaml::parse("x: 1\nomoikane: {id: a, \"id\": b}\n").unwrap_err();
+        assert!(e.contains("line 2") && e.contains("duplicate key «id»"), "{e}");
+        // The same key in different maps is fine.
+        assert!(yaml::parse("a: {id: 1}\nb: {id: 2}\nc:\n  id: 3\n").is_ok());
+    }
+
+    /// 1.21: an apostrophe inside a plain scalar of a `[…]` or `{…}` is not the start of a quoted one.
+    #[test]
+    fn apostrophes_in_flow_plain_scalars() {
+        let m = yaml::parse("type: [Agent's note, fact]\n").unwrap();
+        assert_eq!(m["type"], json!(["Agent's note", "fact"]));
+        let m = yaml::parse("x: {who: Marc's, what: 'it''s, quoted'}\n").unwrap();
+        assert_eq!(m["x"], json!({"who": "Marc's", "what": "it's, quoted"}));
+        // Across lines, and a real quoted item after it.
+        let m = yaml::parse("tags: [rock'n'roll,\n  \"a, b\"]\n").unwrap();
+        assert_eq!(m["tags"], json!(["rock'n'roll", "a, b"]));
+        // A quote that does open a scalar still has to close.
+        assert!(yaml::parse("x: [a, 'b]\n").is_err());
     }
 }

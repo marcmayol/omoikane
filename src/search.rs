@@ -4,7 +4,7 @@ use crate::embed::Model;
 use crate::memory::{NOW, Scope, COLUMNS, Memory, Kind, from_row, scope_index_hint, sees_all};
 use crate::vectors;
 use anyhow::Result;
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 
 /// Candidates requested from each list before filtering by tags and fusing.
@@ -239,9 +239,18 @@ pub fn fts_query(text: &str) -> Option<String> {
 /// «reiniciar»): without the last two letters, in words of at least `STEM_MIN_LEN`. Spanish inflects
 /// almost always at the end, and the prefix alone doesn't cover «reinicia» ↔ «reinicios».
 pub(crate) fn stem(p: &str) -> Option<String> {
-    let min_len: usize = std::env::var("OMOIKANE_CALIBRAR_RAIZ").ok().and_then(|v| v.parse().ok()).unwrap_or(STEM_MIN_LEN);
+    stem_from(p, std::env::var("OMOIKANE_CALIBRAR_RAIZ").ok().and_then(|v| v.parse().ok()).unwrap_or(STEM_MIN_LEN))
+}
+
+/// `stem` with words of at least `min_len` letters (0, never). The calibration can't go under 3: a
+/// shorter word would leave an empty stem (it would match everything), or none at all.
+fn stem_from(p: &str, min_len: usize) -> Option<String> {
+    let min_len = match min_len {
+        0 => return None,
+        n => n.max(3),
+    };
     let n = p.chars().count();
-    (min_len > 0 && n >= min_len && p.chars().all(char::is_alphabetic)).then(|| p.chars().take(n - 2).collect())
+    (n >= min_len && p.chars().all(char::is_alphabetic)).then(|| p.chars().take(n.saturating_sub(2)).collect())
 }
 
 /// The query words that count, lowercase.
@@ -455,29 +464,24 @@ fn search_inner(
 ) -> Result<(Vec<SearchResult>, usize, usize)> {
     let tags: Vec<String> = o.tags.iter().map(|t| t.trim().trim_start_matches('#').to_lowercase()).collect();
     let has_tags = |m: &Memory| tags.iter().all(|t| m.tags.contains(t));
+    let filtering = !tags.is_empty();
+    let want = CANDIDATES.max(o.limit);
 
-    let word_hits: Vec<(Memory, usize, f64)> = by_words(db, text, o)?.into_iter().filter(|(m, _, _)| has_tags(m)).collect();
+    // The tags filter before each lane's cut (see `filtered_lane`): otherwise a tagged memory past
+    // the first `want` by words or by meaning was never looked at.
+    let word_hits: Vec<(Memory, usize, f64)> = filtered_lane(want, filtering, |k| by_words(db, text, o, k), |(m, _, _)| has_tags(m))?;
     let ids: Vec<String> = word_hits.iter().map(|x| x.0.id.clone()).collect();
-    if with_meaning && let Some(cosines) = cosines_for(db, text, o, &ids) {
+    if with_meaning && let Some(cosines) = tagged_cosines(db, text, o, &ids, filtering, &has_tags)? {
         let floor = std::env::var("OMOIKANE_CALIBRAR_SUELO").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(GEMMA_FLOOR);
-        let (v, near) = with_gemma(db, text, word_hits, cosines, floor, &has_tags)?;
+        let (v, near) = with_gemma(db, text, word_hits, cosines, floor, filtering, &has_tags)?;
         let passed = v.len();
         return Ok((rank(db, v, o, record)?, passed, near));
     }
     let meaning_hits: Vec<(Memory, f32)> = match model {
-        Some(model) if !text.trim().is_empty() => vectors::similar_in(
-            db,
-            model,
-            text,
-            &o.scope,
-            o.kind,
-            // Ask for all of them: the threshold only applies to what doesn't also come up by words.
-            -1.0,
-            CANDIDATES.max(o.limit),
-        )?
-        .into_iter()
-        .filter(|(m, _)| has_tags(m))
-        .collect(),
+        // Ask for all of them (-1): the threshold only applies to what doesn't also come up by words.
+        Some(model) if !text.trim().is_empty() => {
+            filtered_lane(want, filtering, |k| vectors::similar_in(db, model, text, &o.scope, o.kind, -1.0, k), |(m, _)| has_tags(m))?
+        }
         _ => Vec::new(),
     };
 
@@ -628,19 +632,71 @@ const MEANING_BUDGET: std::time::Duration = std::time::Duration::from_millis(150
 /// on and installed, the database has vectors for almost everything and the service answers in time.
 /// The service compares them, as it has the model and the vectors in memory: the `CANDIDATES` most
 /// similar and the cosine of those the words brought (`ids`).
-fn cosines_for(db: &Connection, text: &str, o: &SearchOptions, ids: &[String]) -> Option<Vec<(String, f32)>> {
+/// The `k` most similar, and how many of those came back (fewer than `k`: there are no more).
+fn cosines_for(db: &Connection, text: &str, o: &SearchOptions, ids: &[String], k: usize) -> Option<(Vec<(String, f32)>, usize)> {
     if text.trim().is_empty() || !crate::meaning::in_use(db) {
         return None;
     }
     let path = db.path().filter(|r| !r.is_empty()).map(std::path::PathBuf::from)?;
-    let p = crate::meaning::similar(&path, text, &o.scope, o.kind, CANDIDATES.max(o.limit), ids, MEANING_BUDGET)?;
+    let p = crate::meaning::similar(&path, text, &o.scope, o.kind, k, ids, MEANING_BUDGET)?;
+    let top = p.top.len();
     let mut v = p.top;
     for x in p.requested {
         if !v.iter().any(|y| y.0 == x.0) {
             v.push(x);
         }
     }
-    Some(v)
+    Some((v, top))
+}
+
+/// `cosines_for`, and with a tags filter, asking for more while fewer than `CANDIDATES` of the most
+/// similar carry the tags and the service had more to give: `with_gemma` only looks at the first
+/// `CANDIDATES` tagged ones. If a wider request doesn't arrive in time, what already came is used.
+fn tagged_cosines(
+    db: &Connection,
+    text: &str,
+    o: &SearchOptions,
+    ids: &[String],
+    filtering: bool,
+    has_tags: &dyn Fn(&Memory) -> bool,
+) -> Result<Option<Vec<(String, f32)>>> {
+    let mut k = CANDIDATES.max(o.limit);
+    let Some((mut v, mut top)) = cosines_for(db, text, o, ids, k) else { return Ok(None) };
+    if filtering {
+        let mut q = db.prepare(&format!("SELECT {COLUMNS} FROM memory m WHERE m.id = ?1"))?;
+        loop {
+            let mut tagged = 0;
+            for (id, _) in &v[..top] {
+                if q.query_row([id], from_row).optional()?.is_some_and(|m| has_tags(&m)) {
+                    tagged += 1;
+                }
+            }
+            if tagged >= CANDIDATES || top < k {
+                break;
+            }
+            k = k.saturating_mul(4);
+            let Some(wider) = cosines_for(db, text, o, ids, k) else { break };
+            (v, top) = wider;
+        }
+    }
+    Ok(Some(v))
+}
+
+/// A lane's candidates with a filter applied before its cut: asks `fetch` for `want` and, while
+/// `filtering` leaves fewer than `want` and the lane had more to give (it returned all it was asked
+/// for), for four times as many. Without a filter it is a single call, as before.
+fn filtered_lane<T>(want: usize, filtering: bool, mut fetch: impl FnMut(usize) -> Result<Vec<T>>, keep: impl Fn(&T) -> bool) -> Result<Vec<T>> {
+    let mut k = want;
+    loop {
+        let raw = fetch(k)?;
+        let exhausted = raw.len() < k;
+        let mut kept: Vec<T> = raw.into_iter().filter(|x| keep(x)).collect();
+        if !filtering || exhausted || kept.len() >= want {
+            kept.truncate(want);
+            return Ok(kept);
+        }
+        k = k.saturating_mul(4);
+    }
 }
 
 /// What only meaning brings (without any query word) gets in if its cosine reaches
@@ -665,6 +721,7 @@ fn with_gemma(
     word_hits: Vec<(Memory, usize, f64)>,
     cosines: Vec<(String, f32)>,
     floor: f32,
+    filtering: bool,
     has_tags: &dyn Fn(&Memory) -> bool,
 ) -> Result<(Vec<SearchResult>, usize)> {
     let query_words = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).count();
@@ -685,14 +742,28 @@ fn with_gemma(
         .collect();
     let mut q = db.prepare(&format!("SELECT {COLUMNS} FROM memory m WHERE m.id = ?1"))?;
     let mut near = 0;
-    for (id, c) in cosines.iter().take(CANDIDATES) {
+    // With a tags filter, only the tagged ones take one of the `CANDIDATES` places (see `tagged_cosines`).
+    let mut looked = 0;
+    for (id, c) in &cosines {
+        if looked >= CANDIDATES {
+            break;
+        }
+        let tagged = if filtering {
+            match q.query_row([id], from_row).optional()? {
+                Some(m) if has_tags(&m) => Some(m),
+                _ => continue,
+            }
+        } else {
+            None
+        };
+        looked += 1;
         if *c < floor - NEAR_MISS || v.iter().any(|r| r.memory.id == *id) {
             continue;
         }
-        let m = q.query_row([id], from_row)?;
-        if !has_tags(&m) {
-            continue;
-        }
+        let m = match tagged {
+            Some(m) => m,
+            None => q.query_row([id], from_row)?,
+        };
         if *c < floor {
             near += 1;
         } else {
@@ -703,7 +774,8 @@ fn with_gemma(
     Ok((v, near))
 }
 
-/// How many candidates `search_as_of` looks at before keeping those that held that day.
+/// How many candidates `search_as_of` looks at first before keeping those that held that day (and
+/// four times as many each time those are not enough and there were more).
 const AS_OF_CANDIDATES: usize = 200;
 
 /// `search` keeping only what held on `day` (`YYYY-MM-DD`, see `validity`): "what held on day X".
@@ -727,8 +799,17 @@ pub fn search_as_of_counted(
     let Some(day) = day else {
         return search_base(db, text, o, model, vectors::SEARCH_SIMILARITY, FUSION, true, true, explain);
     };
-    let wide = SearchOptions { limit: AS_OF_CANDIDATES.max(o.limit), ..o.clone() };
-    let (all, counts) = search_base(db, text, &wide, model, vectors::SEARCH_SIMILARITY, FUSION, false, true, explain)?;
+    // Widened until enough held that day or the search has nothing more to give (it returned fewer than
+    // asked for): with a fixed cut, what held that day past the first 200 was never seen.
+    let mut wide = SearchOptions { limit: AS_OF_CANDIDATES.max(o.limit), ..o.clone() };
+    let (all, counts) = loop {
+        let (all, counts) = search_base(db, text, &wide, model, vectors::SEARCH_SIMILARITY, FUSION, false, true, explain)?;
+        let held = all.iter().filter(|r| crate::validity::holds_on(r.memory.valid.as_ref(), day)).count();
+        if held >= o.limit || all.len() < wide.limit {
+            break (all, counts);
+        }
+        wide.limit = wide.limit.saturating_mul(4);
+    };
     let seen = all.len();
     let today = crate::validity::today(db)?;
     let mut v: Vec<SearchResult> = all
@@ -811,8 +892,8 @@ fn split_words(db: &Connection, text: &str, o: &SearchOptions, results: &mut [Se
 }
 
 /// Candidates by words, from best to worst (BM25 plus coverage, which breaks ties when BM25 can't
-/// tell, as happens with few memories), with how many query words each one has.
-fn by_words(db: &Connection, text: &str, o: &SearchOptions) -> Result<Vec<(Memory, usize, f64)>> {
+/// tell, as happens with few memories), with how many query words each one has: at most `k`.
+fn by_words(db: &Connection, text: &str, o: &SearchOptions, k: usize) -> Result<Vec<(Memory, usize, f64)>> {
     let Some(query) = fts_query(text) else { return Ok(Vec::new()) };
     let terms = terms(text);
     // First only the `n` and the score, and then the rows of those that remain: with the columns in the
@@ -837,7 +918,7 @@ fn by_words(db: &Connection, text: &str, o: &SearchOptions) -> Result<Vec<(Memor
     );
     let mut q = db.prepare(if o.kind.is_none() && sees_all(db, &o.scope) { &alone } else { &joined })?;
     let ranked: Vec<(i64, f64)> = q
-        .query_map(params![query, o.kind.map(Kind::as_str), CANDIDATES.max(o.limit) as i64], |f| Ok((f.get(0)?, f.get(1)?)))?
+        .query_map(params![query, o.kind.map(Kind::as_str), k as i64], |f| Ok((f.get(0)?, f.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let mut row = db.prepare(&format!("SELECT {COLUMNS} FROM memory m WHERE m.n = ?1"))?;
     let mut v: Vec<(Memory, f64)> =
@@ -948,5 +1029,40 @@ mod tests {
         assert_eq!(coverage(&terms("fallo autenticacion"), &m), 1.0);
         assert_eq!(coverage(&terms("token caducado"), &m), 0.5);
         assert_eq!(coverage(&terms("receta"), &m), 0.0);
+    }
+
+    /// 1.21: `OMOIKANE_CALIBRAR_RAIZ` under 3 is taken as 3: with 1, a one-letter word subtracted 2 from 1
+    /// (a panic in debug builds); with 2, a two-letter word left an empty stem.
+    #[test]
+    fn stem_calibration_has_a_floor() {
+        for min in [1, 2, 3] {
+            assert_eq!(stem_from("a", min), None);
+            assert_eq!(stem_from("ab", min), None);
+            assert_eq!(stem_from("abc", min).as_deref(), Some("a"));
+        }
+        assert_eq!(stem_from("reinicia", 0), None);
+        assert_eq!(stem_from("reinicia", STEM_MIN_LEN).as_deref(), Some("reinic"));
+        assert_eq!(stem_from("hola", STEM_MIN_LEN), None);
+    }
+
+    /// 1.21: a filtered lane asks for more while the filter leaves too few and there were more; without
+    /// a filter, a single call as before.
+    #[test]
+    fn filtered_lane_widens_until_filled_or_exhausted() {
+        let all: Vec<usize> = (0..1000).collect();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let fetch = |k: usize| -> Result<Vec<usize>> {
+            asked.borrow_mut().push(k);
+            Ok(all.iter().copied().take(k).collect())
+        };
+        // Only multiples of 50: 3 among the first 100, 20 in all.
+        let v = filtered_lane(10, true, fetch, |x| x % 50 == 0).unwrap();
+        assert_eq!(v, [0, 50, 100, 150, 200, 250, 300, 350, 400, 450]);
+        // Fewer than asked for in all: everything there is.
+        let v = filtered_lane(40, true, fetch, |x| x % 50 == 0).unwrap();
+        assert_eq!(v.len(), 20);
+        asked.borrow_mut().clear();
+        let v = filtered_lane(10, false, fetch, |_| true).unwrap();
+        assert_eq!((v.len(), asked.borrow().as_slice()), (10, [10].as_slice()));
     }
 }

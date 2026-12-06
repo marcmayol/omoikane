@@ -67,7 +67,8 @@ fn export_with(db: &Connection, vault: &Path, what: ExportScope, overwrite: &BTr
     crate::project::require_local(vault)?;
     let p = prepare(db, what)?;
     let root = vault.join(FOLDER);
-    std::fs::create_dir_all(&root).with_context(|| tr!("could not create {}", "no se pudo crear {}", root.display()))?;
+    // `<vault>/omoikane` must be a real folder: a link there would take the whole export elsewhere.
+    crate::okf::real_dir_below(vault, &root)?;
     let sign_key = crate::okf::signature::key(db, true)?.context("okf_firma")?;
     let scope = scope_of(db, what)?;
 
@@ -90,13 +91,13 @@ fn export_with(db: &Connection, vault: &Path, what: ExportScope, overwrite: &BTr
     for n in &p.notes {
         let path = root.join(&n.rel);
         if !kept.contains(&path) {
-            write_if_changed(&path, &signed(&n.text, &n.rel, &n.m, &scope, &sign_key), &mut c)?;
+            write_if_changed(vault, &path, &signed(&n.text, &n.rel, &n.m, &scope, &sign_key), &mut c)?;
         }
         written.insert(path);
     }
     for (rel, text) in &p.hubs {
         let path = root.join(rel);
-        write_if_changed(&path, text, &mut c)?;
+        write_if_changed(vault, &path, text, &mut c)?;
         written.insert(path);
         c.hubs += 1;
     }
@@ -476,21 +477,17 @@ fn escape_tags(text: &str) -> String {
     r
 }
 
-/// Writes only if it changes.
-fn write_if_changed(path: &Path, text: &str, c: &mut ExportCount) -> Result<()> {
-    match std::fs::read(path) {
-        Ok(existing) if existing == text.as_bytes() => {
+/// Writes only if it changes. `path` is below `vault`; no link on the way is followed (see `okf::write_below`).
+fn write_if_changed(vault: &Path, path: &Path, text: &str, c: &mut ExportCount) -> Result<()> {
+    match crate::okf::read_below(vault, path)? {
+        Some(existing) if existing == text.as_bytes() => {
             c.unchanged += 1;
             return Ok(());
         }
-        Ok(_) => c.updated += 1,
-        Err(_) => c.created += 1,
+        Some(_) => c.updated += 1,
+        None => c.created += 1,
     }
-    if let Some(p) = path.parent() {
-        std::fs::create_dir_all(p)?;
-    }
-    std::fs::write(path, text).with_context(|| tr!("could not write {}", "no se pudo escribir {}", path.display()))?;
-    Ok(())
+    crate::okf::write_below(vault, path, text.as_bytes())
 }
 
 /// Deletes the Omoikane notes that are no longer exported (and the folders left empty). Only those
@@ -505,8 +502,11 @@ fn clean_up(root: &Path, written: &BTreeSet<PathBuf>) -> Result<usize> {
             let p = e.path();
             let Ok(t) = e.file_type() else { continue };
             if t.is_dir() {
-                dirs.push(p.clone());
-                stack.push(p);
+                // A link to a folder is not walked: what it points to is not the vault's.
+                if crate::okf::not_a_link(&p) {
+                    dirs.push(p.clone());
+                    stack.push(p);
+                }
             } else if p.extension().is_some_and(|x| x == "md") && !written.contains(&p) && is_ours(&p) {
                 std::fs::remove_file(&p)?;
                 deleted += 1;
@@ -530,7 +530,9 @@ fn is_ours(p: &Path) -> bool {
 /// One colour per kind in the graph view, only if the vault doesn't have its own yet.
 fn configure_graph(vault: &Path) -> Result<()> {
     let path = vault.join(".obsidian").join("graph.json");
-    if path.exists() {
+    // A linked `.obsidian` (shared settings between vaults) is left alone, as is a linked or existing file.
+    let dir = vault.join(".obsidian");
+    if std::fs::symlink_metadata(&path).is_ok() || (std::fs::symlink_metadata(&dir).is_ok() && !crate::okf::not_a_link(&dir)) {
         return Ok(());
     }
     let group = |q: &str, rgb: u32| serde_json::json!({ "query": q, "color": { "a": 1, "rgb": rgb } });
@@ -547,9 +549,7 @@ fn configure_graph(vault: &Path) -> Result<()> {
         "showArrow": false,
         "showTags": false,
     });
-    std::fs::create_dir_all(path.parent().unwrap())?;
-    std::fs::write(&path, serde_json::to_string_pretty(&v)?)?;
-    Ok(())
+    crate::okf::write_below(vault, &path, serde_json::to_string_pretty(&v)?.as_bytes())
 }
 
 /// Exports every `interval` while the database changes (the first time, always). Never returns.

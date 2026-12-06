@@ -158,6 +158,26 @@ fn kind_and_tag_filters() {
     assert_eq!(titles(&mut db, o(Some(Kind::Fact), &[])), ["Sin etiqueta"]);
 }
 
+/// 1.21: the tags filter goes before the cut of candidates by words: with more than 40 better
+/// untagged matches, the tagged one (ranked past them) was never looked at and the search came back empty.
+#[test]
+fn a_tag_filter_sees_past_the_first_candidates() {
+    let (_dir, mut db) = open_db("filtro-tras-corte");
+    for i in 0..60 {
+        memory::save(&mut db, new_memory("/p", Kind::Fact, &format!("Despliegue {i}"), &format!("despliegue despliegue nota {i}")), None).unwrap();
+    }
+    let mut n = new_memory("/p", Kind::Gotcha, "La buena", "Una nota larga sobre muchas otras cosas del trabajo diario que de pasada habla del despliegue.");
+    n.tags = vec!["aguja".into()];
+    memory::save(&mut db, n, None).unwrap();
+    let o = SearchOptions { scope: Scope::All, kind: None, tags: vec!["aguja".into()], limit: 5 };
+    let v: Vec<String> = search::search(&mut db, "despliegue", &o, None).unwrap().into_iter().map(|r| r.memory.title).collect();
+    assert_eq!(v, ["La buena"]);
+    // Without the filter it really ranks past the first 40.
+    let o = SearchOptions { tags: vec![], limit: 61, ..o };
+    let all: Vec<String> = search::search(&mut db, "despliegue", &o, None).unwrap().into_iter().map(|r| r.memory.title).collect();
+    assert!(all.iter().position(|t| t == "La buena").is_none_or(|i| i >= 40), "{all:?}");
+}
+
 #[test]
 fn ids_by_prefix() {
     let (_dir, mut db) = open_db("ids");
