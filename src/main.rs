@@ -1429,7 +1429,7 @@ fn print_key_layers(c: &Common, db: &rusqlite::Connection, key: &str) -> Result<
         println!("{}", tr!("no memory with key «{}» here", "aquí no hay ninguna memoria con la clave «{}»", key.trim()));
     }
     for layer in &layers {
-        println!("[{}] {}  {}", layer.scope, short_id(&layer.id), layer.title);
+        println!("[{}] {}  {}", layer.scope, short_id(&layer.id), one_line(&layer.title, usize::MAX));
         if let Some(d) = &layer.data {
             println!("  data: {d}");
         }
@@ -1633,7 +1633,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             }
             println!("{}", tr!("saved {}", "guardada {}", short_id(&m.id)));
             for r in &rel {
-                println!("{}", tr!("  related: {} «{}»", "  relacionada: {} «{}»", short_id(&r.id), r.title));
+                println!("{}", tr!("  related: {} «{}»", "  relacionada: {} «{}»", short_id(&r.id), one_line(&r.title, usize::MAX)));
             }
             if m.content.chars().count() > recall::RECALL_LEN {
                 println!(
@@ -1839,9 +1839,9 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 return json(&m);
             }
             if purge {
-                println!("{}", tr!("deleted for good {}: {}", "borrada del todo {}: {}", short_id(&m.id), m.title));
+                println!("{}", tr!("deleted for good {}: {}", "borrada del todo {}: {}", short_id(&m.id), one_line(&m.title, usize::MAX)));
             } else {
-                println!("{}", tr!("forgotten {}: {} (in the trash; `omoi restore {}` brings it back)", "olvidada {}: {} (en la papelera; `omoi restore {}` la devuelve)", short_id(&m.id), m.title, short_id(&m.id)));
+                println!("{}", tr!("forgotten {}: {} (in the trash; `omoi restore {}` brings it back)", "olvidada {}: {} (en la papelera; `omoi restore {}` la devuelve)", short_id(&m.id), one_line(&m.title, usize::MAX), short_id(&m.id)));
             }
             Ok(())
         }
@@ -2734,7 +2734,7 @@ fn skill_cli(c: &Common, id: Option<String>, suggest: bool, refresh: bool, to: O
             // If it was asked for with words, show which one was chosen.
             if !c.json && !id.starts_with(&asked.trim().to_uppercase()) {
                 let m = memory::get(&db, &id)?;
-                println!("{}", tr!("memory {}  {}", "memoria {}  {}", short_id(&id), m.title));
+                println!("{}", tr!("memory {}  {}", "memoria {}  {}", short_id(&id), one_line(&m.title, usize::MAX)));
             }
             omoikane::skill::write(&db, &project, &id, omoikane::skill::Target::parse(to.as_deref())?, force, dry_run)?
         }
@@ -2777,7 +2777,7 @@ fn skill_cli(c: &Common, id: Option<String>, suggest: bool, refresh: bool, to: O
                     (_, n) if n > 1 => tr!("applied in {n} sessions", "aplicada en {n} sesiones"),
                     _ => tr!("procedure", "receta"),
                 };
-                println!("  omoi skill {}   {}  ({why})", short_id(&i.id), i.title);
+                println!("  omoi skill {}   {}  ({why})", short_id(&i.id), one_line(&i.title, usize::MAX));
             }
             return Ok(());
         }
@@ -2840,7 +2840,7 @@ fn decisions_cli(c: &Common, d: DecisionsArgs) -> Result<()> {
         if c.json {
             return json(&memory::with_data(&db, vec![m])?.remove(0));
         }
-        println!("{}", tr!("resolved {}: {}", "resuelta {}: {}", short_id(&m.id), m.title));
+        println!("{}", tr!("resolved {}: {}", "resuelta {}: {}", short_id(&m.id), one_line(&m.title, usize::MAX)));
         return Ok(());
     }
     if omoikane::review::cleanup_quietly(&mut db) {
@@ -2857,7 +2857,7 @@ fn decisions_cli(c: &Common, d: DecisionsArgs) -> Result<()> {
     let with_project = !matches!(scope, Scope::Project { .. });
     for x in &v {
         let mark = if x.priority == "blocking" { tr!("BLOCKING", "BLOQUEANTE") } else { tr!("later", "después") };
-        println!("{}  {:<10} {}", short_id(&x.id), mark, x.title);
+        println!("{}  {:<10} {}", short_id(&x.id), mark, one_line(&x.title, usize::MAX));
         let location = if x.global {
             "global".to_string()
         } else if x.project.is_empty() {
@@ -3006,7 +3006,7 @@ fn diff_cli(c: &Common, d: DiffArgs) -> Result<()> {
 {} ({})", tr!("Added", "Entraron"), r.counts.added);
         for a in &r.added {
             let gone = a.forgotten_at.as_deref().map(|f| tr!("  (forgotten later, {})", "  (olvidada después, {})", &f[..f.len().min(10)])).unwrap_or_default();
-            println!("  + {}  {:<10} {}{gone}{}", short_id(&a.id), a.kind, a.title, place(&a.project));
+            println!("  + {}  {:<10} {}{gone}{}", short_id(&a.id), a.kind, one_line(&a.title, usize::MAX), place(&a.project));
         }
         more(r.added.len(), r.counts.added);
     }
@@ -3015,9 +3015,9 @@ fn diff_cli(c: &Common, d: DiffArgs) -> Result<()> {
 {} ({})", tr!("Changed", "Cambiaron"), r.counts.changed);
         for x in &r.changed {
             let times = if x.changes > 1 { tr!("  ({} changes)", "  ({} cambios)", x.changes) } else { String::new() };
-            println!("  ~ {}  {:<10} {}{times}{}", short_id(&x.id), x.kind, x.title_before, place(&x.project));
+            println!("  ~ {}  {:<10} {}{times}{}", short_id(&x.id), x.kind, one_line(&x.title_before, usize::MAX), place(&x.project));
             if x.title_after != x.title_before {
-                println!("                 → {}", x.title_after);
+                println!("                 → {}", one_line(&x.title_after, usize::MAX));
             }
             if let Some(k) = &x.kind_before {
                 println!("                 {}", tr!("kind: {k} → {}", "tipo: {k} → {}", x.kind));
@@ -3050,7 +3050,7 @@ fn diff_cli(c: &Common, d: DiffArgs) -> Result<()> {
                 (None, true) => tr!("forgotten on {day}, in the trash", "olvidada el {day}, en la papelera"),
                 (None, false) => tr!("forgotten on {day}, no longer in the trash", "olvidada el {day}, ya no está en la papelera"),
             };
-            let title = x.title.clone().unwrap_or_else(|| tr!("(title unknown)", "(título desconocido)"));
+            let title = x.title.as_deref().map(|t| one_line(t, usize::MAX)).unwrap_or_else(|| tr!("(title unknown)", "(título desconocido)"));
             let kind = x.kind.clone().unwrap_or_default();
             println!("  - {}  {kind:<10} {title}  ({how}){}", short_id(&x.id), place(&x.project));
         }
@@ -3653,7 +3653,7 @@ fn verify_cli(c: &Common, v: VerifyArgs) -> Result<()> {
         if !omoikane::environment::can_ask() {
             bail!(tr!("add --yes to verify {} without asking", "añade --yes para verificar {} sin preguntar", short_id(&m.id)));
         }
-        println!("{}  {}\n{}\n\n{}\n", short_id(&m.id), m.kind, m.title, m.content);
+        println!("{}  {}\n{}\n\n{}\n", short_id(&m.id), m.kind, one_line(&m.title, usize::MAX), printable(&m.content));
         let who = if by.trim().is_empty() { tr!("(no name: give --by)", "(sin nombre: di --by)") } else { by.clone() };
         if !ask_yes_no(&tr!("Verify it as {who}? You vouch that this text is right.", "¿Verificarla como {who}? Respondes de que este texto es correcto."), false)? {
             println!("{}", tr!("nothing changed", "no se ha cambiado nada"));
@@ -3722,8 +3722,17 @@ fn short_id(id: &str) -> &str {
     id.char_indices().nth(12).map_or(id, |(i, _)| &id[..i])
 }
 
+/// `s` safe for the terminal: control characters other than line breaks and tabs (an escape sequence
+/// in a title, a path or a content that came from a peer or an imported file) become `�`, so they
+/// can't move the cursor, clear the screen or change the title of the window. A `\r` only goes
+/// through as part of a `\r\n`.
+fn printable(s: &str) -> String {
+    let s = s.replace("\r\n", "\n");
+    s.chars().map(|c| if c.is_control() && c != '\n' && c != '\t' { char::REPLACEMENT_CHARACTER } else { c }).collect()
+}
+
 fn one_line(s: &str, max: usize) -> String {
-    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let s = printable(s).split_whitespace().collect::<Vec<_>>().join(" ");
     if s.chars().count() <= max { s } else { format!("{}…", s.chars().take(max).collect::<String>()) }
 }
 
@@ -3737,7 +3746,7 @@ fn listing_text(m: &Memory, with_project: bool) -> String {
     let mut s = String::new();
     let pinned = if m.pinned { tr!(" (pinned)", " (fijada)") } else { String::new() };
     let verified = m.verified.as_ref().map(|v| tr!(" (verified by {})", " (verificada por {})", v.by)).unwrap_or_default();
-    let _ = writeln!(s, "{}  {:<10} {}{pinned}{verified}", short_id(&m.id), m.kind.as_str(), m.title);
+    let _ = writeln!(s, "{}  {:<10} {}{pinned}{}", short_id(&m.id), m.kind.as_str(), one_line(&m.title, usize::MAX), printable(&verified));
     let mut extra: Vec<String> = m.paths.clone();
     extra.extend(m.tags.iter().filter(|t| !t.starts_with(omoikane::trades::PREFIX) && !t.starts_with(omoikane::trades::FOR_PREFIX)).map(|t| format!("#{t}")));
     let trade_names = omoikane::trades::of_memory(m);
@@ -3750,7 +3759,7 @@ fn listing_text(m: &Memory, with_project: bool) -> String {
         extra.push(m.project.clone());
     }
     if !extra.is_empty() {
-        let _ = writeln!(s, "              {}", extra.join(" · "));
+        let _ = writeln!(s, "              {}", one_line(&extra.join(" · "), usize::MAX));
     }
     let _ = writeln!(s, "              {}", one_line(&m.content, 160));
     s
@@ -3835,14 +3844,14 @@ fn print_explain(e: &search::Explain, score: f64) {
 
 fn print_full(m: &Memory, applied: Option<(i64, Option<String>)>) {
     println!("{}  {}{}", m.id, m.kind, if m.pinned { tr!("  (pinned)", "  (fijada)") } else { String::new() });
-    println!("{}\n", m.title);
-    println!("{}\n", m.content);
+    println!("{}\n", one_line(&m.title, usize::MAX));
+    println!("{}\n", printable(&m.content));
     if !m.paths.is_empty() {
-        println!("{}{}", tr!("paths      ", "rutas      "), m.paths.join(", "));
+        println!("{}{}", tr!("paths      ", "rutas      "), one_line(&m.paths.join(", "), usize::MAX));
     }
     if !m.tags.is_empty() {
         let tags = m.tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" ");
-        println!("{}{tags}", tr!("tags       ", "etiquetas  "));
+        println!("{}{}", tr!("tags       ", "etiquetas  "), one_line(&tags, usize::MAX));
     }
     let trade_names = omoikane::trades::of_memory(m);
     let project = if !trade_names.is_empty() {
@@ -3852,17 +3861,17 @@ fn print_full(m: &Memory, applied: Option<(i64, Option<String>)>) {
     } else {
         m.project.clone()
     };
-    println!("{}{project}", tr!("project    ", "proyecto   "));
-    println!("{}{}", tr!("source     ", "origen     "), m.source);
+    println!("{}{}", tr!("project    ", "proyecto   "), one_line(&project, usize::MAX));
+    println!("{}{}", tr!("source     ", "origen     "), one_line(&m.source, usize::MAX));
     if let Some(p) = &m.provenance {
-        println!("{}{}", tr!("written in ", "escrita en "), p.text());
+        println!("{}{}", tr!("written in ", "escrita en "), one_line(&p.text(), usize::MAX));
     }
     for (i, e) in m.evidence.iter().enumerate() {
         let label = if i == 0 { tr!("based on   ", "se basa en ") } else { "           ".to_string() };
-        println!("{label}{}", e.text());
+        println!("{label}{}", one_line(&e.text(), usize::MAX));
     }
     if let Some(f) = omoikane::review::review_date_of(&m.tags) {
-        match &m.review_reason {
+        match m.review_reason.as_deref().map(|r| one_line(r, usize::MAX)) {
             Some(r) => println!("{}", tr!("review     {f}: {r}", "revisar    {f}: {r}")),
             None => println!("{}", tr!("review     {f}", "revisar    {f}")),
         }
@@ -3871,7 +3880,7 @@ fn print_full(m: &Memory, applied: Option<(i64, Option<String>)>) {
         println!("{}{}", tr!("valid      ", "vigencia   "), v.describe());
     }
     match &m.verified {
-        Some(v) => println!("{}", tr!("verified   by {} ({})", "verificada por {} ({})", v.by, v.at)),
+        Some(v) => println!("{}", tr!("verified   by {} ({})", "verificada por {} ({})", one_line(&v.by, usize::MAX), one_line(&v.at, usize::MAX))),
         None => println!("{}", tr!("verified   no: written by an agent, or changed since", "verificada no: la escribió un agente, o cambió después")),
     }
     println!("{}", tr!("created    {}   changed {}", "creada     {}   cambiada {}", m.created_at, m.updated_at));
@@ -3888,21 +3897,21 @@ fn print_full(m: &Memory, applied: Option<(i64, Option<String>)>) {
 }
 
 fn print_history(m: &Memory, v: &[Version]) {
-    println!("{}  {}", short_id(&m.id), m.title);
+    println!("{}  {}", short_id(&m.id), one_line(&m.title, usize::MAX));
     if let Some(p) = &m.provenance {
-        println!("{}", tr!("written in {} ({})", "escrita en {} ({})", p.text(), m.created_at));
+        println!("{}", tr!("written in {} ({})", "escrita en {} ({})", one_line(&p.text(), usize::MAX), m.created_at));
     }
     if let Some(x) = &m.verified {
-        println!("{}", tr!("verified by {} ({})", "verificada por {} ({})", x.by, x.at));
+        println!("{}", tr!("verified by {} ({})", "verificada por {} ({})", one_line(&x.by, usize::MAX), one_line(&x.at, usize::MAX)));
     }
     if v.is_empty() {
         println!("{}", tr!("no previous versions", "sin versiones anteriores"));
         return;
     }
     for x in v {
-        let reason_text = x.reason.as_deref().map(|r| format!(" · {r}")).unwrap_or_default();
-        println!("\n{}", tr!("v{}  until {}{reason_text}", "v{}  hasta {}{reason_text}", x.version, x.changed_at));
-        println!("  {}  {}", x.kind, x.title);
+        let reason_text = x.reason.as_deref().map(|r| format!(" · {}", one_line(r, usize::MAX))).unwrap_or_default();
+        println!("\n{}", tr!("v{}  until {}{reason_text}", "v{}  hasta {}{reason_text}", x.version, one_line(&x.changed_at, usize::MAX)));
+        println!("  {}  {}", one_line(&x.kind, usize::MAX), one_line(&x.title, usize::MAX));
         println!("  {}", one_line(&x.content, 300));
     }
 }
@@ -5009,7 +5018,7 @@ fn restore_cli(c: &Common, id: Option<String>) -> Result<()> {
     if c.json {
         return json(&m);
     }
-    println!("{}", tr!("restored {}: {}", "recuperada {}: {}", short_id(&m.id), m.title));
+    println!("{}", tr!("restored {}: {}", "recuperada {}: {}", short_id(&m.id), one_line(&m.title, usize::MAX)));
     Ok(())
 }
 
@@ -5022,7 +5031,7 @@ fn list_trash(c: &Common, db: &Connection) -> Result<()> {
         println!("{}", tr!("the trash is empty", "la papelera está vacía"));
     }
     for o in v {
-        println!("{}  {}  ({}, {})", short_id(&o.id), o.title.chars().take(90).collect::<String>(), o.by, o.deleted_at.get(..10).unwrap_or(&o.deleted_at));
+        println!("{}  {}  ({}, {})", short_id(&o.id), one_line(&o.title, 90), one_line(&o.by, usize::MAX), o.deleted_at.get(..10).unwrap_or(&o.deleted_at));
     }
     Ok(())
 }
@@ -5034,9 +5043,9 @@ fn confirm_forget(m: &Memory, purge: bool) -> Result<bool> {
         bail!(tr!("add --yes to forget {} without asking", "añade --yes para olvidar {} sin preguntar", short_id(&m.id)));
     }
     if purge {
-        eprint!("{}", tr!("Delete «{}» and its history for good? It can't be undone [y/N] ", "¿Borrar «{}» y su historial del todo? No se puede deshacer [s/N] ", m.title));
+        eprint!("{}", tr!("Delete «{}» and its history for good? It can't be undone [y/N] ", "¿Borrar «{}» y su historial del todo? No se puede deshacer [s/N] ", one_line(&m.title, usize::MAX)));
     } else {
-        eprint!("{}", tr!("Forget «{}»? It goes to the trash with its history; `omoi restore` brings it back [y/N] ", "¿Olvidar «{}»? Va a la papelera con su historial; `omoi restore` la devuelve [s/N] ", m.title));
+        eprint!("{}", tr!("Forget «{}»? It goes to the trash with its history; `omoi restore` brings it back [y/N] ", "¿Olvidar «{}»? Va a la papelera con su historial; `omoi restore` la devuelve [s/N] ", one_line(&m.title, usize::MAX)));
     }
     std::io::stderr().flush()?;
     let mut line = String::new();

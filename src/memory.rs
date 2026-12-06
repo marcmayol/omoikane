@@ -432,9 +432,27 @@ pub(crate) fn write_tx(db: &mut Connection) -> Result<Transaction<'_>> {
 
 // --- Normalizing what comes in ---------------------------------------------------------------------
 
+/// `t` on one line: control characters (an escape sequence from a peer or an imported file, a line
+/// break) become spaces and runs of whitespace one space. For what is shown on one line: title,
+/// author, tags and paths.
+pub(crate) fn single_line(t: &str) -> String {
+    t.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Longest author kept: a name or a machine, never a paragraph.
+const MAX_AUTHOR: usize = 100;
+/// Longest path kept: longer is not a path from a real repository.
+const MAX_PATH: usize = 1024;
+
+/// The author as stored: one line, no control characters, at most [`MAX_AUTHOR`] characters. It
+/// comes from this machine's config or from whatever a peer or a file says.
+pub(crate) fn clean_author(a: &str) -> String {
+    single_line(a).chars().take(MAX_AUTHOR).collect()
+}
+
 fn clean_title(t: &str) -> Result<String> {
-    // One line: line breaks become spaces.
-    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    // One line: line breaks and control characters become spaces.
+    let t = single_line(t);
     ensure!(!t.is_empty(), tr!("the title can't be empty", "el título no puede estar vacío"));
     ensure!(t.chars().count() <= 200, tr!("the title is over 200 characters: put the details in the content", "el título pasa de 200 caracteres: lo largo va en el contenido"));
     Ok(t)
@@ -470,8 +488,8 @@ pub(crate) fn as_stored(title: &str, content: &str, paths: &[String], tags: &[St
 fn norm_paths(ps: &[String]) -> Vec<String> {
     let mut v: Vec<String> = ps
         .iter()
-        .map(|p| p.trim().replace('\\', "/"))
-        .map(|p| p.trim_start_matches("./").trim_end_matches('/').to_string())
+        .map(|p| single_line(p).replace('\\', "/"))
+        .map(|p| p.trim_start_matches("./").trim_end_matches('/').chars().take(MAX_PATH).collect::<String>())
         .filter(|p| !p.is_empty())
         .collect();
     v.sort();
@@ -482,7 +500,7 @@ fn norm_paths(ps: &[String]) -> Vec<String> {
 fn norm_tags(ts: &[String]) -> Vec<String> {
     let mut v: Vec<String> = ts
         .iter()
-        .map(|t| t.trim().trim_start_matches('#').to_lowercase())
+        .map(|t| single_line(t).trim_start_matches('#').to_lowercase())
         .filter(|t| !t.is_empty())
         .collect();
     v.sort();
@@ -970,9 +988,9 @@ fn insert_in(tx: &Transaction, id: &str, new: NewMemory, origin: Option<&Origin>
     let (hlc, author) = match origin {
         Some(o) => {
             crate::clock::receive(tx, o.hlc)?;
-            (o.hlc.to_string(), o.author.to_string())
+            (o.hlc.to_string(), clean_author(o.author))
         }
-        None => (crate::clock::stamp(tx)?, author_of(tx, project_id, space_id)?),
+        None => (crate::clock::stamp(tx)?, clean_author(&author_of(tx, project_id, space_id)?)),
     };
     let content_hlc = match origin {
         Some(o) if !o.content_hlc.is_empty() => o.content_hlc.to_string(),
@@ -1214,7 +1232,7 @@ fn update_in(tx: &Transaction, id: &str, c: Changes, origin: Option<&Origin>, mo
                 params![id, after.pinned, project_id, space_id, hlc],
             )?;
             if let Some(o) = origin {
-                tx.execute("UPDATE memory SET updated_at = ?2, author = ?3 WHERE id = ?1", params![id, o.updated_at, o.author])?;
+                tx.execute("UPDATE memory SET updated_at = ?2, author = ?3 WHERE id = ?1", params![id, o.updated_at, clean_author(o.author)])?;
             }
         }
         if origin.is_none() && moved {
@@ -1243,13 +1261,13 @@ fn update_in(tx: &Transaction, id: &str, c: Changes, origin: Option<&Origin>, mo
             after.pinned,
             project_id,
             hlc,
-            author_of(tx, project_id, space_id)?,
+            clean_author(&author_of(tx, project_id, space_id)?),
             space_id,
             content_hlc,
         ],
     )?;
     if let Some(o) = origin {
-        tx.execute("UPDATE memory SET updated_at = ?2, author = ?3 WHERE id = ?1", params![id, o.updated_at, o.author])?;
+        tx.execute("UPDATE memory SET updated_at = ?2, author = ?3 WHERE id = ?1", params![id, o.updated_at, clean_author(o.author)])?;
     }
     if origin.is_none() && (moved || after.tags != before.tags) {
         trim_provenance(tx, id)?;
