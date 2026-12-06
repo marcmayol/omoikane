@@ -689,6 +689,38 @@ prompt = \""), "{gemini}");
     assert!(std::fs::read_to_string(home.join(".config/opencode/commands/omoikane-web.md")).unwrap().starts_with("---\ndescription:"));
 }
 
+/// 1.21: Codex starts the MCP server with only a few system variables, so a session started with
+/// `OMOIKANE_DB` had the hooks writing there and `remember` writing to `~/.omoikane`. `setup codex`
+/// names Omoikane's variables in `env_vars`, also over the `config.toml` an earlier version left.
+#[test]
+fn setup_codex_forwards_omoikane_variables_to_the_mcp_server() {
+    let e = TestEnv::new("setup-codex-env");
+    let home = e.dir.join("casa");
+    let h = home.to_str().unwrap();
+    let toml = home.join(".codex/config.toml");
+    let env_vars_of = |t: &str| t.lines().filter(|l| l.trim_start().starts_with("env_vars")).map(str::to_string).collect::<Vec<_>>();
+    // A new installation.
+    let o = e.omoi_with(&["setup", "codex", "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let t = std::fs::read_to_string(&toml).unwrap();
+    let lines = env_vars_of(&t);
+    assert_eq!(lines.len(), 1, "{t}");
+    for v in ["\"OMOIKANE_DB\"", "\"OMOIKANE_HOME\"", "\"OMOIKANE_MODELS\""] {
+        assert!(lines[0].contains(v), "{v}: {t}");
+    }
+    assert!(!lines[0].contains("SYNC_CODE"), "no secrets: {t}");
+    // What 1.20 left (and the user's settings around it): only the line is added, and once.
+    let old = "model = \"o3\"\n\n[mcp_servers.omoikane]\ncommand = \"omoi\"\nargs = [\"mcp\"]\n\n[mcp_servers.other]\ncommand = \"x\"\n";
+    std::fs::write(&toml, old).unwrap();
+    let o = e.omoi_with(&["setup", "codex", "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("OMOIKANE_"), "it says why: {}", String::from_utf8_lossy(&o.stdout));
+    let t = std::fs::read_to_string(&toml).unwrap();
+    assert_eq!(t.replace(&format!("{}\n", lines[0]), ""), old, "nothing else changes");
+    let o = e.omoi_with(&["setup", "codex", "--yes"], None, &[("OMOIKANE_SETUP_HOME", h)]);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("nothing to do"), "{}", String::from_utf8_lossy(&o.stdout));
+}
+
 /// 7.5: each agent's closing hooks, also over what a previous `setup` left.
 #[test]
 fn setup_sets_aside_on_close_in_other_agents() {

@@ -167,6 +167,35 @@ pub fn sync_url() -> Option<String> {
     value("OMOIKANE_SYNC_URL")
 }
 
+/// The variables that choose which database `omoi` opens and how it treats what it saves. An agent
+/// that starts the MCP server with a filtered environment (Codex passes on only `PATH`, the user folders
+/// and a few system ones) has to be told to pass these on: otherwise the hooks, which do inherit the
+/// session's environment, write to one database and the `remember` tool to another (1.21). The
+/// secrets (`OMOIKANE_SYNC_CODE`, `OMOIKANE_SYNC_URL`, `OMOIKANE_HTTP_TOKEN`) are left out: the
+/// MCP server doesn't use them, and they stay out of the agent's tool processes.
+pub const FORWARDED_VARS: &[&str] = &[
+    "OMOIKANE_HOME",
+    "OMOIKANE_DB",
+    "OMOIKANE_MODELS",
+    "OMOIKANE_NONINTERACTIVE",
+    "OMOIKANE_NO_MODEL",
+    "OMOIKANE_AUTO_UPDATE",
+    "OMOIKANE_SYNC_AUTO",
+    "OMOIKANE_SYNC_EVERY",
+    "OMOIKANE_AUTHOR",
+    "OMOIKANE_LANG",
+    "OMOIKANE_REDACT",
+    "OMOIKANE_TRASH_DAYS",
+    "OMOIKANE_BACKUPS",
+    "OMOIKANE_SEMANTIC",
+    "OMOIKANE_SEMANTIC_THRESHOLD",
+    "OMOIKANE_SEMANTIC_MODEL",
+    "OMOIKANE_SEMANTIC_SOURCE",
+    "OMOIKANE_SEMANTIC_RAM",
+    "OMOIKANE_SEMANTIC_IDLE",
+    "OMOIKANE_MODEL_SOURCE",
+];
+
 #[cfg(test)]
 mod tests {
     use super::home_from;
