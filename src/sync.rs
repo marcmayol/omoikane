@@ -2449,6 +2449,18 @@ impl<'a> Applier<'a> {
                     r.untrusted += 1;
                     return Ok(());
                 }
+                // Through a repository, the same checks as a `memory` line: only what that repository carries,
+                // and nothing whose project is here in another space (`restore` would put it where the
+                // line says, and the next sync would publish it there).
+                if let Some(c) = self.config {
+                    let (key, space) = (&memory.project_key, &memory.space_key);
+                    let trade = c.space.is_some() && key.is_empty() && space.is_empty() && crate::trades::has_trade(&memory.tags);
+                    let elsewhere = !key.is_empty() && project_space(db, key)?.is_some_and(|e| e != *space);
+                    if trade || !goes_to_repo(c, space) || elsewhere {
+                        r.space_conflicts += 1;
+                        return Ok(());
+                    }
+                }
                 let source = if memory.machine.is_empty() { format!("sync:{source}") } else { format!("sync:{}", memory.machine) };
                 let text = to_trash_json(&memory.to_memory(&source), &memory.extra, &extra)?;
                 let n = db.execute(

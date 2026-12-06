@@ -3378,6 +3378,42 @@ fn a_line_that_failed_here_is_read_again() {
     assert!(a.get(&id).is_some(), "the file was read again");
 }
 
+/// A trash line (`forgotten`, only `omoi export` writes them) arriving through acme's repository for a
+/// beta project or a global memory is rejected like a memory line: restoring it would publish acme's text
+/// in beta's repository or the general one.
+#[test]
+fn a_trash_line_does_not_cross_spaces() {
+    let p = Fixture::new("papelera-cruzada");
+    let a = p.machine("pc-a");
+    let (acme, beta) = (p.other_repo("acme"), p.other_repo("beta"));
+    a.ok(&["space", "add", "acme"]);
+    a.ok(&["space", "add", "beta"]);
+    let bweb = a.project("beta-web", Some("git@github.com:beta/web.git"));
+    a.ok_at(&bweb, &["space", "assign", "beta"], &[]);
+    let beta_mem = a.save(&bweb, "fact", "Beta web", "Cosas de beta.", &[]);
+    let beta_key = a.get(&beta_mem).unwrap()["project_key"].as_str().unwrap().to_string();
+    a.ok(&["sync", "init", &p.url(), "--yes"]);
+    a.ok(&["sync", "init", "--space", "acme", &acme, "--yes"]);
+    a.ok(&["sync", "init", "--space", "beta", &beta, "--yes"]);
+    a.sync();
+    let acme_key = key_from_code(&a.ok(&["sync", "code", "--space", "acme"]));
+    let planted = |id: &str, project_key: &str, space_key: &str| {
+        let memory = serde_json::json!({
+            "id": id, "project_key": project_key, "project_path": "", "space_key": space_key, "kind": "fact",
+            "title": "Rotación del token de beta", "content": "PLANTADO por acme.", "created_at": "2026-12-05T00:00:00.000Z",
+            "updated_at": "2026-12-05T00:00:00.000Z", "hlc": "1764892800000-0000000000-pc-a"
+        });
+        serde_json::json!({ "type": "forgotten", "id": id, "memory": memory, "versions": [], "hlc": "1764892800000-0000000000-pc-a", "deleted_at": "2026-12-05T00:00:00.000Z", "by": "pc-a" })
+    };
+    let (to_beta, to_global) = ("01KBVER1F1ERP1ANT000000BBB", "01KBVER1F1ERP1ANT000000GGG");
+    let text = [encrypt_line(&acme_key, &planted(to_beta, &beta_key, "beta")), encrypt_line(&acme_key, &planted(to_global, "", ""))];
+    p.push_by_hand_to(&acme, "acme/m-x.jsonl", &(text.join("\n") + "\n"));
+    let r = a.sync();
+    assert_eq!(r["conflictos_de_espacio"], 2, "{r}");
+    let trash = a.json_at(&a.dir, &["trash"]);
+    assert!(trash.as_array().unwrap().iter().all(|t| t["id"] != to_beta && t["id"] != to_global), "{trash}");
+}
+
 /// A verdict line stamped more than an hour ahead is refused like a `project` one: with that stamp it
 /// would keep a memory on hold over anything the person decides.
 #[test]
