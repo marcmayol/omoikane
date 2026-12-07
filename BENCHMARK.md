@@ -2,6 +2,8 @@
 
 [Español](BENCHMARK.es.md)
 
+On the public LongMemEval and LoCoMo benchmarks, Omoikane ties or beats mnem and MemPalace when all three use the same model, EmbeddingGemma 300M (table below, under **Public memory benchmarks**). Against engram, on 250 questions written blind, the right memory comes first for 78 % of answerable questions, against 50 %.
+
 A head-to-head with [engram](https://github.com/Gentleman-Programming/engram) (v3.6.0), the Go + SQLite memory for coding agents that Omoikane was compared against from the start. Measured on 28 October 2026 on one Windows 11 PC. **I wrote Omoikane, so read this with that in mind**; the method below is meant to keep that from tilting the numbers, and every result where engram does better is reported.
 
 **Now: the public, reproducible benchmark.** Since 1.1 the comparison lives in its own repository, [omoikane-bench](https://github.com/marcmayol/omoikane-bench): 3,000 notes from 15 openly licensed projects, 250 questions written blind by another agent, both systems installed from their Releases, up to 100,000 memories, and one command to run it. With **Omoikane 1.2.0** and 3,000 memories the right memory comes first for 78 % of answerable questions (engram 3.6 at its best, 50 %), 55 % of paraphrases (6 %) and 89 % of natural questions (71 %), with a median search of 101 ms (205 ms); on questions with no answer, recall injects something 7.5 % of the time. Every number, and where each side is treated unfairly, is in its [RESULTS.md](https://github.com/marcmayol/omoikane-bench/blob/main/RESULTS.md) and README. What follows below is the earlier history, measured on private notes.
