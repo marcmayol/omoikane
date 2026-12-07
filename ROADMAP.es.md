@@ -43,6 +43,7 @@ Decidido que no, con el motivo:
 
 | Versión | Fecha | Qué trajo |
 |---|---|---|
+| 1.22.1 | 2026-12-07 | Revisar y «Redactar» también miran lo que una memoria guarda bajo campos que esta versión no conoce, y la sincronización ya no los envía con el secreto; los tests del plugin corren también en Windows |
 | 1.22.0 | 2026-12-06 | Codex trae las memorias de los ficheros que toca un parche; Copilot y Gemini pasan las variables de Omoikane al servidor MCP; Revisar y doctor encuentran secretos que solo quedan en el historial; los tests del plugin corren en la CI |
 | 1.21.0 | 2026-12-06 | Versión de seguridad: arreglos de una auditoría de seguridad completa y de una segunda revisión de código (los espacios de clientes separados en importaciones, skills, papelera y paso a global; instalación con firma en todas partes; recall y terminal seguros; cabeceras del panel; entorno del MCP de Codex) |
 | 1.20.6 | 2026-12-06 | Arreglos de una revisión externa: la copia diaria que falla se reintenta y nunca borra la buena, la exportación a Obsidian respeta las notas que no puede leer, el cambio de binario en Windows es más seguro, los instaladores comprueban la firma de la Release y `setup` repara una entrada MCP cuyo `omoi` se movió |

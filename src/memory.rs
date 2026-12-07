@@ -2282,10 +2282,35 @@ pub(crate) fn redact_json(v: serde_json::Value, redacted_kinds: &mut Vec<&'stati
 pub const EXTRA_DATA: &str = "data";
 pub const EXTRA_REVIEW_REASON: &str = "review reason";
 pub const EXTRA_EVIDENCE: &str = "evidence";
+/// Keys of `extra` this version doesn't know (written by a later version, or by hand): scanned whole.
+pub const EXTRA_OTHER: &str = "other data";
+
+/// The keys of a memory's `extra` this version writes. `verified`, `provenance` and `valid` hold no
+/// text anyone wrote; `data`, `review_reason` and `evidence` are scanned by name.
+const EXTRA_KNOWN: [&str; 6] = [DATA, REVIEW_REASON_KEY, "evidence", "verified", "provenance", "valid"];
+
+/// Redacts what `extra` holds under keys this version doesn't know (a later version's, or one written
+/// by hand), whole and with each value's own key, so nothing it can't read leaves the machine or stays
+/// unseen in Review. Returns the kinds it redacted.
+pub(crate) fn redact_unknown_extra(extra: &mut serde_json::Map<String, serde_json::Value>) -> Vec<&'static str> {
+    let mut found = Vec::new();
+    let unknown: Vec<String> = extra.keys().filter(|k| !EXTRA_KNOWN.contains(&k.as_str())).cloned().collect();
+    for key in unknown {
+        let v = extra[&key].clone();
+        let mut f = Vec::new();
+        let clean = redact_json_under(v, Some(&key), true, &mut f);
+        if !f.is_empty() {
+            extra.insert(key, clean);
+            found.extend(f);
+        }
+    }
+    found
+}
 
 /// Redacts, always (also with `OMOIKANE_REDACT=0`: whoever calls it asked for it), what looks like a
 /// secret in the parts of a memory's `extra` that carry text: its data (`data`), the reason of its review
-/// date and the detail and URL of its evidence. The same parts sync cleans before sending (`sync`). Returns
+/// date, the detail and URL of its evidence and, since 1.22.1, whatever it holds under keys this
+/// version doesn't know ([`redact_unknown_extra`]). The same parts sync cleans before sending (`sync`). Returns
 /// (place, kind) for each finding; with none, `extra` is left as it was.
 pub(crate) fn redact_extra(extra: &mut serde_json::Map<String, serde_json::Value>) -> Vec<(&'static str, &'static str)> {
     let mut r = Vec::new();
@@ -2312,6 +2337,7 @@ pub(crate) fn redact_extra(extra: &mut serde_json::Map<String, serde_json::Value
             }
         }
     }
+    r.extend(redact_unknown_extra(extra).into_iter().map(|k| (EXTRA_OTHER, k)));
     r
 }
 

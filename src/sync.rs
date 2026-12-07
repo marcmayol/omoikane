@@ -1551,6 +1551,8 @@ fn export(db: &Connection, clone_dir: &Path, machine: &str, config: &Config, cip
                     .collect();
                 extra.insert("evidence".into(), serde_json::Value::Array(items));
             }
+            // 1.22.1: and whatever it holds under keys this version doesn't know.
+            crate::memory::redact_unknown_extra(&mut extra);
             let m = Memory { title: redact(&m.title), content: redact(&m.content), ..m };
             (m, versions, extra)
         } else {

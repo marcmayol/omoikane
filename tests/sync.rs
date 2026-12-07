@@ -843,11 +843,36 @@ fn secrets_around_the_text_do_not_leave_the_machine_either() {
     a.sync();
     b.sync();
     assert!(b.get(&id).is_some(), "arrived");
-    for (_, f) in p.shared_files() {
-        for secret in ["Fake#Pass99", "FakePass99@", "ghp_"] {
-            assert!(!f.contains(secret), "{secret} in {f}");
-        }
+    // The repository's files are encrypted, so a secret can't be looked for in them: what B received is
+    // what left A (its data, evidence and the reasons in its history).
+    let db = open_db(&b);
+    let extra: String = db.query_row("SELECT extra FROM memory WHERE id = ?1", [&id], |f| f.get(0)).unwrap();
+    let reasons: Vec<String> = db.prepare("SELECT COALESCE(reason, '') FROM memory_version WHERE memory_id = ?1").unwrap().query_map([&id], |f| f.get(0)).unwrap().map(|r| r.unwrap()).collect();
+    assert!(extra.contains("[redacted:password]"), "{extra}");
+    assert!(reasons.iter().any(|r| r.contains("[redacted:github-token]")), "{reasons:?}");
+    for secret in ["Fake#Pass99", "FakePass99@", "ghp_"] {
+        assert!(!extra.contains(secret) && !reasons.iter().any(|r| r.contains(secret)), "{secret} reached B: {extra} {reasons:?}");
     }
+}
+
+/// 1.22.1: what `extra` holds under keys this version doesn't know (a later version's, or written by
+/// hand) leaves the machine redacted too.
+#[test]
+fn secrets_under_keys_of_extra_this_version_does_not_know_do_not_leave_the_machine() {
+    let p = Fixture::new("secretos-extra-desconocido");
+    let (a, b) = two_machines(&p, &[], &[]);
+    let out = a.ok_at(&a.dir, &["--json", "remember", "-k", "fact", "-t", "Notas de una versión futura", "--global", "Nada aquí."], &[]);
+    let id = serde_json::from_str::<serde_json::Value>(&out).unwrap()["id"].as_str().unwrap().to_string();
+    let extra = serde_json::json!({ "future_notes": "deploy with ghp_abcdefghijklmnopqrstuvwxyz0123456789", "later": { "password": "Fake#Pass99" } });
+    open_db(&a).execute("UPDATE memory SET extra = ?2 WHERE id = ?1", rusqlite::params![id, extra.to_string()]).unwrap();
+    a.sync();
+    b.sync();
+    assert!(b.get(&id).is_some(), "arrived");
+    // The repository's files are encrypted: what B received is what left A.
+    let arrived: String = open_db(&b).query_row("SELECT extra FROM memory WHERE id = ?1", [&id], |f| f.get(0)).unwrap();
+    let arrived: serde_json::Value = serde_json::from_str(&arrived).unwrap();
+    assert_eq!(arrived["future_notes"], "deploy with [redacted:github-token]", "{arrived}");
+    assert_eq!(arrived["later"]["password"], "[redacted:password]", "{arrived}");
 }
 
 /// 1.8.6: the password detector looked at the 2 bytes before «password» as `&str` and panicked

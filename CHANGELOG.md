@@ -4,6 +4,18 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.22.1 (2026-12-07)
+
+### Security
+- Review, «Redact» and sync also cover what a memory keeps in `extra` under keys this version doesn't know (written by a later version, or by hand). Before, a secret there gave no warning, survived «Redact» and left the machine as it was. Review names that place "other data". The keys this version writes without free text (`verified`, `provenance`, `valid`) are not scanned.
+
+### Development
+- The CI runs the plugin's tests on Windows as well as Linux.
+- The sync test for secrets around the text (1.21) looked for them in the repository's files, which are encrypted, so it could never fail. It now checks what reaches the other machine.
+
+### Compatibility
+- Schema 10, unchanged. Review rescans every memory once after updating, as after any version change.
+
 ## 1.22.0 (2026-12-06)
 
 ### Security

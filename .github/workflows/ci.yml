@@ -77,7 +77,15 @@ jobs:
   # Neither needs a login, so the job carries no secrets. The CLI version is pinned:
   # bump it on purpose, after the tests pass with the new one locally.
   plugin:
-    runs-on: ubuntu-latest
+    # Windows too: the plugin downloads and runs omoi there with its own paths and tools.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     env:
       CLAUDE_CODE_VERSION: 2.1.337
       DISABLE_AUTOUPDATER: 1

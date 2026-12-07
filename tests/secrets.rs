@@ -736,3 +736,29 @@ fn review_warns_about_a_secret_in_the_data_and_redact_cleans_it() {
     assert!(history_warnings(&db).is_empty());
     assert!(memory::redact(&mut db, &m.id, None).unwrap().redacted.is_empty());
 }
+
+/// 1.22.1: what `extra` holds under keys this version doesn't know (a later version's, or written by
+/// hand) is scanned too: Review warns and «Redact» cleans it. The keys it knows that hold no text
+/// (`provenance`, `valid`) give no warning for their hashes and ids.
+#[test]
+fn review_and_redact_cover_keys_of_extra_this_version_does_not_know() {
+    use omoikane::memory::{self, Kind, NewMemory};
+    let dir = common::TempDir::new("secretos-extra-desconocido");
+    let mut db = omoikane::db::open(&dir.join("o.db")).unwrap();
+    let m = memory::save(&mut db, NewMemory { project: String::new(), kind: Some(Kind::Fact), title: "Notas futuras".into(), content: "Nada aquí.".into(), ..Default::default() }, None).unwrap();
+    let quiet = memory::save(&mut db, NewMemory { project: String::new(), kind: Some(Kind::Fact), title: "Con procedencia".into(), content: "Tampoco.".into(), ..Default::default() }, None).unwrap();
+    let extra = serde_json::json!({ "future_notes": format!("deploy with {TOKEN}"), "later": { "password": "Fake#Pass99" } });
+    db.execute("UPDATE memory SET extra = ?2 WHERE id = ?1", rusqlite::params![m.id, extra.to_string()]).unwrap();
+    let provenance = serde_json::json!({ "provenance": { "session": "f5d82824-37af-4704-8e90-6004cc45d99c", "commit": "0047d14e3f2a9b8c7d6e5f4a3b2c1d0e9f8a7b6c" } });
+    db.execute("UPDATE memory SET extra = ?2 WHERE id = ?1", rusqlite::params![quiet.id, provenance.to_string()]).unwrap();
+    let w = history_warnings(&db);
+    assert_eq!(w.iter().map(|a| a.memory_id.as_str()).collect::<Vec<_>>(), vec![m.id.as_str()], "{w:?}");
+    assert_eq!(w[0].detail, "looks like a secret in its other data: 2 (github-token, password); redact it");
+
+    let r = memory::redact(&mut db, &m.id, None).unwrap();
+    assert_eq!(r.redacted.len(), 2, "{:?}", r.redacted);
+    let stored: String = db.query_row("SELECT extra FROM memory WHERE id = ?1", [&m.id], |f| f.get(0)).unwrap();
+    let stored: serde_json::Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(stored, serde_json::json!({ "future_notes": "deploy with [redacted:github-token]", "later": { "password": "[redacted:password]" } }));
+    assert!(history_warnings(&db).is_empty());
+}
