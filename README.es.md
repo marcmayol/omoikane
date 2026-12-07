@@ -6,6 +6,8 @@
 
 **Memoria local para agentes de programación. Un binario, un fichero SQLite, y el agente no tiene que acordarse de buscar.**
 
+En los benchmarks públicos LongMemEval y LoCoMo empata con mnem y MemPalace o los supera, con el mismo modelo para todos ([las cifras](#medido)).
+
 <p align="center"><img src="assets/demo.gif" alt="Omoikane recuerda una trampa guardada en una sesión nueva, y calla cuando nada tiene que ver" width="100%"></p>
 
 [English](README.md)

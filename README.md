@@ -6,6 +6,8 @@
 
 **Local memory for AI coding agents. One binary, one SQLite file, and the agent doesn't have to remember to look things up.**
 
+On the public LongMemEval and LoCoMo benchmarks it ties or beats mnem and MemPalace, with the same model for all three ([the numbers](#measured)).
+
 <p align="center"><img src="assets/demo.gif" alt="Omoikane recalling a saved gotcha on a new session, and staying quiet when nothing is related" width="100%"></p>
 
 [Español](README.es.md)
