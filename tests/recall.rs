@@ -623,3 +623,92 @@ fn an_injected_procedure_from_someone_else_says_whose_it_is() {
     assert!(t.contains("A saved procedure for this (id 01M62EWVHRXM) [by Bea]"), "{t}");
     assert_eq!(t.matches("</omoikane>").count(), 1, "{t}");
 }
+
+/// 1.22.2: a status kept by adding entries at the end showed its oldest one, so the session started from
+/// how things stood weeks ago. Its snippet is now what was added last; rewritten, its beginning.
+#[test]
+fn a_status_kept_as_a_log_shows_its_latest_entry() {
+    let (_dir, mut db) = base("bitacora");
+    let first = format!(
+        "1-nov: PRIMERA entrada. {}",
+        "Detalle antiguo del proyecto. ".repeat(30)
+    );
+    let n = NewMemory {
+        project: "/p".into(),
+        kind: Some(Kind::Fact),
+        title: "Estado de p".into(),
+        content: first,
+        tags: vec!["status".into()],
+        ..Default::default()
+    };
+    let m = memory::save(&mut db, n, None).unwrap();
+    let change =
+        |db: &mut Connection, append: Option<&str>, content: Option<&str>, title: Option<&str>| {
+            let c = memory::Changes {
+                append: append.map(Into::into),
+                content: content.map(Into::into),
+                title: title.map(Into::into),
+                ..Default::default()
+            };
+            memory::update(db, &m.id, c, None).unwrap()
+        };
+    let shown = |db: &mut Connection, session: &str| {
+        recall::on_session_start(db, "/p", &entry(session, ""))
+            .unwrap()
+            .unwrap()
+    };
+    assert!(
+        shown(&mut db, "a").contains("PRIMERA entrada"),
+        "without history, from the beginning"
+    );
+
+    change(
+        &mut db,
+        Some(&format!(
+            "2-nov: SEGUNDA entrada. {}",
+            "Más detalle. ".repeat(60)
+        )),
+        None,
+        None,
+    );
+    change(
+        &mut db,
+        Some("3-nov: TERCERA entrada, publicado."),
+        None,
+        None,
+    );
+    // A change that doesn't touch the text leaves the latest entry where it was.
+    let m3 = change(&mut db, None, None, Some("Estado de p, publicado"));
+    let t = shown(&mut db, "b");
+    assert!(t.contains("…3-nov: TERCERA entrada, publicado."), "{t}");
+    assert!(
+        !t.contains("PRIMERA entrada") && !t.contains("SEGUNDA entrada"),
+        "{t}"
+    );
+
+    // Short entries come together while they fit.
+    let m4 = change(&mut db, Some("4-nov: CUARTA."), None, None);
+    let latest = memory::latest_text(&db, &m4, 400).unwrap().unwrap();
+    assert!(
+        latest.starts_with("3-nov: TERCERA") && latest.ends_with("4-nov: CUARTA."),
+        "{latest}"
+    );
+    // Only for a status.
+    assert_eq!(
+        memory::latest_text(&db, &memory::Memory { tags: vec![], ..m3 }, 400).unwrap(),
+        None
+    );
+
+    // Rewritten: the beginning is what holds.
+    let m5 = change(
+        &mut db,
+        None,
+        Some(&format!(
+            "REESCRITO: así está hoy. {}",
+            "Lo que queda. ".repeat(60)
+        )),
+        None,
+    );
+    assert_eq!(memory::latest_text(&db, &m5, 400).unwrap(), None);
+    assert!(shown(&mut db, "c").contains("REESCRITO: así está hoy."));
+}

@@ -1903,6 +1903,34 @@ pub fn recent(db: &Connection, scope: &Scope, kind: Option<Kind>, limit: usize) 
 
 /// The tag of the memories that say where a project's work was left.
 pub const STATUS: &str = "status";
+/// From how many characters a status is a log and not a status: the agent is asked to rewrite it.
+pub const STATUS_LEN: usize = 4000;
+/// How many earlier versions [`latest_text`] looks at, at most.
+const LATEST_VERSIONS: usize = 20;
+
+/// The last thing written in a `status` that is kept by adding entries at the end: its beginning is the
+/// oldest part, so a snippet of it says how things stood weeks ago. What was added is known from the
+/// history (the current text starts with the previous one), without guessing from dates or headings.
+/// Short last entries come with the ones before them while they fit in `n` characters. `None` if it is
+/// not a status, fits whole, or its last change rewrote it (then the beginning is the right part).
+pub fn latest_text(db: &Connection, m: &Memory, n: usize) -> Result<Option<String>> {
+    if !m.tags.iter().any(|t| t == STATUS) || m.content.chars().count() <= n {
+        return Ok(None);
+    }
+    let mut q = db.prepare_cached("SELECT content FROM memory_version WHERE memory_id = ?1 AND content <> ?2 ORDER BY version DESC LIMIT ?3")?;
+    let mut rows = q.query(params![m.id, m.content, LATEST_VERSIONS as i64])?;
+    let mut latest: Option<String> = None;
+    while let Some(f) = rows.next()? {
+        let previous: String = f.get(0)?;
+        let previous = previous.trim_end();
+        let Some(added) = m.content.strip_prefix(previous).map(str::trim).filter(|t| !previous.is_empty() && !t.is_empty()) else { break };
+        if latest.is_some() && added.chars().count() > n {
+            break;
+        }
+        latest = Some(added.to_string());
+    }
+    Ok(latest)
+}
 
 /// Where each project was left: the most recent memory with the [`STATUS`] tag of each
 /// one (the global ones count as one more project), from newest to oldest.

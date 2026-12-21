@@ -1186,7 +1186,11 @@ fn notices_with(db: &Connection, scope: &Scope, wait: bool) -> Result<Vec<Notice
         }
         let len = m.content.chars().count();
         if len > RECALL_LEN && !is_dismissed(TOO_LONG) {
-            r.push(make_notice(m, TOO_LONG, None, format!("{len} characters; recall only reads the first {RECALL_LEN}: consider splitting it")));
+            r.push(make_notice(m, TOO_LONG, None, if m.tags.iter().any(|t| t == crate::memory::STATUS) {
+                format!("{len} characters: this status has become a log; rewrite it with only how things stand now (the previous text stays in its history)")
+            } else {
+                format!("{len} characters; recall only reads the first {RECALL_LEN}: consider splitting it")
+            }));
         }
     };
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAX_THREADS);

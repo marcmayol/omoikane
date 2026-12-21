@@ -31,7 +31,7 @@ If the session runs in a folder that is not a project (such as the home folder),
 Projects can belong to a space (a client, a product with several repositories): what applies to every project of the space but not to other clients goes with `space: true` instead of `global`. From a project you see its memories, its space's and the global ones, never another space's. `search` and `recent` take `project` (a folder or part of a project's name) and `space`; `context` says where you are and lists the projects.
 Each project has trades (its stack: android, web, wordpress, rust…, detected from its files; `context` lists them). A trap or know-how about the stack itself, that would help any project of that trade of any client (\"don't kill the Android emulator with taskkill\"), goes with `trade: \"android\"`: every project of that trade sees it, and no other. Only knowledge of the stack: never a project's or client's name, paths, repository URLs, domains or data (Omoikane refuses it, see trade_leaks); anything about this project or its client stays in the project. Any kind can be a trade memory: a trade preference (\"new screens go in a Scaffold\") applies from the first session of every project of that trade; `for: \"client\"` keeps it for client projects only (those in a space), `for: \"personal\"` for the user's own. A memory saved in the project that turns out to be of the trade is promoted with `update` and `trade`, rewritten without the client: from a client's project (one in a space) that creates a new trade memory with no history and the client's one stays; from a personal project it keeps its id and history. `force` only skips the duplicate check; if trade_leaks flags something you checked is a false positive (a library's name), pass allow_leaks=true, never by default.
 If the user asks to continue something and it is unclear what, do at most one `search` (or `recent`); if that doesn't settle it, ask the user instead of exploring further.
-When you finish a piece of work or the session winds down, save where it was left (what is done, what is next) with the tag `status`, so the next session can pick it up; keep one per project: if it already has one, `update` it.
+When you finish a piece of work or the session winds down, save where it was left (what is done, what is next) with the tag `status`, so the next session can pick it up; keep one per project: if it already has one, `update` it with `content`, rewritten to say how things stand now, instead of adding a dated entry with `append` (the previous text stays in its history). What is worth finding later (a trap, a decision) goes in its own memory.
 When a product or business decision belongs to the user and you can't ask right now, save it as kind decision with the tag `open` (the question, the options, what you assumed meanwhile) and keep working; when you finish a long piece of work, tell the user which ones you left. Add the tag `blocking` too only when the work can't go on without the answer (no safe assumption, or a wrong guess would be costly to undo): then stop that part and ask; without it the decision is for later. `decisions` lists the open ones, blocking first, and closes one with the user's answer (`resolve` and `answer`).
 If a memory stops holding on a known day (a token that expires, an offer, a plan with a date), add the tag `review:YYYY-MM-DD` and say in `review_reason` what to check that day (\"the API token expires\"): that day it shows up at the start of the session with that reason.
 When something you remembered changes, `update` it with a reason; `forget` it only when it is wrong or no longer applies (it goes to the trash for 30 days; `update` with restore=true brings it back).
@@ -99,6 +99,7 @@ pub struct Remember {
     /// Structured data for programs (any JSON, up to 64 KB): kept with the memory and returned by `get` (and, with `key`, by `get` with `key` and `resolve`), never searched or recalled.
     data: Option<serde_json::Value>,
     /// What this is based on, so the next agent knows how far to trust it: one or more of {kind, detail, url}. kind: "user-said" (quote the user), "code-read" (the file and line), "tested" (what you ran and what came out), "doc" (what the page says; its URL in url) or "inferred" (you worked it out: from what). Say what you saw, not how sure you are. Memories based only on "inferred" rank lower and show up marked.
+    #[serde(default, deserialize_with = "crate::evidence::lenient")]
     evidence: Option<Vec<crate::evidence::Evidence>>,
 }
 
@@ -211,10 +212,11 @@ pub struct Update {
     /// Bring a forgotten memory back from the trash (with its history, on every synced computer). The other fields are ignored.
     restore: Option<bool>,
     /// More evidence for it (added to what it had, no new version): {kind, detail, url}, kind one of user-said, code-read, tested, doc, inferred. E.g. after you test what an "inferred" memory says.
+    #[serde(default, deserialize_with = "crate::evidence::lenient")]
     evidence: Option<Vec<crate::evidence::Evidence>>,
     /// Edit part of the content: each `find` is literal and has to appear exactly once in the current content (otherwise nothing changes and you get the count). Applied in order, before `append`.
     replace: Option<Vec<Replacement>>,
-    /// Text added at the end of the content (a blank line in between), for one more step in a procedure.
+    /// Text added at the end of the content (a blank line in between), for one more step in a procedure. Not for a `status` memory: rewrite that one with `content`.
     append: Option<String>,
     /// Ids of memories to merge into this one. Pass the merged text as `content` (you write it; Omoikane doesn't): they go to the trash marked superseded by this one, their tags, paths and history move here, and `[[links]]` to their tags now lead here.
     absorb: Option<Vec<String>>,
@@ -367,6 +369,16 @@ fn compact(m: Memory, with_project: bool, similarity: Option<f32>) -> Compact {
     }
 }
 
+/// Like [`compact`], and the snippet of a `status` kept as a log is its latest entry, not its oldest.
+fn compact_latest(db: &Connection, m: Memory, with_project: bool, similarity: Option<f32>) -> Result<Compact> {
+    let latest = memory::latest_text(db, &m, SNIPPET_LEN)?;
+    let mut c = compact(m, with_project, similarity);
+    if let Some(t) = latest {
+        c.snippet = format!("…{}", crate::recall::snippet(&t, SNIPPET_LEN));
+    }
+    Ok(c)
+}
+
 /// What to check when the review date arrives, cleaned up. With a date (`has_date`) it is
 /// required: a date with no reason means rereading the whole memory to know what to check.
 fn review_reason_for(has_date: bool, reason: Option<&str>) -> Result<Option<String>> {
@@ -395,6 +407,18 @@ fn judge(db: &Connection, id: &str, supersedes: Option<Vec<String>>, contradicts
         }
     }
     Ok(n)
+}
+
+/// For a `status` that has grown into a log: agents add a dated entry each time (348 of 470 real updates
+/// were `append`), and whoever resumes the work has to read a month of history to learn where it stands.
+fn status_hint(m: &Memory) -> Option<String> {
+    let len = m.content.chars().count();
+    (m.tags.iter().any(|t| t == memory::STATUS) && len > memory::STATUS_LEN).then(|| {
+        format!(
+            "This status has {len} characters: it has become a log. Before you finish, rewrite it with `update` and `content`: only how things stand now, what is next and what is still open, under {} characters. The current text stays in its history, but search doesn't look there: save first, as its own memory, any trap or decision that is only here.",
+            memory::STATUS_LEN
+        )
+    })
 }
 
 /// `redacted: N` and the kinds, if something that looked like a secret was removed when saving: the
@@ -850,7 +874,9 @@ impl Server {
                     }
                     r["supersedes_hint"] = serde_json::json!(hint);
                 }
-                if m.content.chars().count() > crate::recall::RECALL_LEN {
+                if let Some(h) = status_hint(&m) {
+                    r["length_hint"] = serde_json::json!(h);
+                } else if m.content.chars().count() > crate::recall::RECALL_LEN {
                     r["length_hint"] = serde_json::json!(format!("Long memory: only its first {} characters count for automatic recall. Consider splitting it into shorter memories, one fact each.", crate::recall::RECALL_LEN));
                 }
                 Ok(r)
@@ -1009,6 +1035,7 @@ impl Server {
                     && c.replace.is_empty()
                     && c.append.is_none()
                     && absorb.is_none();
+                let text_changed = c.content.is_some() || c.append.is_some() || !c.replace.is_empty();
                 let data = p.data;
                 let evidence = crate::evidence::clean(p.evidence.unwrap_or_default())?;
                 let (mut m, changed, absorbed) = if only_verdicts {
@@ -1041,6 +1068,9 @@ impl Server {
                 with_redacted(&mut r, &m);
                 if !hidden.is_empty() {
                     r["data_redacted"] = serde_json::json!(crate::secrets::distinct_kinds(&hidden));
+                }
+                if text_changed && let Some(h) = status_hint(&m) {
+                    r["length_hint"] = serde_json::json!(h);
                 }
                 if !changed.is_empty() {
                     r["changed"] = serde_json::json!(changed);
@@ -1105,9 +1135,9 @@ impl Server {
                             (Some(a), Some(b)) => Some(format!("{b}; {a}")),
                             (a, b) => b.or(a),
                         };
-                        Compact { note, explain: r.explain, ..compact(r.memory, wide, r.similarity) }
+                        Ok(Compact { note, explain: r.explain, ..compact_latest(db, r.memory, wide, r.similarity)? })
                     })
-                    .collect::<Vec<_>>();
+                    .collect::<Result<Vec<_>>>()?;
                 Ok((v, counts))
             })
             .await;
@@ -1272,7 +1302,7 @@ impl Server {
                     return Ok(serde_json::Value::Array(list));
                 }
                 let v = memory::recent(db, &scope, parse_kind(p.kind)?, limit_of(p.limit))?;
-                Ok(serde_json::to_value(v.into_iter().map(|m| compact(m, wide, None)).collect::<Vec<_>>())?)
+                Ok(serde_json::to_value(v.into_iter().map(|m| compact_latest(db, m, wide, None)).collect::<Result<Vec<_>>>()?)?)
             })
             .await;
         Ok(r.map(|v| json(&v)).unwrap_or_else(failure))

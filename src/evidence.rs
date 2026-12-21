@@ -184,6 +184,44 @@ pub(crate) fn add(extra: &mut serde_json::Map<String, serde_json::Value>, new: &
     true
 }
 
+/// The `evidence` argument as agents really send it (1.22.2). The shape is `[{kind, detail, url}]`, but
+/// some write `type` for `kind` or `text` for `detail`, send a single object, or the whole list as text
+/// (JSON or «tested: what came out»). All of that says the same thing, so it is accepted. What is still
+/// missing is an error that says which piece and which field: a bare "missing field `kind`" reads as if
+/// the memory's own `kind` were missing.
+pub(crate) fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Vec<Evidence>>, D::Error> {
+    use serde_json::Value;
+    let items = match Option::<Value>::deserialize(d)? {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(s)) => match serde_json::from_str::<Value>(&s) {
+            Ok(Value::Array(v)) => v,
+            Ok(o @ Value::Object(_)) => vec![o],
+            _ => vec![Value::String(s)],
+        },
+        Some(Value::Array(v)) => v,
+        Some(other) => vec![other],
+    };
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, v)| one(v).map_err(|e| serde::de::Error::custom(format!("evidence[{i}]: {e:#}"))))
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+/// One piece of evidence from whatever shape it came in.
+fn one(v: &serde_json::Value) -> Result<Evidence> {
+    const SHAPE: &str = "each one is {\"kind\": \"user-said|code-read|tested|doc|inferred\", \"detail\": \"what you saw\"}";
+    if let Some(t) = v.as_str() {
+        return from_cli(t).map_err(|_| anyhow::anyhow!("«{}» has no known kind: {SHAPE}", t.chars().take(60).collect::<String>()));
+    }
+    let Some(o) = v.as_object() else { bail!("not an object: {SHAPE}") };
+    let field = |names: &[&str]| names.iter().find_map(|n| o.get(*n).and_then(|x| x.as_str())).map(str::to_string);
+    let Some(kind) = field(&["kind", "type"]) else { bail!("missing its own `kind`: {SHAPE}") };
+    let Some(detail) = field(&["detail", "details", "text"]) else { bail!("missing `detail`: {SHAPE}") };
+    Ok(Evidence { kind: EvidenceKind::parse(&kind)?, detail, url: field(&["url"]) })
+}
+
 /// `--evidence kind:detail` from the CLI (with `doc:https://…` the URL goes in `url`).
 pub fn from_cli(t: &str) -> Result<Evidence> {
     let Some((k, d)) = t.split_once(':') else {

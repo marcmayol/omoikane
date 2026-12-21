@@ -84,3 +84,88 @@ fn trade_memories_without_evidence() {
     );
     assert!(m.get("based_on").is_none(), "{m}");
 }
+
+/// 1.22.2: the shapes agents really sent and got a bare "missing field `kind`" (or "expected a sequence") for.
+#[test]
+fn evidence_in_the_shapes_agents_send() {
+    let p = Fixture::new("evidencia-formas");
+    let shapes = [
+        json!([{ "type": "tested", "detail": "cargo test, 83 passed" }]),
+        json!([{ "kind": "tested", "text": "cargo test, 83 passed" }]),
+        json!({ "kind": "tested", "detail": "cargo test, 83 passed" }),
+        json!("tested: cargo test, 83 passed"),
+        json!(["tested: cargo test, 83 passed"]),
+        json!("{\"type\":\"tested\",\"detail\":\"cargo test, 83 passed\"}"),
+        json!([{ "kind": "tested", "detail": "cargo test, 83 passed" }]),
+    ];
+    for (i, shape) in shapes.iter().enumerate() {
+        let r = p.ok("remember", json!({ "kind": "fact", "title": format!("Forma {i}"), "content": format!("Dato número {i}."), "force": true, "evidence": shape }));
+        let g = p.ok("get", json!({ "id": r["id"] }));
+        assert_eq!(
+            g["evidence"],
+            json!([{ "kind": "tested", "detail": "cargo test, 83 passed" }]),
+            "{shape}"
+        );
+    }
+    let r = p.ok("remember", json!({ "kind": "fact", "title": "Sin nada", "content": "Nada.", "force": true, "evidence": null }));
+    let u = p.ok(
+        "update",
+        json!({ "id": r["id"], "evidence": [{ "type": "user_said", "detail": "«sí»" }] }),
+    );
+    assert_eq!(u["based_on"], "user-said", "{u}");
+
+    // What can't be understood says which piece and which field, not the memory's own `kind`.
+    for (bad, says) in [
+        (
+            json!([{ "kind": "tested", "detail": "a" }, { "detail": "b" }]),
+            "evidence[1]: missing its own `kind`",
+        ),
+        (
+            json!([{ "kind": "tested" }]),
+            "evidence[0]: missing `detail`",
+        ),
+        (json!([{ "kind": "guess", "detail": "a" }]), "evidence[0]: "),
+        (json!("lo vi en el log"), "evidence[0]: "),
+    ] {
+        let (e, error) = p.call("remember", json!({ "kind": "fact", "title": "Mala", "content": "Mala.", "force": true, "evidence": bad }));
+        assert!(error && e.to_string().contains(says), "{bad}: {e}");
+    }
+}
+
+/// 1.22.2: a status that grew into a log asks to be rewritten, when its text changes; the rest of memories don't.
+#[test]
+fn a_status_that_became_a_log_asks_to_be_rewritten() {
+    let p = Fixture::new("estado-largo");
+    let r = p.ok("remember", json!({ "kind": "fact", "title": "Estado", "content": "Fase 1 hecha.", "tags": ["status"] }));
+    assert!(r.get("length_hint").is_none(), "{r}");
+    let long = "2-nov: otra entrada larga de la bitácora. ".repeat(110);
+    let u = p.ok("update", json!({ "id": r["id"], "append": long }));
+    assert!(
+        u["length_hint"]
+            .as_str()
+            .is_some_and(|h| h.contains("rewrite it")),
+        "{u}"
+    );
+    let s = p.ok("search", json!({ "query": "Estado", "tags": ["status"] }));
+    assert!(
+        s[0]["snippet"]
+            .as_str()
+            .is_some_and(|x| x.starts_with("…2-nov:")),
+        "{s}"
+    );
+    let u = p.ok("update", json!({ "id": r["id"], "pinned": true }));
+    assert!(
+        u.get("length_hint").is_none(),
+        "its text didn't change: {u}"
+    );
+    let u = p.ok(
+        "update",
+        json!({ "id": r["id"], "content": "Fase 2 hecha. Sigue la 3." }),
+    );
+    assert!(u.get("length_hint").is_none(), "{u}");
+    let n = p.ok(
+        "remember",
+        json!({ "kind": "fact", "title": "Nota", "content": "x ".repeat(2100) }),
+    );
+    assert!(n.get("length_hint").is_none(), "{n}");
+}

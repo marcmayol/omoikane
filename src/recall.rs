@@ -809,7 +809,7 @@ fn note(notes: &std::collections::HashMap<String, String>, m: &Memory) -> String
 }
 
 /// The content on one line and cut to `n` characters.
-fn snippet(text: &str, n: usize) -> String {
+pub(crate) fn snippet(text: &str, n: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() > n {
         format!("{}…", flat.chars().take(n).collect::<String>())
@@ -942,7 +942,11 @@ pub fn on_session_start(db: &mut Connection, project: &str, e: &HookInput) -> Re
         s.push_str("Where work was left (the latest `status` memory of each project, newest first):\n");
         for m in &statuses {
             let line = short_line(m, current, own.as_deref());
-            s.push_str(&format!("{line}{}: {}\n", note(&notes, m), quoted(&snippet(&m.content, STATUS_SNIPPET))));
+            let text = match memory::latest_text(db, m, STATUS_SNIPPET)? {
+                Some(t) => format!("…{}", snippet(&t, STATUS_SNIPPET)),
+                None => snippet(&m.content, STATUS_SNIPPET),
+            };
+            s.push_str(&format!("{line}{}: {}\n", note(&notes, m), quoted(&text)));
         }
     }
     // The decisions waiting for the person (tag `open`): they show up in every session until they decide.
@@ -1141,7 +1145,7 @@ pub const MAX_OPEN_DECISIONS: usize = 10;
 const OPEN_SNIPPET: usize = 160;
 
 /// What to do with an ambiguous request and when to leave a note of where something was left.
-const CONTINUE_HINT: &str = "If the user asks to continue something and it is unclear what, check the list above and do at most one `search`; if that doesn't settle it, ask the user right away instead of exploring files. When you finish a piece of work or the session winds down, save where it was left (what is done, what is next) with `remember` and the tag `status`: one per project, so if the project already has one (listed above), `update` it instead of saving another. When a product or business decision is the user's and you can't ask now, save it as kind decision with the tag `open` (question, options, what you assumed meanwhile), keep working, and when you finish a long piece of work tell the user which ones you left. Add the tag `blocking` too only when the work can't go on without the answer (no safe assumption, or a wrong guess would be costly to undo): then stop that part and ask. Without it, the decision is for later.\n";
+const CONTINUE_HINT: &str = "If the user asks to continue something and it is unclear what, check the list above and do at most one `search`; if that doesn't settle it, ask the user right away instead of exploring files. When you finish a piece of work or the session winds down, save where it was left (what is done, what is next) with `remember` and the tag `status`: one per project, so if the project already has one (listed above), `update` it with `content`, rewritten to say how things stand now (the previous text stays in its history), instead of saving another or adding to it. When a product or business decision is the user's and you can't ask now, save it as kind decision with the tag `open` (question, options, what you assumed meanwhile), keep working, and when you finish a long piece of work tell the user which ones you left. Add the tag `blocking` too only when the work can't go on without the answer (no safe assumption, or a wrong guess would be costly to undo): then stop that part and ask. Without it, the decision is for later.\n";
 
 /// A memory on one line, without content: date, kind, project if not the session's, title and id.
 fn short_line(m: &Memory, current: i64, own: Option<&str>) -> String {

@@ -4,6 +4,18 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.22.2 (2026-12-21)
+
+### Fixed
+- `remember` and `update` no longer fail with a bare "missing field `kind`" when an agent sends evidence in a slightly different shape: `type` instead of `kind`, `text` instead of `detail`, a single object, or text («tested: what came out»). What still can't be understood says which piece and which field is missing.
+- The session start, `search` and `recent` showed the beginning of a `status` memory. When it is kept by adding entries at the end, that is its oldest part. They now show what was added last, which is known from its history. A status that was rewritten still shows its beginning.
+
+### Changed
+- A `status` memory over 4,000 characters asks the agent, when it saves it, to rewrite it with how things stand now. The previous text stays in its history. The instructions to agents say so too: in one real database, 348 of 470 updates only added text, and the longest status had reached 43,000 characters.
+
+### Compatibility
+- Schema 10, unchanged. Nothing is rewritten on its own.
+
 ## 1.22.1 (2026-12-07)
 
 ### Security

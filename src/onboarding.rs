@@ -53,6 +53,14 @@ fn authors(db: &Connection, space: i64) -> Result<Vec<(String, i64)>> {
 }
 
 /// The content on one line, cut to `n` characters.
+/// The snippet of a status: of its latest entry if it is kept as a log.
+fn latest_snippet(db: &Connection, m: &memory::Memory) -> Result<String> {
+    Ok(match memory::latest_text(db, m, SNIPPET)? {
+        Some(t) => format!("…{}", snippet(&t, SNIPPET)),
+        None => snippet(&m.content, SNIPPET),
+    })
+}
+
 fn snippet(text: &str, n: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() > n { format!("{}…", flat.chars().take(n).collect::<String>()) } else { flat }
@@ -96,7 +104,7 @@ pub fn welcome(db: &Connection, scope: &Scope, session: &str, own: Option<&str>)
         for p in others.iter().take(MAX_PROJECTS) {
             s.push_str(&format!("- {} ({} memories)", p.name, p.memories));
             if let Some(m) = statuses.iter().find(|m| m.project_id == p.id) {
-                s.push_str(&format!(": {} — {} (id {})", m.title, snippet(&m.content, SNIPPET), m.id.chars().take(12).collect::<String>()));
+                s.push_str(&format!(": {} — {} (id {})", m.title, latest_snippet(db, m)?, m.id.chars().take(12).collect::<String>()));
             }
             s.push('\n');
         }

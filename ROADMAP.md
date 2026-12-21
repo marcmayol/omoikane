@@ -43,6 +43,7 @@ Decided against, with the reason:
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.22.2 | 2026-12-21 | Evidence is understood in the shapes agents really send (`type` for `kind`, plain text…), and an error says what is missing; a `status` kept by adding entries shows the latest one instead of the oldest, and one that is too long asks to be rewritten |
 | 1.22.1 | 2026-12-07 | Review and «Redact» also look at what a memory keeps under fields this version doesn't know, and sync no longer sends them with the secret; the plugin's tests also run on Windows |
 | 1.22.0 | 2026-12-06 | Codex brings the memories of the files a patch touches; Copilot and Gemini pass Omoikane's variables to the MCP server; Review and doctor find secrets left only in the history; the plugin's tests run in CI |
 | 1.21.0 | 2026-12-06 | Security release: fixes from a full security audit and a second code review (client spaces kept apart in imports, skills, trash and global moves; signed installs everywhere; safe recall and terminal output; panel headers; Codex MCP environment) |
