@@ -136,6 +136,36 @@ Nada de esto es una frontera de seguridad. Un agente con shell que se proponga s
 
 Cambiar el texto quita la verificación: respondiste de ese texto, no del siguiente. `update` lo dice (`unverified` en la respuesta) para que el agente te avise. Las etiquetas, las rutas, fijarla o moverla no la tocan. La marca lleva una huella del tipo, el título y el contenido, así que un cambio hecho por una versión anterior a la 1.8.5 (que conserva la marca sin entenderla) también la deja sin verificar. Además apunta cuándo perdió la verificación, como `omoi verify --unverify`: una verificación vieja que vuelva con el texto de antes (desde otro de tus equipos que aún no había visto el cambio, o en un fichero que importes) no cuenta.
 
+### Protegerlas de los agentes
+
+De fábrica, un agente puede reescribir u olvidar una memoria verificada; te enteras porque la respuesta lo dice. Con `omoi verify --protect on`, no puede. La opción viene apagada, solo la cambias tú (se niega en la shell de un agente, como `omoi verify`) y vale para la base de este equipo. `omoi verify --protect status` dice cómo está.
+
+Con ella encendida, cuando un agente toca una memoria que verificaste:
+
+| Qué hace | Qué pasa |
+|---|---|
+| Un título, un texto o un tipo nuevo, o `forget` | Queda como **propuesta**. No cambia nada hasta que decidas |
+| Un texto nuevo junto con cualquier otro cambio | Se rechaza: el texto tiene que venir solo |
+| Marcarla como sustituida o contradicha, o resolver una contradicción en su contra | Se rechaza |
+| Moverla a otro proyecto o espacio, cambiar su oficio, su clave `topic:` o su vigencia, o abrir o resolver una decisión | Se rechaza |
+| Mover o juntar un proyecto, o cambiarlo de espacio, si una verificada se movería o dejaría de verse | Se rechaza |
+| Usar su clave `topic:` en otra memoria del mismo sitio, o `remember` con esa clave | Se rechaza |
+| Etiquetas corrientes, rutas, datos, evidencia, fecha de revisión, o fijarla | Se aplica, como siempre |
+
+Un rechazo no escribe nada, tampoco el resto de lo que el agente pidió en la misma llamada. Tú, en tu terminal o en la vista web, cambias tus memorias como siempre. En la shell de un agente, `omoi tui` y `omoi import` no arrancan mientras haya una memoria protegida. La limpieza automática tampoco toca las protegidas.
+
+Las propuestas las decides en **Revisar**, en la vista web, con el cambio a la vista, o con `omoi proposals`:
+
+```
+omoi proposals                                  # las que esperan, con su diff
+omoi proposals accept <id> <n> [--verify]       # aplicarla; con --verify respondes también del texto nuevo
+omoi proposals reject <id> <n> --reason "…"     # dejar la memoria como está
+```
+
+Aceptar sin `--verify` deja la memoria sin verificar y, por tanto, sin proteger. Si después de la propuesta cambió el título, el texto o el tipo de la memoria, o se movió o cambió de oficio, la propuesta queda caducada y solo se puede rechazar. Si el agente vuelve a proponer algo que rechazaste, Omoikane se lo dice, con tu motivo. El agente ve cuántas esperan al empezar la sesión y en `context`, para recordártelo; no puede aceptarlas. Una propuesta hecha desde el proyecto de un cliente solo se ve desde el espacio de ese cliente y desde tu carpeta de usuario.
+
+Hay dos cosas que no cubre. Las versiones anteriores a la 1.23 no hacen caso de la opción. Y la sincronización trae lo que ya se decidió en tus otros equipos: un olvido, un texto nuevo o un veredicto de uno de ellos se aplica aquí aunque sea sobre una verificada. Enciende la opción en cada equipo donde la quieras. Si una sincronización trae otra memoria con la misma clave `topic:` que una protegida, y más nueva, Omoikane no elige: la pareja sale en Revisar. Las propuestas no viajan: las decides en el equipo donde se hicieron.
+
 Cuando toca revisar (Revisar, `omoi review`), en cada grupo salen primero las decisiones y las trampas sin verificar, y lo verificado al final.
 
 **En Kumi.** Lo que aprueba la persona queda verificado; lo que propone el aprendiz, no. `kumi.py` lo hace después de que la persona apruebe en Kumi, nunca desde dentro de la sesión del aprendiz:

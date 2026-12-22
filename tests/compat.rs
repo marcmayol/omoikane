@@ -160,6 +160,9 @@ impl Machine {
             .env_remove("OMOIKANE_LANG")
             .env_remove("OMOIKANE_SOURCE");
         common::without_session_vars(&mut c);
+        for v in omoikane::verified::AGENT_ENV_VARS {
+            c.env_remove(v);
+        }
         c
     }
 
@@ -826,4 +829,39 @@ fn v10_opens_a_database_with_a_diary() {
     assert_eq!(old.json_in(&project, &["recent"]).as_array().map(Vec::len), Some(2));
     assert!(old.ok_in(&project, &["search", "8010"]).contains("Puerto"));
     assert_eq!(new.json_in(&project, &["diary"])[0]["files"][0], "src/main.rs");
+}
+
+/// 1.23: the protection of verified memories and the proposals live in `meta`, which 1.0.0 doesn't know. It opens
+/// the database, reads and writes as always, and 1.23 finds what it left: the option, the proposals on what wasn't
+/// touched, the ones on what changed out of date, and none on what was forgotten.
+#[test]
+fn a_1_0_ignores_the_protection_and_leaves_the_proposals() {
+    let Some(old_bin) = binary_10() else { return };
+    let p = Harness::new("proteccion");
+    let new = p.machine_in("base", "pc", Path::new(NEW));
+    let old = p.machine_in("base", "pc", &old_bin);
+    let dir = new.project("tienda", "https://example.com/tienda.git");
+    let [same, changed, gone] = [("Port", "The server listens on 80."), ("Printer", "Tall parts need a brim."), ("Hours", "Open from nine to two.")].map(|(t, c)| new.save(&dir, "fact", t, c, &["-f"]));
+    for id in [&same, &changed, &gone] {
+        new.ok_in(&dir, &["verify", id, "--by", "Ana", "--yes"]);
+    }
+    new.ok_in(&dir, &["verify", "--protect", "on"]);
+    let propose = |id: &str| new.tool_in(&dir, "update", &serde_json::json!({ "id": id, "content": "Something else.", "reason": "it changed" }).to_string());
+    for id in [&same, &changed, &gone] {
+        assert_eq!(propose(id)["proposed"], true);
+    }
+
+    assert!(old.get(&same).is_some_and(|m| m["content"] == "The server listens on 80."));
+    let added = old.save(&dir, "fact", "From 1.0", "Written by the old one.", &["-f"]);
+    old.tool_in(&dir, "update", &serde_json::json!({ "id": changed, "content": "Tall parts need a brim of 8 mm." }).to_string());
+    old.ok_in(&dir, &["forget", &gone, "--yes"]);
+
+    assert_eq!(new.json_in(&dir, &["verify", "--protect", "status"])["protect"], true);
+    assert!(new.get(&added).is_some());
+    let l = new.json_in(&dir, &["proposals"]);
+    let l: Vec<(&str, bool)> = l.as_array().unwrap().iter().map(|x| (x["id"].as_str().unwrap(), x["stale"].as_bool().unwrap())).collect();
+    assert_eq!(l, [(same.as_str(), false), (changed.as_str(), true)]);
+    assert_eq!(propose(&same)["proposal"], 1, "still protected, and the same proposal");
+    new.ok_in(&dir, &["proposals", "accept", &same, "1", "--verify"]);
+    assert_eq!(new.get(&same).unwrap()["content"], "Something else.");
 }

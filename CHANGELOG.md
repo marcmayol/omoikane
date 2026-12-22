@@ -4,6 +4,30 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.23.0 (2026-12-22)
+
+### Added
+- `forget` says what it leaves behind, in `consequences`: the memories whose `[[links]]` break, the ones that hold again or come off hold, and the skills left without their memory. With `dry_run: true` (`omoi forget --dry-run`) it only says it. `update` says it too when it removes a tag others link by, or absorbs a memory.
+- `omoi verify --protect on` protects the memories you verified from agents. It is off by default. With it on, a new text or a `forget` from an agent is left as a proposal, and what would supersede, contradict, move or hide the memory is refused, with nothing written. Only a person turns it on or off. Details in [docs/saving.md](docs/saving.md#protecting-them-from-agents).
+- `omoi proposals` lists what agents proposed, with its diff, and accepts (`--verify` to vouch for the new text in the same step) or rejects it, with a reason the agent is told if it insists. The web view has the same in Review. The session start, `context`, the agents' `get` and `omoi doctor` say how many are waiting.
+- With the protection on, when sync leaves a verified memory behind a newer one with the same `topic:` key, it no longer marks it as superseded: the pair goes to Review.
+
+### Changed
+- The web view makes your changes through its own routes, `POST /api/tool/<update|forget|remember>`, with the page's token. `POST /tools/<name>` still works as before for scripts, and counts as an agent.
+- With the protection on, and only then, `POST /api/split`, `/api/redact`, `/api/contradiction` and `/api/restore` need the web view's `Origin` and token.
+- Merging a project, moving it and changing its space are now one transaction each: if something fails halfway, nothing is left half done.
+
+### Security
+- The automatic cleanup closed an open decision when a later memory with the same `task:` tag was resolved, even in another client's space, and wrote that memory's title in the answer. It now looks only in the decision's own space and at the global memories.
+
+### Fixed
+- `update` with a new text for a verified memory, together with evidence, data or a review reason, says that it is no longer verified. Before, the notice (and the one about redacted secrets) was lost.
+
+### Compatibility
+- Schema 10, unchanged. With the protection off, the tools answer what 1.22.2 answered, plus `consequences` when there are any.
+- An earlier version opens the same database and ignores the protection: with it, an agent changes a verified memory directly. The option and the proposals stay where they were; the ones on a memory whose text that version changed show as out of date.
+- The protection and the proposals are of each database and don't travel with sync. What was decided on another computer (a forget, a new text, a verdict) still applies here, verified or not.
+
 ## 1.22.2 (2026-12-21)
 
 ### Fixed

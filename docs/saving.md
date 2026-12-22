@@ -135,6 +135,36 @@ None of this is a security boundary. An agent with a shell that sets out to get 
 
 Changing the text removes the verification: you vouched for that text, not the next one. `update` says so (`unverified` in the answer) so the agent can tell you. Tags, paths, pinning or moving it don't touch it. The mark carries a fingerprint of the kind, title and content, so a change made by a version from before 1.8.5 (which keeps the mark without understanding it) also leaves it unverified. It also records when it lost the verification, as `omoi verify --unverify` does: an old verification that comes back with the old text (from another of your computers that hadn't seen the change yet, or in a file you import) doesn't count.
 
+### Protecting them from agents
+
+By default an agent can still rewrite or forget a verified memory; you find out because the answer says so. With `omoi verify --protect on`, it can't. The option is off when you install Omoikane, only you can change it (it refuses inside an agent's shell, like `omoi verify`), and it applies to this computer's database only. `omoi verify --protect status` says how it is.
+
+With it on, when an agent touches a memory you verified:
+
+| What it does | What happens |
+|---|---|
+| A new title, text or kind, or `forget` | It is left as a **proposal**. Nothing changes until you decide |
+| A new text together with any other change | Refused: the text has to come on its own |
+| Marking it as superseded or contradicted, or deciding a contradiction against it | Refused |
+| Moving it to another project or space, changing its trade, its `topic:` key or when it holds, or opening or resolving a decision | Refused |
+| Moving or merging a project, or changing its space, if a verified memory would move or stop being seen | Refused |
+| Using its `topic:` key for another memory in the same place, or `remember` with that key | Refused |
+| Ordinary tags, paths, data, evidence, a review date, pinning it | Goes through, as always |
+
+A refusal writes nothing, not even the rest of what the agent asked for in the same call. You, in your own terminal or in the web view, change your memories as always. In an agent's shell, `omoi tui` and `omoi import` don't run while there is a protected memory. The automatic cleanup leaves the protected ones alone too.
+
+You decide the proposals in **Review** in the web view, with the change as a diff, or with `omoi proposals`:
+
+```
+omoi proposals                                  # the ones waiting, with their diff
+omoi proposals accept <id> <n> [--verify]       # apply it; with --verify, you also vouch for the new text
+omoi proposals reject <id> <n> --reason "…"     # leave the memory as it is
+```
+
+Accepting without `--verify` leaves the memory unverified, and so unprotected. If its title, text or kind changed after the proposal, or it was moved or changed trade, the proposal is out of date and can only be rejected. If the agent proposes again something you rejected, it is told so, with your reason. The agent sees how many are waiting when the session starts and in `context`, to remind you; it can't accept them. A proposal made from one client's project is only seen from that client's space and from your home folder.
+
+Two things it doesn't cover. Versions before 1.23 ignore the option. And sync brings what was already decided on your other computers: a forget, a new text or a verdict from one of them applies here even if it is about a verified memory. Turn the option on in each computer where you want it. If a sync brings another memory with the same `topic:` key as a protected one, and newer, Omoikane doesn't choose: the pair goes to Review. Proposals don't travel: you decide them on the computer where they were made.
+
 When it's time to review (Review, `omoi review`), unverified decisions and gotchas come first in each group, and verified memories last.
 
 **In Kumi.** What the person approves is verified; what the apprentice proposes isn't. `kumi.py` runs, after the person approves in Kumi and never from inside the apprentice's session:

@@ -43,6 +43,7 @@ Decided against, with the reason:
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.23.0 | 2026-12-22 | `forget` says what it leaves behind (broken links, memories that hold again, skills), before or after doing it; `omoi verify --protect on` keeps agents from changing the memories you verified: what they want to change waits as a proposal you accept or reject |
 | 1.22.2 | 2026-12-21 | Evidence is understood in the shapes agents really send (`type` for `kind`, plain text…), and an error says what is missing; a `status` kept by adding entries shows the latest one instead of the oldest, and one that is too long asks to be rewritten |
 | 1.22.1 | 2026-12-07 | Review and «Redact» also look at what a memory keeps under fields this version doesn't know, and sync no longer sends them with the secret; the plugin's tests also run on Windows |
 | 1.22.0 | 2026-12-06 | Codex brings the memories of the files a patch touches; Copilot and Gemini pass Omoikane's variables to the MCP server; Review and doctor find secrets left only in the history; the plugin's tests run in CI |

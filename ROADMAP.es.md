@@ -43,6 +43,7 @@ Decidido que no, con el motivo:
 
 | Versión | Fecha | Qué trajo |
 |---|---|---|
+| 1.23.0 | 2026-12-22 | `forget` dice qué deja atrás (enlaces rotos, memorias que vuelven a valer, skills), antes o después de hacerlo; `omoi verify --protect on` impide que los agentes cambien las memorias que verificaste: lo que quieren cambiar espera como propuesta hasta que la aceptas o la rechazas |
 | 1.22.2 | 2026-12-21 | Omoikane entiende la evidencia aunque el agente la mande con otra forma (`type` por `kind`, texto suelto…) y, si no puede, dice qué falta; un `status` al que se le van añadiendo entradas enseña la última y no la más vieja, y uno demasiado largo pide que lo reescriban |
 | 1.22.1 | 2026-12-07 | Revisar y «Redactar» también miran lo que una memoria guarda bajo campos que esta versión no conoce, y la sincronización ya no los envía con el secreto; los tests del plugin corren también en Windows |
 | 1.22.0 | 2026-12-06 | Codex trae las memorias de los ficheros que toca un parche; Copilot y Gemini pasan las variables de Omoikane al servidor MCP; Revisar y doctor encuentran secretos que solo quedan en el historial; los tests del plugin corren en la CI |
