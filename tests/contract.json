@@ -1,0 +1,671 @@
+{
+  "contradicts a b": {
+    "error": false,
+    "answer": {
+      "id": "<a>",
+      "kind": "fact",
+      "title": "Límite A",
+      "snippet": "Son diez."
+    }
+  },
+  "contradicts again": {
+    "error": false,
+    "answer": {
+      "id": "<a>",
+      "kind": "fact",
+      "title": "Límite A",
+      "snippet": "Son diez."
+    }
+  },
+  "decisions keep": {
+    "error": false,
+    "answer": {
+      "resolved": true,
+      "kept": "<b>",
+      "superseded": "<a>",
+      "hint": "The other one is now superseded by the one that holds: offer the user to `forget` it if nothing in it still holds."
+    }
+  },
+  "decisions keep both": {
+    "error": false,
+    "answer": {
+      "resolved": true,
+      "kept": "both",
+      "superseded": null,
+      "hint": "Both hold: the warning is gone."
+    }
+  },
+  "decisions list": {
+    "error": false,
+    "answer": [
+      {
+        "id": "<open>",
+        "title": "¿Azul o rojo?",
+        "content": "Falta decidir.",
+        "priority": "later",
+        "project": "<dir>",
+        "project_key": "dir:<person>/repo",
+        "global": false,
+        "tags": [
+          "open"
+        ],
+        "paths": [],
+        "source": "mcp:rmcp",
+        "created_at": "<now>",
+        "updated_at": "<now>"
+      }
+    ]
+  },
+  "decisions resolve": {
+    "error": false,
+    "answer": {
+      "resolved": true,
+      "memory": {
+        "id": "<open>",
+        "kind": "decision",
+        "title": "¿Azul o rojo?",
+        "snippet": "Falta decidir. Answer (<now>): rojo",
+        "tags": [
+          "resolved"
+        ]
+      }
+    }
+  },
+  "decisions resolve twice": {
+    "error": true,
+    "answer": "<open> is already resolved: to change the answer, `update` it"
+  },
+  "decisions without answer": {
+    "error": true,
+    "answer": "`answer`: what the user said (their words); ask them which one holds"
+  },
+  "forget": {
+    "error": false,
+    "answer": {
+      "forgotten": "<a>",
+      "title": "Límite A"
+    }
+  },
+  "forget again": {
+    "error": true,
+    "answer": "no memory with that id here: it doesn't exist, or it is not in this scope (from this project you only reach its own space, the global memories and those of its trades); open the session in that project, or in the home folder"
+  },
+  "get after it": {
+    "error": false,
+    "answer": {
+      "id": "<key>",
+      "project": "<dir>",
+      "project_key": "dir:<person>/repo",
+      "kind": "fact",
+      "title": "Perfil",
+      "content": "Perfil tres y medio.",
+      "paths": [],
+      "tags": [
+        "topic:perfil-web"
+      ],
+      "pinned": false,
+      "source": "mcp:rmcp",
+      "created_at": "<now>",
+      "updated_at": "<now>",
+      "recalled_at": null,
+      "recall_count": 0
+    }
+  },
+  "get after the failed verdict": {
+    "error": false,
+    "answer": {
+      "id": "<w>",
+      "project": "<dir>",
+      "project_key": "dir:<person>/repo",
+      "kind": "fact",
+      "title": "Copias de todo",
+      "content": "Cada noche y cada domingo.",
+      "paths": [],
+      "tags": [],
+      "pinned": false,
+      "source": "mcp:rmcp",
+      "created_at": "<now>",
+      "updated_at": "<now>",
+      "recalled_at": null,
+      "recall_count": 0
+    }
+  },
+  "remember a": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "id": "<a>",
+      "project": "<dir>",
+      "evidence_hint": "No evidence: add what it is based on with `update` and `evidence` (user-said, code-read, tested, doc or inferred, with what you saw)."
+    }
+  },
+  "remember b": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "id": "<b>",
+      "project": "<dir>",
+      "evidence_hint": "No evidence: add what it is based on with `update` and `evidence` (user-said, code-read, tested, doc or inferred, with what you saw).",
+      "related": [
+        {
+          "id": "<a>",
+          "kind": "fact",
+          "title": "Límite A",
+          "snippet": "Son diez."
+        }
+      ],
+      "related_hint": "Saved. These memories may be about the same thing: if one already says this, merge them (`update` that one and `forget` the new one); if not, ignore this."
+    }
+  },
+  "remember bad kind": {
+    "error": true,
+    "answer": "unknown kind «bug»: use fact, decision, gotcha, preference or procedure"
+  },
+  "remember contradicts": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "id": "<contradicts>",
+      "project": "<dir>",
+      "evidence_hint": "No evidence: add what it is based on with `update` and `evidence` (user-said, code-read, tested, doc or inferred, with what you saw).",
+      "judged": 1
+    }
+  },
+  "remember full": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "id": "<full>",
+      "project": "<dir>",
+      "based_on": "tested"
+    }
+  },
+  "remember key": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "id": "<key>",
+      "project": "<dir>",
+      "evidence_hint": "No evidence: add what it is based on with `update` and `evidence` (user-said, code-read, tested, doc or inferred, with what you saw).",
+      "key": "perfil-web",
+      "created": true
+    }
+  },
+  "remember key again": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "id": "<key>",
+      "project": "<dir>",
+      "evidence_hint": "No evidence: add what it is based on with `update` and `evidence` (user-said, code-read, tested, doc or inferred, with what you saw).",
+      "key": "perfil-web",
+      "created": false
+    }
+  },
+  "remember open": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "id": "<open>",
+      "project": "<dir>",
+      "evidence_hint": "No evidence: add what it is based on with `update` and `evidence` (user-said, code-read, tested, doc or inferred, with what you saw)."
+    }
+  },
+  "remember plain": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "id": "<plain>",
+      "project": "<dir>",
+      "evidence_hint": "No evidence: add what it is based on with `update` and `evidence` (user-said, code-read, tested, doc or inferred, with what you saw)."
+    }
+  },
+  "remember preference": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "id": "<preference>",
+      "project": "(global)",
+      "evidence_hint": "No evidence: add what it is based on with `update` and `evidence` (user-said, code-read, tested, doc or inferred, with what you saw)."
+    }
+  },
+  "remember review without reason": {
+    "error": true,
+    "answer": "a review date (tag review:YYYY-MM-DD) needs `review_reason`: what to check that day, e.g. \"the API token expires\""
+  },
+  "remember similar key": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "id": "<similar key>",
+      "project": "<dir>",
+      "evidence_hint": "No evidence: add what it is based on with `update` and `evidence` (user-said, code-read, tested, doc or inferred, with what you saw).",
+      "key": "perfil-wep",
+      "created": true,
+      "similar_keys": [
+        "perfil-web"
+      ],
+      "key_hint": "New key, but these keys already exist here: if you meant one of them, save with that key and forget this memory."
+    }
+  },
+  "remember supersedes": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "id": "<supersedes>",
+      "project": "<dir>",
+      "evidence_hint": "No evidence: add what it is based on with `update` and `evidence` (user-said, code-read, tested, doc or inferred, with what you saw).",
+      "judged": 1
+    }
+  },
+  "remember trade": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "id": "<trade>",
+      "project": "(trade rust)"
+    }
+  },
+  "remember trade leak": {
+    "error": false,
+    "answer": {
+      "saved": false,
+      "trade_leaks": [
+        {
+          "type": "path",
+          "text": "C:/clientes/uno/web",
+          "field": "content"
+        }
+      ],
+      "hint": "A trade memory reaches every project of that trade, of every client: it must hold only knowledge about the stack itself. This memory (its text, tags, key or data) names what looks like a project or a client (see trade_leaks: each says its `field`, so a key like `acme-route` is renamed, not the text rewritten). Rewrite it without them (generic names, no absolute paths, repository URLs or client domains), or save it in the project instead (without `trade`). Only if they are false positives (a library's name, public documentation), call again with allow_leaks=true; that never lets through an absolute path or a repository URL. (`force` only skips the duplicate check.)"
+    }
+  },
+  "remember u": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "id": "<u>",
+      "project": "<dir>",
+      "evidence_hint": "No evidence: add what it is based on with `update` and `evidence` (user-said, code-read, tested, doc or inferred, with what you saw)."
+    }
+  },
+  "remember unknown supersedes": {
+    "error": true,
+    "answer": "no memory with that id here: it doesn't exist, or it is not in this scope (from this project you only reach its own space, the global memories and those of its trades); open the session in that project, or in the home folder"
+  },
+  "remember v": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "id": "<v>",
+      "project": "<dir>",
+      "evidence_hint": "No evidence: add what it is based on with `update` and `evidence` (user-said, code-read, tested, doc or inferred, with what you saw)."
+    }
+  },
+  "remember w": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "id": "<w>",
+      "project": "<dir>",
+      "evidence_hint": "No evidence: add what it is based on with `update` and `evidence` (user-said, code-read, tested, doc or inferred, with what you saw)."
+    }
+  },
+  "remember with a verdict that fails": {
+    "error": false,
+    "answer": {
+      "saved": true,
+      "partial": true,
+      "id": "<key>",
+      "not_saved": "a memory can't be judged against itself",
+      "hint": "The memory was saved, but not everything that came with it (see not_saved: its data, evidence, review reason, validity or verdicts). Don't call remember again (it would save it twice): complete it with `update` on this id."
+    }
+  },
+  "restore": {
+    "error": false,
+    "answer": {
+      "id": "<a>",
+      "kind": "fact",
+      "title": "Límite A",
+      "snippet": "Son diez."
+    }
+  },
+  "update absorb": {
+    "error": false,
+    "answer": {
+      "id": "<w>",
+      "kind": "fact",
+      "title": "Copias semanales",
+      "snippet": "Cada noche y cada domingo.",
+      "absorbed": [
+        "<v>"
+      ]
+    }
+  },
+  "update absorb without content": {
+    "error": true,
+    "answer": "absorb needs the merged text: write the content that joins the memories and pass it as `content` (Omoikane doesn't write it)"
+  },
+  "update append": {
+    "error": false,
+    "answer": {
+      "id": "<u>",
+      "kind": "fact",
+      "title": "Desplegar",
+      "snippet": "Paso uno. Paso dos, sin prisa. Paso tres.",
+      "paths": [
+        "deploy.sh"
+      ],
+      "tags": [
+        "deploy",
+        "servidor"
+      ],
+      "changed": [
+        {
+          "appended": true,
+          "context": "Paso uno.\n\nPaso dos, sin prisa.\n\nPaso tres."
+        }
+      ]
+    }
+  },
+  "update compatible": {
+    "error": false,
+    "answer": {
+      "id": "<w>",
+      "kind": "fact",
+      "title": "Copias semanales",
+      "snippet": "Cada domingo."
+    }
+  },
+  "update content": {
+    "error": false,
+    "answer": {
+      "id": "<u>",
+      "kind": "procedure",
+      "title": "Despliegue",
+      "snippet": "Paso uno. Paso dos, con cuidado.",
+      "tags": [
+        "deploy"
+      ]
+    }
+  },
+  "update contradicts": {
+    "error": false,
+    "answer": {
+      "id": "<w>",
+      "kind": "fact",
+      "title": "Copias semanales",
+      "snippet": "Cada domingo."
+    }
+  },
+  "update data": {
+    "error": false,
+    "answer": {
+      "id": "<u>",
+      "kind": "fact",
+      "title": "Desplegar",
+      "snippet": "Paso uno. Paso dos, sin prisa. Paso tres.",
+      "paths": [
+        "deploy.sh"
+      ],
+      "tags": [
+        "deploy",
+        "servidor"
+      ],
+      "pinned": true
+    }
+  },
+  "update data null": {
+    "error": false,
+    "answer": {
+      "id": "<u>",
+      "kind": "fact",
+      "title": "Desplegar",
+      "snippet": "Paso uno. Paso dos, sin prisa. Paso tres.",
+      "paths": [
+        "deploy.sh"
+      ],
+      "tags": [
+        "deploy",
+        "servidor"
+      ],
+      "pinned": true
+    }
+  },
+  "update empty title": {
+    "error": true,
+    "answer": "the title can't be empty"
+  },
+  "update evidence": {
+    "error": false,
+    "answer": {
+      "id": "<u>",
+      "kind": "fact",
+      "title": "Desplegar",
+      "snippet": "Paso uno. Paso dos, sin prisa. Paso tres.",
+      "paths": [
+        "deploy.sh"
+      ],
+      "tags": [
+        "deploy",
+        "servidor"
+      ],
+      "pinned": true,
+      "based_on": "code-read"
+    }
+  },
+  "update global": {
+    "error": false,
+    "answer": {
+      "id": "<u>",
+      "kind": "fact",
+      "title": "Desplegar",
+      "snippet": "Paso uno. Paso dos, sin prisa. Paso tres.",
+      "paths": [
+        "deploy.sh"
+      ],
+      "tags": [
+        "deploy",
+        "servidor"
+      ],
+      "pinned": true,
+      "global": true,
+      "based_on": "code-read",
+      "valid": {
+        "until": "2030-06-30"
+      }
+    }
+  },
+  "update itself supersedes": {
+    "error": true,
+    "answer": "a memory can't be judged against itself"
+  },
+  "update nothing": {
+    "error": false,
+    "answer": {
+      "id": "<u>",
+      "kind": "fact",
+      "title": "Desplegar",
+      "snippet": "Paso uno. Paso dos, sin prisa. Paso tres.",
+      "paths": [
+        "deploy.sh"
+      ],
+      "tags": [
+        "deploy",
+        "servidor"
+      ],
+      "pinned": true,
+      "based_on": "code-read",
+      "valid": {
+        "until": "2030-06-30"
+      }
+    }
+  },
+  "update paths": {
+    "error": false,
+    "answer": {
+      "id": "<u>",
+      "kind": "fact",
+      "title": "Desplegar",
+      "snippet": "Paso uno. Paso dos, con cuidado.",
+      "paths": [
+        "deploy.sh"
+      ],
+      "tags": [
+        "deploy",
+        "servidor"
+      ]
+    }
+  },
+  "update pinned": {
+    "error": false,
+    "answer": {
+      "id": "<u>",
+      "kind": "fact",
+      "title": "Desplegar",
+      "snippet": "Paso uno. Paso dos, sin prisa. Paso tres.",
+      "paths": [
+        "deploy.sh"
+      ],
+      "tags": [
+        "deploy",
+        "servidor"
+      ],
+      "pinned": true
+    }
+  },
+  "update replace": {
+    "error": false,
+    "answer": {
+      "id": "<u>",
+      "kind": "fact",
+      "title": "Desplegar",
+      "snippet": "Paso uno. Paso dos, sin prisa.",
+      "paths": [
+        "deploy.sh"
+      ],
+      "tags": [
+        "deploy",
+        "servidor"
+      ],
+      "changed": [
+        {
+          "find": "con cuidado",
+          "context": "Paso uno.\n\nPaso dos, sin prisa."
+        }
+      ]
+    }
+  },
+  "update replace not found": {
+    "error": true,
+    "answer": "replace: «lunes» appears 0 times in the content (it has to appear exactly once); nothing changed"
+  },
+  "update supersedes": {
+    "error": false,
+    "answer": {
+      "id": "<w>",
+      "kind": "fact",
+      "title": "Copias semanales",
+      "snippet": "Cada domingo."
+    }
+  },
+  "update tags": {
+    "error": false,
+    "answer": {
+      "id": "<u>",
+      "kind": "fact",
+      "title": "Desplegar",
+      "snippet": "Paso uno. Paso dos, con cuidado.",
+      "tags": [
+        "deploy",
+        "servidor"
+      ]
+    }
+  },
+  "update title and kind": {
+    "error": false,
+    "answer": {
+      "id": "<u>",
+      "kind": "fact",
+      "title": "Desplegar",
+      "snippet": "Paso uno. Paso dos, con cuidado.",
+      "tags": [
+        "deploy"
+      ]
+    }
+  },
+  "update trade": {
+    "error": false,
+    "answer": {
+      "id": "<u>",
+      "kind": "fact",
+      "title": "Desplegar",
+      "snippet": "Paso uno. Paso dos, sin prisa. Paso tres.",
+      "paths": [
+        "deploy.sh"
+      ],
+      "tags": [
+        "deploy",
+        "servidor",
+        "trade-for:personal",
+        "trade:rust"
+      ],
+      "pinned": true,
+      "trade": [
+        "rust"
+      ],
+      "for": "personal",
+      "based_on": "code-read",
+      "valid": {
+        "until": "2030-06-30"
+      }
+    }
+  },
+  "update trade off": {
+    "error": false,
+    "answer": {
+      "id": "<u>",
+      "kind": "fact",
+      "title": "Desplegar",
+      "snippet": "Paso uno. Paso dos, sin prisa. Paso tres.",
+      "paths": [
+        "deploy.sh"
+      ],
+      "tags": [
+        "deploy",
+        "servidor"
+      ],
+      "pinned": true,
+      "global": true,
+      "based_on": "code-read",
+      "valid": {
+        "until": "2030-06-30"
+      }
+    }
+  },
+  "update unknown id": {
+    "error": true,
+    "answer": "no memory with that id here: it doesn't exist, or it is not in this scope (from this project you only reach its own space, the global memories and those of its trades); open the session in that project, or in the home folder"
+  },
+  "update validity": {
+    "error": false,
+    "answer": {
+      "id": "<u>",
+      "kind": "fact",
+      "title": "Desplegar",
+      "snippet": "Paso uno. Paso dos, sin prisa. Paso tres.",
+      "paths": [
+        "deploy.sh"
+      ],
+      "tags": [
+        "deploy",
+        "servidor"
+      ],
+      "pinned": true,
+      "based_on": "code-read",
+      "valid": {
+        "until": "2030-06-30"
+      }
+    }
+  }
+}
