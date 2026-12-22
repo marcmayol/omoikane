@@ -141,6 +141,14 @@ pub struct Id {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct Forget {
+    /// Memory id (its first characters are enough).
+    id: String,
+    /// Only say what it would leave behind (`consequences`), without forgetting it.
+    dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct Skill {
     /// The memory to turn into a skill: its id (the first characters are enough) or a few words to find it. Without it (and without refresh or suggest), lists the repository's skills from Omoikane with their state.
     id: Option<String>,
@@ -1165,21 +1173,32 @@ impl Server {
         self.change(p, source_of(&peer)).await
     }
 
-    #[tool(description = "Forget a memory: it goes to the trash with its history for 30 days, and `update` with restore=true brings it back on every synced computer. Use it only when the memory is wrong or no longer applies; if it just changed, use `update`.")]
-    async fn forget(&self, Parameters(p): Parameters<Id>) -> Result<CallToolResult, ErrorData> {
+    #[tool(description = "Forget a memory: it goes to the trash with its history for 30 days, and `update` with restore=true brings it back on every synced computer. Use it only when the memory is wrong or no longer applies; if it just changed, use `update`. The answer brings its `consequences`, if any: `[[links]]` left broken, memories that hold again or come off hold, skills left without their memory. With dry_run=true, only that.")]
+    async fn forget(&self, Parameters(p): Parameters<Forget>) -> Result<CallToolResult, ErrorData> {
+        let dry_run = p.dry_run.unwrap_or(false);
         let r = self
             .with_db(move |db, _, session_project| {
                 let id = id_in_scope(db, session_project, &p.id, false)?;
-                let before = crate::review::before(db)?;
-                let m = memory::forget(db, &id)?;
-                crate::review::refresh_for(db, &before, std::slice::from_ref(&m.id))?;
-                Ok(m)
+                let consequences = crate::impact::of_forgetting(db, session_project, &id)?.to_json();
+                let mut r = if dry_run {
+                    let m = memory::get(db, &id)?;
+                    serde_json::json!({ "would_forget": m.id, "title": m.title })
+                } else {
+                    let before = crate::review::before(db)?;
+                    let m = memory::forget(db, &id)?;
+                    crate::review::refresh_for(db, &before, std::slice::from_ref(&m.id))?;
+                    serde_json::json!({ "forgotten": m.id, "title": m.title })
+                };
+                if let Some(c) = consequences {
+                    r["consequences"] = c;
+                }
+                Ok(r)
             })
             .await;
-        if r.is_ok() {
+        if r.is_ok() && !dry_run {
             crate::sync::schedule(&self.db);
         }
-        Ok(r.map(|m| json(&serde_json::json!({ "forgotten": m.id, "title": m.title }))).unwrap_or_else(failure))
+        Ok(r.map(|v| json(&v)).unwrap_or_else(failure))
     }
 
     #[tool(description = "Turn a memory into a skill of this repository: writes `.agents/skills/<name>/SKILL.md` (Codex, Cursor, Gemini CLI, Copilot, OpenCode…) and `.claude/skills/<name>/SKILL.md` (Claude Code), with the memory's id, so every agent and teammate loads it once committed. `id` can also be a few words; several matches come back as an error listing them. With suggest=true, the project's memories that could be skills, with ids: offer them when the user asks what could be a skill. Without id, lists the repository's skills from Omoikane: up_to_date, outdated (the memory changed: refresh), edited (by hand: left alone) or orphan (its memory is gone). Refuses a memory that looks like it holds a secret. Tell the user to commit the files; never commit them yourself unless asked.")]

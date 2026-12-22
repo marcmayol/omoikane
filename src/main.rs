@@ -377,6 +377,9 @@ enum Commands {
         /// Skip the trash: delete it for good.
         #[arg(long)]
         purge: bool,
+        /// Only show what it would leave behind (broken links, memories that hold again, skills), without forgetting it.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Bring back a memory from the trash, on this or any synced computer (without an id, list the trash seen from here).
     Restore {
@@ -1024,7 +1027,7 @@ fn main() -> Result<()> {
     if !matches!(cli.command, Commands::Upgrade { .. }) {
         omoikane::update::maybe_in_background();
     }
-    let writes = matches!(cli.command, Commands::Remember { .. } | Commands::Tags { merge: Some(_), .. } | Commands::Update(..) | Commands::Verify(..) | Commands::Forget { .. } | Commands::Restore { .. } | Commands::Import { .. } | Commands::Tui { .. });
+    let writes = matches!(cli.command, Commands::Remember { .. } | Commands::Tags { merge: Some(_), .. } | Commands::Update(..) | Commands::Verify(..) | Commands::Forget { dry_run: false, .. } | Commands::Restore { .. } | Commands::Import { .. } | Commands::Tui { .. });
     // Remember, update, forget and restore know which memory they touch and bring the review up to date
     // with only that one (`review::refresh_for`); an import or whatever is done in the view, all of it.
     let whole_review = matches!(cli.command, Commands::Import { .. } | Commands::Tui { .. });
@@ -1829,9 +1832,24 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             }
             Ok(())
         }
-        Commands::Forget { id, yes, purge } => {
+        Commands::Forget { id, yes, purge, dry_run } => {
             let mut db = open_db(c)?;
             let m = memory::get(&db, &id)?;
+            let impact = omoikane::impact::of_forgetting(&db, &project_of(c)?, &m.id)?;
+            if dry_run {
+                if c.json {
+                    let mut v = serde_json::json!({ "would_forget": m.id, "title": m.title });
+                    if let Some(x) = impact.to_json() {
+                        v["consequences"] = x;
+                    }
+                    return json(&v);
+                }
+                println!("{}", tr!("it would forget {}: {}", "olvidaría {}: {}", short_id(&m.id), one_line(&m.title, usize::MAX)));
+                print!("{}", impact_text(&impact));
+                return Ok(());
+            }
+            // Before asking: it is what the answer depends on. To stderr, like the question.
+            eprint!("{}", impact_text(&impact));
             if !yes && !confirm_forget(&m, purge)? {
                 println!("{}", tr!("nothing deleted", "no se ha borrado nada"));
                 return Ok(());
@@ -1840,7 +1858,11 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             let m = if purge { memory::forget_for_good(&mut db, &m.id)? } else { memory::forget(&mut db, &m.id)? };
             let _ = omoikane::review::refresh_for(&db, &before, std::slice::from_ref(&m.id));
             if c.json {
-                return json(&m);
+                let mut v = serde_json::to_value(&m)?;
+                if let Some(x) = impact.to_json() {
+                    v["consequences"] = x;
+                }
+                return json(&v);
             }
             if purge {
                 println!("{}", tr!("deleted for good {}: {}", "borrada del todo {}: {}", short_id(&m.id), one_line(&m.title, usize::MAX)));
@@ -4670,6 +4692,7 @@ fn in_spanish(c: Command) -> Command {
             ("id", "Id de la memoria (basta con el principio)."),
             ("yes", "Sin preguntar. Sin él, omoi pregunta en una terminal y se niega en cualquier otro sitio."),
             ("purge", "Sin pasar por la papelera: la borra del todo."),
+            ("dry_run", "Solo enseña lo que dejaría detrás (enlaces rotos, memorias que vuelven a valer, skills), sin olvidarla."),
         ]),
         ("restore", "Devuelve una memoria de la papelera, en este equipo o en cualquiera sincronizado (sin id, enseña la papelera que se ve desde aquí).", &[("id", "Id de la memoria (sus 4 primeros caracteres o más).")]),
         ("trash", "Lo que hay en la papelera, visto desde aquí (desde el proyecto de un cliente, su espacio y las globales): memorias olvidadas en este equipo o en otro, 30 días (OMOIKANE_TRASH_DAYS).", &[
@@ -5059,6 +5082,24 @@ fn list_trash(c: &Common, db: &Connection) -> Result<()> {
         println!("{}  {}  ({}, {})", short_id(&o.id), one_line(&o.title, 90), one_line(&o.by, usize::MAX), o.deleted_at.get(..10).unwrap_or(&o.deleted_at));
     }
     Ok(())
+}
+
+/// What forgetting leaves behind, one line each (nothing if there is nothing).
+fn impact_text(i: &omoikane::impact::Impact) -> String {
+    let mut s = String::new();
+    let mut add = |lines: Vec<String>| {
+        for l in lines.iter().take(omoikane::impact::SHOWN) {
+            s += &format!("  {l}\n");
+        }
+        if lines.len() > omoikane::impact::SHOWN {
+            s += &format!("  {}\n", tr!("… and {} more", "… y {} más", lines.len() - omoikane::impact::SHOWN));
+        }
+    };
+    add(i.broken_links.iter().map(|l| tr!("broken link [[{}]] in {} «{}»", "enlace roto [[{}]] en {} «{}»", one_line(&l.link, 80), short_id(&l.id), one_line(&l.title, 80))).collect());
+    add(i.back_in_force.iter().map(|m| tr!("holds again: {} «{}»", "vuelve a valer: {} «{}»", short_id(&m.id), one_line(&m.title, 80))).collect());
+    add(i.off_hold.iter().map(|m| tr!("comes off hold: {} «{}»", "deja de estar en espera: {} «{}»", short_id(&m.id), one_line(&m.title, 80))).collect());
+    add(i.skills.iter().map(|p| tr!("skill left without its memory: {}", "skill que se queda sin su memoria: {}", one_line(p, 200))).collect());
+    s
 }
 
 /// In a terminal, it asks; anywhere else (an agent, a script) it refuses without `--yes`,

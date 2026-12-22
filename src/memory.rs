@@ -503,7 +503,7 @@ fn norm_paths(ps: &[String]) -> Vec<String> {
     v
 }
 
-fn norm_tags(ts: &[String]) -> Vec<String> {
+pub(crate) fn norm_tags(ts: &[String]) -> Vec<String> {
     let mut v: Vec<String> = ts
         .iter()
         .map(|t| single_line(t).trim_start_matches('#').to_lowercase())

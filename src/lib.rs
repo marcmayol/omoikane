@@ -16,6 +16,7 @@ pub mod environment;
 pub mod evidence;
 pub mod gemma;
 pub mod http;
+pub mod impact;
 pub mod import;
 pub mod lang;
 pub mod links;

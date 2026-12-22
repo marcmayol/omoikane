@@ -32,6 +32,13 @@ pub fn links_in(text: &str) -> Vec<String> {
     r
 }
 
+/// Where a `[[name]]` written in the memory `from` leads: to the ones that carry it as a tag (`tagged`) and,
+/// only if none does, to the memory whose id starts like that (`first_by_id`). Never to itself.
+pub(crate) fn resolve_name<T: AsRef<str>>(from: &str, tagged: Vec<T>, first_by_id: impl FnOnce() -> Result<Option<T>>) -> Result<Vec<T>> {
+    let targets = if tagged.is_empty() { first_by_id()?.into_iter().collect() } else { tagged };
+    Ok(targets.into_iter().filter(|d| d.as_ref() != from).collect())
+}
+
 /// Rebuilds `memory_link` and returns the broken ones: (memory, name as written).
 pub fn recompute(db: &Connection) -> Result<Vec<(String, String)>> {
     let all = crate::memory::recent(db, &Scope::All, None, usize::MAX >> 1)?;
@@ -46,10 +53,8 @@ pub fn recompute(db: &Connection) -> Result<Vec<(String, String)>> {
     let mut broken = Vec::new();
     for m in &all {
         for e in links_in(&m.content) {
-            let targets: Vec<&str> = match by_name.get(&link_name(&e)) {
-                Some(v) => v.iter().copied().filter(|d| *d != m.id).collect(),
-                None => by_id(&e).into_iter().filter(|d| *d != m.id).collect(),
-            };
+            let tagged = by_name.get(&link_name(&e)).map(|v| v.iter().copied().collect()).unwrap_or_default();
+            let targets: Vec<&str> = resolve_name(&m.id, tagged, || Ok(by_id(&e)))?;
             if targets.is_empty() {
                 // A link to a tag that only the memory itself carries is not broken: it is its own name.
                 if !m.tags.iter().any(|t| link_name(t) == link_name(&e)) {
@@ -113,18 +118,13 @@ pub fn recompute_for(db: &Connection, ids: &BTreeSet<String>) -> Result<bool> {
                 .filter(|(_, tags)| tags.iter().any(|t| link_name(t) == ne))
                 .map(|(d, _)| d)
                 .collect();
-            let targets: Vec<String> = if with_tag.is_empty() {
-                let first = match as_id(&e) {
-                    // The first one in `memory::recent` order, as in the full recomputation.
-                    Some(s) => db
-                        .query_row("SELECT id FROM memory WHERE id GLOB ?1 ORDER BY updated_at DESC, id DESC LIMIT 1", [format!("{s}*")], |f| f.get(0))
-                        .optional()?,
-                    None => None,
-                };
-                first.into_iter().filter(|d| *d != m.id).collect()
-            } else {
-                with_tag.into_iter().filter(|d| *d != m.id).collect()
-            };
+            let targets: Vec<String> = resolve_name(&m.id, with_tag, || match as_id(&e) {
+                // The first one in `memory::recent` order, as in the full recomputation.
+                Some(s) => Ok(db
+                    .query_row("SELECT id FROM memory WHERE id GLOB ?1 ORDER BY updated_at DESC, id DESC LIMIT 1", [format!("{s}*")], |f| f.get(0))
+                    .optional()?),
+                None => Ok(None),
+            })?;
             if targets.is_empty() && !m.tags.iter().any(|t| link_name(t) == ne) {
                 broken.push((m.id.clone(), e));
             }
@@ -138,7 +138,7 @@ pub fn recompute_for(db: &Connection, ids: &BTreeSet<String>) -> Result<bool> {
 }
 
 /// A link that looks like the start of an id (8 letters or digits or more), uppercased.
-fn as_id(e: &str) -> Option<String> {
+pub(crate) fn as_id(e: &str) -> Option<String> {
     let s = e.trim().to_uppercase();
     (s.len() >= 8 && s.chars().all(|c| c.is_ascii_alphanumeric())).then_some(s)
 }
