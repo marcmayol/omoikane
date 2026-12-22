@@ -756,10 +756,13 @@ pub fn search(db: &Connection, project: &str, prompt: &str, seen: &BTreeSet<Stri
         }
         // The rarest word of the message that is in the chunk: the excerpt starts at its paragraph.
         let anchor = terms.iter().zip(&idf).filter(|(t, _)| contains_term(t, &words(&body))).max_by(|a, b| a.1.total_cmp(b.1)).map(|(t, _)| t.clone());
+        // What looks like a secret doesn't reach the agent; before cutting, or half a key wouldn't look like one.
+        // The files and the index stay as they are.
+        let shown = |t: &str| if crate::secrets::enabled() { crate::secrets::redact(t).0 } else { t.to_string() };
         let e = DocHit {
-            path: display_path(project, &folder, &path),
-            title,
-            excerpt: excerpt(&body, anchor.as_deref(), EXCERPT_CHARS),
+            path: shown(&display_path(project, &folder, &path)),
+            title: shown(&title),
+            excerpt: excerpt(&shown(&body), anchor.as_deref(), EXCERPT_CHARS),
             coverage,
             key,
         };

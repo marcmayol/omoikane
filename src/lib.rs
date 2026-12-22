@@ -15,6 +15,7 @@ pub mod engine;
 pub mod environment;
 pub mod evidence;
 pub mod gemma;
+pub mod hidden;
 pub mod http;
 pub mod impact;
 pub mod import;

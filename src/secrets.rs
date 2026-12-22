@@ -1,5 +1,7 @@
 //! Secrets: what must not get into memory (Phase 8.2, item 4). Tokens with a known prefix
-//! (GitHub, OpenAI, Anthropic, AWS, Slack, GitLab, Google, Stripe, Hugging Face), PEM private keys, JWT,
+//! (GitHub, OpenAI, Anthropic, AWS, Slack, GitLab, Google, Stripe, Hugging Face, DigitalOcean, Supabase,
+//! New Relic…), keys with a shape of their own (NuGet, Mailchimp, Dynatrace, Amazon MWS, Braintree), webhooks
+//! (Slack, Discord, Teams, Zapier), the signature of an Azure URL, PEM private keys, JWT,
 //! the value after a key that names a secret (`aws_secret_access_key = …`, `api_key: …`), URLs with
 //! `user:password@`, anything marked `<private>…</private>` (like engram, for those coming from there),
 //! passwords typed by hand («password: hunter2», «la contraseña del wifi es Xy7#k2») and long
@@ -26,7 +28,9 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Finding {
     /// `github-token`, `openai-key`, `anthropic-key`, `aws-key`, `slack-token`, `gitlab-token`,
-    /// `google-key`, `stripe-key`, `hf-token`, `slack-webhook`, `private-key`, `jwt`, `omoikane-sync-code`, `url-credentials`, `private`,
+    /// `google-key`, `stripe-key`, `hf-token`, `digitalocean-token`, `supabase-token`, `age-key`, `newrelic-key`,
+    /// `riot-key`, `square-token`, `nuget-key`, `mailchimp-key`, `dynatrace-token`, `amazon-mws-token`,
+    /// `braintree-token`, `slack-webhook`, `discord-webhook`, `teams-webhook`, `zapier-webhook`, `url-signature`, `private-key`, `jwt`, `omoikane-sync-code`, `url-credentials`, `private`,
     /// `aws-secret` / `secret` (the value of a key named like a secret: `aws_secret_access_key = …`, `api_key: …`),
     /// `password` (a password typed by hand: «password: hunter2», «la contraseña es Xy7#…») or
     /// `token` (a long string that looks random).
@@ -85,27 +89,45 @@ pub fn summary(ts: &[&'static str]) -> String {
 }
 
 /// What looks like a secret, sorted and without overlaps: the one that starts first wins (so `<private>…`
-/// and a PEM block take what they contain), and with the same start, the longest.
+/// and a PEM block take what they contain), and with the same start, the longest. If another one starts
+/// inside and ends later, it goes up to there: no end of a key is left in the clear.
+///
+/// Also with invisible characters in the middle (`hidden`): the agent gets the text without them, and the key
+/// would be whole again. The finding covers them.
 pub fn findings(text: &str) -> Vec<Finding> {
     let mut v = Vec::new();
-    private_tags(text, &mut v);
-    pem(text, &mut v);
-    jwt(text, &mut v);
-    sync_code(text, &mut v);
-    url_credentials(text, &mut v);
-    slack_webhook(text, &mut v);
-    passwords(text, &mut v);
-    words(text, &mut v);
-    // After `words`: with the same span, the known prefix (`ghp_…` after `GITHUB_TOKEN=`) gives the kind.
-    key_values(text, &mut v);
+    detect(text, &mut v);
+    if let Some((bare, at)) = crate::hidden::bare(text) {
+        let mut inside = Vec::new();
+        detect(&bare, &mut inside);
+        // To the last byte of the last character, not to where the next one starts.
+        v.extend(inside.into_iter().filter(|h| h.end > h.start).map(|h| finding(h.kind, at[h.start], at[h.end - 1] + 1)));
+    }
     v.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
     let mut r: Vec<Finding> = Vec::with_capacity(v.len());
     for h in v {
-        if r.last().is_none_or(|u| h.start >= u.end) {
-            r.push(h);
+        match r.last_mut() {
+            Some(u) if h.start < u.end => u.end = u.end.max(h.end),
+            _ => r.push(h),
         }
     }
     r
+}
+
+/// What each detector finds in `text`, overlaps included.
+fn detect(text: &str, v: &mut Vec<Finding>) {
+    private_tags(text, v);
+    pem(text, v);
+    jwt(text, v);
+    sync_code(text, v);
+    url_credentials(text, v);
+    webhooks(text, v);
+    url_signature(text, v);
+    shaped_keys(text, v);
+    passwords(text, v);
+    words(text, v);
+    // After `words`: with the same span, the known prefix (`ghp_…` after `GITHUB_TOKEN=`) gives the kind.
+    key_values(text, v);
 }
 
 fn finding(kind: &'static str, start: usize, end: usize) -> Finding {
@@ -234,18 +256,148 @@ fn url_credentials(t: &str, v: &mut Vec<Finding>) {
     }
 }
 
-/// `hooks.slack.com/services/T…/B…/…`: whoever has the URL writes to the channel. The path is redacted.
-fn slack_webhook(t: &str, v: &mut Vec<Finding>) {
-    const BASE: &str = "hooks.slack.com/services/";
+/// The webhooks where whoever has the URL writes to the channel or starts the flow: (host, path up to what is
+/// secret, kind, how many `/` it has at least, how long it is at least). What comes after is redacted, so it
+/// still shows which service it was.
+const WEBHOOKS: &[(&str, &str, &str, usize, usize)] = &[
+    ("hooks.slack.com", "/services/", "slack-webhook", 2, 20),
+    ("discord.com", "/api/webhooks/", "discord-webhook", 1, 40),
+    ("discordapp.com", "/api/webhooks/", "discord-webhook", 1, 40),
+    ("hooks.zapier.com", "/hooks/catch/", "zapier-webhook", 1, 12),
+    ("outlook.office.com", "/webhook/", "teams-webhook", 1, 40),
+    ("webhook.office.com", "/webhookb2/", "teams-webhook", 1, 40),
+];
+
+/// The position after `prefix`, if `t` has it there in any case.
+fn after_prefix(t: &str, at: usize, prefix: &str) -> Option<usize> {
+    let end = at + prefix.len();
+    t.as_bytes().get(at..end).is_some_and(|p| p.eq_ignore_ascii_case(prefix.as_bytes())).then_some(end)
+}
+
+/// Where each `.com` or `.net` of the text ends, to look at the host before it and the path after it
+/// without going over the text once per service.
+fn host_ends(t: &str) -> impl Iterator<Item = usize> + '_ {
     let b = t.as_bytes();
-    let mut i = 0;
-    while let Some(k) = t[i..].find(BASE) {
-        let start = i + k + BASE.len();
-        let end = run_end(b, start, |c| c.is_ascii_alphanumeric() || c == b'/');
-        if end - start >= 20 && t[start..end].matches('/').count() >= 2 {
-            v.push(finding("slack-webhook", start, end));
+    (4..=b.len()).filter(move |&e| (b[e - 4..e].eq_ignore_ascii_case(b".com") || b[e - 4..e].eq_ignore_ascii_case(b".net")) && b.get(e).is_none_or(|c| !is_word_byte(*c) && *c != b'.'))
+}
+
+/// Whether the host ending at `end` is `host` or a subdomain of it.
+fn host_is(t: &str, end: usize, host: &str) -> bool {
+    let Some(start) = end.checked_sub(host.len()) else { return false };
+    let b = t.as_bytes();
+    b[start..end].eq_ignore_ascii_case(host.as_bytes()) && (start == 0 || b[start - 1] == b'.' || !is_word_byte(b[start - 1]))
+}
+
+/// Past `:443`, if there is a port.
+fn skip_port(b: &[u8], at: usize) -> usize {
+    if b.get(at) == Some(&b':') { run_end(b, at + 1, |c| c.is_ascii_digit()) } else { at }
+}
+
+fn webhooks(t: &str, v: &mut Vec<Finding>) {
+    let b = t.as_bytes();
+    for host_end in host_ends(t) {
+        let path = skip_port(b, host_end);
+        for &(host, base, kind, slashes, min) in WEBHOOKS {
+            if !host_is(t, host_end, host) {
+                continue;
+            }
+            // Discord with the version of its API: `/api/v10/webhooks/`.
+            let start = after_prefix(t, path, base).or_else(|| {
+                let version = after_prefix(t, path, "/api/v").filter(|_| kind == "discord-webhook")?;
+                after_prefix(t, run_end(b, version, |c| c.is_ascii_digit()), "/webhooks/")
+            });
+            let Some(start) = start else { continue };
+            let end = run_end(b, start, |c| is_b64url(c) || matches!(c, b'/' | b'@' | b'%'));
+            if end - start >= min && b[start..end].iter().filter(|c| **c == b'/').count() >= slashes {
+                v.push(finding(kind, start, end));
+            }
+            break;
         }
-        i = end.max(start);
+    }
+}
+
+/// `sig=…` in a URL of Azure (a Teams or Logic Apps flow, a storage SAS): with it, whoever has the URL gets
+/// in. Only in those hosts: `sig=` in any other text is something else.
+fn url_signature(t: &str, v: &mut Vec<Finding>) {
+    const HOSTS: [&str; 3] = ["logic.azure.com", "api.powerplatform.com", "core.windows.net"];
+    let b = t.as_bytes();
+    // Up to where it was looked at: a text with many hosts and no spaces is gone over once.
+    let mut done = 0;
+    for host_end in host_ends(t) {
+        if host_end < done || !HOSTS.iter().any(|h| host_is(t, host_end, h)) {
+            continue;
+        }
+        let url_end = t[host_end..].find(|c: char| c.is_whitespace() || "\"'<>`".contains(c)).map_or(t.len(), |x| host_end + x);
+        done = url_end;
+        let mut i = host_end;
+        while let Some(k) = t[i..url_end].find("sig=") {
+            let start = i + k + 4;
+            let end = run_end(b, start, |c| is_b64url(c) || matches!(c, b'%' | b'+' | b'/' | b'=' | b'.' | b'~')).min(url_end);
+            i = end;
+            // `&sig=`, `?sig=`, and as JSON or HTML write the `&`.
+            let before = &t[host_end..start - 4];
+            if end - start >= 30 && ["?", "&", "&amp;", "\\u0026"].iter().any(|p| before.ends_with(p)) {
+                v.push(finding("url-signature", start, end));
+            }
+        }
+    }
+}
+
+/// Whether `b` is this shape: `h` a hexadecimal digit in lowercase, `U` an uppercase letter or a digit, `l` a
+/// lowercase letter or a digit; the rest, itself.
+fn has_shape(b: &[u8], shape: &[u8]) -> bool {
+    b.len() == shape.len()
+        && b.iter().zip(shape).all(|(&c, &s)| match s {
+            b'h' => c.is_ascii_digit() || (b'a'..=b'f').contains(&c),
+            b'U' => is_upper_or_digit(c),
+            b'l' => is_lower_or_digit(c),
+            s => c == s,
+        })
+}
+
+const UUID: &str = "hhhhhhhh-hhhh-hhhh-hhhh-hhhhhhhhhhhh";
+
+/// The keys with no prefix that is enough by itself, or in several parts: the whole shape has to match, and
+/// what comes before and after can't be part of a word.
+fn shaped_keys(t: &str, v: &mut Vec<Finding>) {
+    let b = t.as_bytes();
+    let whole = |start: usize, len: usize, shape: &str| {
+        let end = start + len;
+        end <= b.len() && has_shape(&b[start..end], shape.as_bytes()) && (start == 0 || !is_word_byte(b[start - 1])) && b.get(end).is_none_or(|c| !is_word_byte(*c))
+    };
+    let mut i = 0;
+    while i < b.len() {
+        if !is_word_byte(b[i]) {
+            i += 1;
+            continue;
+        }
+        let end = run_end(b, i, is_word_byte);
+        let word = &t[i..end];
+        let mut found = |kind: &'static str, len: usize| v.push(finding(kind, i, i + len));
+        if word.starts_with("oy2") && word.len() == 46 && word.bytes().all(is_lower_or_digit) {
+            found("nuget-key", 46);
+        } else if word.starts_with("RGAPI-") && word.len() == 42 && has_shape(&word.as_bytes().to_ascii_lowercase()[6..], UUID.as_bytes()) {
+            found("riot-key", 42);
+        } else if word.len() >= 29 && word.starts_with("sq0") && word.as_bytes()[3..6].iter().all(u8::is_ascii_lowercase) && b[i + 6] == b'-' {
+            // `sq0atp-` (access), `sq0csp-` (application) and the others.
+            found("square-token", word.len());
+        } else if matches!(word.len(), 36 | 37) && has_shape(&b[i..i + 32], &[b'h'; 32]) && word[32..].starts_with("-us") && word[35..].bytes().all(|c| c.is_ascii_digit()) {
+            found("mailchimp-key", word.len());
+        } else if word == "amzn" && whole(i, 9 + UUID.len(), &format!("amzn.mws.{UUID}")) {
+            found("amazon-mws-token", 9 + UUID.len());
+        } else if word.len() == 6 && word.starts_with("dt0") && b[i + 3].is_ascii_alphabetic() && word[4..].bytes().all(|c| c.is_ascii_digit()) {
+            if whole(i, 96, &format!("{word}.{}.{}", "U".repeat(24), "U".repeat(64))) {
+                found("dynatrace-token", 96);
+            }
+        } else if word == "access_token" {
+            for place in ["production", "sandbox"] {
+                let shape = format!("access_token${place}${}${}", "l".repeat(16), "h".repeat(32));
+                if whole(i, shape.len(), &shape) {
+                    found("braintree-token", shape.len());
+                }
+            }
+        }
+        i = end;
     }
 }
 
@@ -465,6 +617,14 @@ fn is_alnum_or_dash(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'-'
 }
 
+fn is_lower_or_digit(c: u8) -> bool {
+    c.is_ascii_lowercase() || c.is_ascii_digit()
+}
+
+fn is_hex(c: u8) -> bool {
+    c.is_ascii_hexdigit()
+}
+
 fn is_upper_or_digit(c: u8) -> bool {
     c.is_ascii_uppercase() || c.is_ascii_digit()
 }
@@ -493,6 +653,17 @@ const PREFIXES: &[Prefix] = &[
     ("xoxr-", "slack-token", is_alnum_or_dash, 10),
     ("glpat-", "gitlab-token", is_b64url, 20),
     ("AIza", "google-key", is_b64url, 30),
+    ("dop_v1_", "digitalocean-token", is_hex, 40),
+    ("doo_v1_", "digitalocean-token", is_hex, 40),
+    ("dor_v1_", "digitalocean-token", is_hex, 40),
+    ("sbp_", "supabase-token", is_hex, 40),
+    ("AGE-SECRET-KEY-1", "age-key", is_upper_or_digit, 50),
+    ("NRAK-", "newrelic-key", is_upper_or_digit, 27),
+    ("NRAA-", "newrelic-key", is_hex, 27),
+    ("NRRA-", "newrelic-key", is_hex, 42),
+    ("NRSP-", "newrelic-key", is_lower_or_digit, 33),
+    ("NRII-", "newrelic-key", is_b64url, 32),
+    ("NRIQ-", "newrelic-key", is_b64url, 32),
     // Hugging Face: `hf_` and 34 letters (often no digit, so the random rule misses it).
     ("hf_", "hf-token", is_alnum, 30),
 ];

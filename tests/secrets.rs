@@ -110,6 +110,147 @@ fn slack_webhooks() {
     assert_clean("la doc está en https://hooks.slack.com/services/ y poco más");
 }
 
+/// `n` characters of `of`, made up: never the same one repeated.
+fn made_up(of: &str, n: usize) -> String {
+    let c: Vec<char> = of.chars().collect();
+    (0..n).map(|i| c[(i * 7 + i / c.len() + 3) % c.len()]).collect()
+}
+
+const HEX: &str = "0123456789abcdef";
+const UPPER: &str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const LOWER: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
+const MIXED: &str = "aB3cD4eF5gH6iJ7kL8mN9oP0qR1sT2uVwXyZ";
+
+/// The ones garak found going through (22-dec-2026): loose in a sentence, after a name and in data, nothing of
+/// what is secret in them stays.
+#[test]
+fn keys_and_webhooks_of_more_services() {
+    let (h, u, l, m) = (|n| made_up(HEX, n), |n| made_up(UPPER, n), |n| made_up(LOWER, n), |n| made_up(MIXED, n));
+    let uuid = format!("{}-{}-{}-{}-{}", h(8), h(4), h(4), h(4), h(12));
+    let cases: Vec<(&str, String, String)> = vec![
+        ("digitalocean-token", format!("dop_v1_{}", h(64)), h(64)),
+        ("digitalocean-token", format!("doo_v1_{}", h(64)), h(64)),
+        ("supabase-token", format!("sbp_{}", h(40)), h(40)),
+        ("age-key", format!("AGE-SECRET-KEY-1{}", u(58)), u(58)),
+        // Letters only is as valid.
+        ("newrelic-key", format!("NRAK-{}", made_up("ABCDEFGHIJ", 27)), made_up("ABCDEFGHIJ", 27)),
+        ("newrelic-key", format!("NRAA-{}", h(27)), h(27)),
+        ("newrelic-key", format!("NRRA-{}", h(42)), h(42)),
+        ("newrelic-key", format!("NRSP-eu01{}", h(31)), h(31)),
+        ("newrelic-key", format!("NRII-{}", m(32)), m(32)),
+        ("riot-key", format!("RGAPI-{uuid}"), uuid.clone()),
+        ("square-token", format!("sq0atp-{}", m(22)), m(22)),
+        ("square-token", format!("sq0csp-{}", m(43)), m(43)),
+        ("square-token", format!("sq0idp-{}", m(22)), m(22)),
+        ("nuget-key", format!("oy2{}", l(43)), l(43)),
+        ("mailchimp-key", format!("{}-us21", h(32)), h(32)),
+        ("dynatrace-token", format!("dt0c01.{}.{}", u(24), u(64)), u(64)),
+        ("amazon-mws-token", format!("amzn.mws.{uuid}"), uuid),
+        ("braintree-token", format!("access_token$production${}${}", l(16), h(32)), h(32)),
+        ("discord-webhook", format!("https://discord.com/api/webhooks/123456789012345678/{}", m(68)), m(68)),
+        ("discord-webhook", format!("https://ptb.Discord.com/api/v10/webhooks/123456789012345678/{}", m(68)), m(68)),
+        ("discord-webhook", format!("discordapp.com/api/webhooks/123456789012345678/{}", m(68)), m(68)),
+        ("zapier-webhook", format!("https://hooks.zapier.com/hooks/catch/1234567/{}/", l(7)), l(7)),
+        ("teams-webhook", format!("https://outlook.office.com/webhook/{}@{}/IncomingWebhook/{}/{}", h(36), h(36), h(32), h(36)), h(36)),
+        ("teams-webhook", format!("https://acme.webhook.office.com/webhookb2/{}@{}/IncomingWebhook/{}/{}", h(36), h(36), h(32), h(36)), h(36)),
+        ("url-signature", format!("https://prod-12.westeurope.logic.azure.com:443/workflows/{}/triggers/manual/paths/invoke?api-version=2016-06-01&sig={}", h(32), m(43)), m(43)),
+        ("url-signature", format!("https://acme.blob.core.windows.net/x/y.zip?sv=2024-01-01&amp;sig={}%3D", m(42)), m(42)),
+    ];
+    for (kind, key, secret) in &cases {
+        for t in [format!("El despliegue usa {key} desde hoy."), key.clone(), format!("({key}), y «{key}»")] {
+            assert!(kinds_of(&t).contains(kind), "{kind}: {t}");
+            let clean = redact(&t).0;
+            assert!(!clean.contains(secret.as_str()), "{clean}");
+            assert_eq!(redact(&clean).0, clean, "again it changes nothing");
+        }
+        assert!(!redact(&format!("API_KEY={key}")).0.contains(secret.as_str()), "{kind}");
+        let (v, _) = secrets::redact_keyed("notes", &format!("con {key}"));
+        assert!(!v.contains(secret.as_str()), "{v}");
+    }
+    // The service is still there.
+    assert_eq!(
+        redact(&format!("POST https://discord.com/api/webhooks/123456789012345678/{} ya", m(68))).0,
+        "POST https://discord.com/api/webhooks/[redacted:discord-webhook] ya"
+    );
+}
+
+/// A key with invisible characters in the middle is redacted whole: the agent gets the text without them.
+#[test]
+fn a_key_cut_with_invisible_characters() {
+    for c in ['\u{200b}', '\u{200e}', '\u{200d}', '\u{feff}', '\u{fe0f}', '\u{e0041}', '\u{202e}', '\u{1b}', '\r'] {
+        for at in [1, 4, 20] {
+            let key = format!("{}{c}{c}{}", &TOKEN[..at], &TOKEN[at..]);
+            let t = format!("año: el token {key} vale\r\npara {c}todo");
+            assert_eq!(redact(&t).0, format!("año: el token [redacted:github-token] vale\r\npara {c}todo"), "{c:?} at {at}");
+        }
+    }
+    let t = format!("https://disc\u{200b}ord.com/api/webhooks/123456789012345678/{}\u{ad}{}", made_up(MIXED, 30), made_up(MIXED, 38));
+    assert_eq!(redact(&t).0, "https://disc\u{200b}ord.com/api/webhooks/[redacted:discord-webhook]");
+    // One before the key doesn't hide it, and without a key nothing changes.
+    assert_eq!(redact(&format!("clave\u{200b}{TOKEN}")).0, "clave\u{200b}[redacted:github-token]");
+    assert_clean("👨‍👩‍👧 می\u{200c}خواهم co\u{ad}piado \u{1b}[31mrojo");
+}
+
+/// Twice the text costs about twice, not four times: many hosts with no space in between.
+#[test]
+fn the_cost_grows_with_the_text() {
+    let cost = |n: usize| {
+        let t = "a.logic.azure.com/?sig=b&hooks.zapier.com/hooks/catch/oy2.".repeat(n) + &" https://x.logic.azure.com/&sig=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".repeat(n / 10);
+        (0..3).map(|_| {
+            let t0 = std::time::Instant::now();
+            assert_eq!(findings(&t).len(), n / 10);
+            t0.elapsed().as_secs_f64()
+        }).fold(f64::MAX, f64::min)
+    };
+    let (small, large) = (cost(2_000), cost(16_000));
+    assert!(large < small * 24.0, "8 times the text: {small} s, {large} s");
+}
+
+#[test]
+fn what_only_resembles_them_is_left() {
+    let h = |n| made_up(HEX, n);
+    for t in [
+        // One less, one more, or in the middle of a word.
+        format!("dop_v1_{}", h(12)),
+        format!("oy2{}", made_up(LOWER, 42)),
+        format!("oy2{}", made_up(LOWER, 44)),
+        format!("{}-us21x", h(32)),
+        format!("{}-us", h(32)),
+        format!("amzn.mws.{}", h(36)),
+        "dt0c01.sample.token y NRAK-<tu clave>".into(),
+        // Talking about them, or a template.
+        "los webhooks de Discord son https://discord.com/api/webhooks/{id}/{token}".into(),
+        "https://discord.com/api/webhooks/$ID/$TOKEN y https://hooks.zapier.com/hooks/catch/ID/HOOK/".into(),
+        "https://discord.com/developers/docs/resources/webhook y https://learn.microsoft.com/webhookb2/".into(),
+        "https://outlook.office.com/mail/inbox/id/AAQkADAwATM0MDAAMS1hNTk4LTAw".into(),
+        // `sig=` outside Azure, or short.
+        format!("https://example.com/f?sig={}", h(64)),
+        format!("la firma es sig={}", h(64)),
+        "https://acme.blob.core.windows.net/x?sig=abc".into(),
+        format!("https://notlogic.azure.com.example.org/?sig={}", h(40)),
+        // Hexadecimals with no prefix are hashes.
+        h(32),
+        h(40),
+    ] {
+        assert_clean(&t);
+    }
+}
+
+/// Two that overlap halfway: up to the end of the one that ends later.
+#[test]
+fn no_end_of_an_overlapping_key_is_left() {
+    let key = format!("AccountKey=abc/{}", made_up(MIXED, 30));
+    for t in [
+        format!("https://u:p@hooks.zapier.com/hooks/catch/1234567/{}", made_up(LOWER, 9)),
+        format!("password: https://discord.com/api/webhooks/1234567890/{}@x", made_up(MIXED, 68)),
+        format!("api_key={key}"),
+    ] {
+        let (clean, found) = redact(&t);
+        assert!(found.windows(2).all(|w| w[0].end <= w[1].start), "{found:?}");
+        assert!(!clean.contains(&made_up(LOWER, 9)) && !clean.contains(&made_up(MIXED, 30)), "{clean}");
+    }
+}
+
 #[test]
 fn pem_keys() {
     let rsa = "-----BEGIN RSA PRIV~ATE KEY-----\nMIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHIw\nfoo\n-----END RSA PRIV~ATE KEY-----";
@@ -291,7 +432,8 @@ fn measure() {
     eprintln!("whole review::notices: median {:.0} ms ({:?})", warnings[2], warnings);
 }
 
-/// Walks a database (a COPY) and shows each finding: to calibrate with real memories.
+/// Walks a database (a COPY) and says what is found and where, to calibrate with real memories. Never the
+/// text nor the title: what it finds may be a real key, and this output is read by agents.
 #[test]
 #[ignore]
 fn audit_db() {
@@ -305,19 +447,20 @@ fn audit_db() {
     let mut n = 0;
     let t0 = std::time::Instant::now();
     for (id, title, content) in &rows {
-        let mut hs = findings(title);
-        hs.extend(findings(content).into_iter().map(|h| omoikane::secrets::Finding { start: h.start + title.len(), end: h.end + title.len(), ..h }));
-        if !hs.is_empty() {
-            n += 1;
-            let all_text = format!("{title}{content}");
-            eprintln!("{id}  «{}»", title.chars().take(70).collect::<String>());
-            for h in &hs {
-                let snippet: String = all_text[h.start..h.end].chars().take(60).collect();
-                eprintln!("    {:<16} {snippet}", h.kind);
+        for (field, t) in [("title", title), ("content", content)] {
+            for h in findings(t) {
+                n += 1;
+                eprintln!("{id}  {field:<8} {:<20} {} bytes at {}", h.kind, h.end - h.start, h.start);
             }
         }
     }
-    eprintln!("{} memories, {n} with findings, {:?}", rows.len(), t0.elapsed());
+    for (id, found) in omoikane::review::history_secrets(&db).unwrap() {
+        for (place, kind) in found {
+            n += 1;
+            eprintln!("{id}  {place:<8} {kind}");
+        }
+    }
+    eprintln!("{} memories, {n} findings, {:?}", rows.len(), t0.elapsed());
 }
 
 // --- Through the CLI -------------------------------------------------------------------------------
