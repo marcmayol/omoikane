@@ -131,6 +131,91 @@ fn task_tags(m: &Memory) -> Vec<&str> {
     m.tags.iter().map(String::as_str).filter(|t| t.starts_with("tarea:") || t.starts_with("trabajo:") || t.starts_with("task:")).collect()
 }
 
+/// Whether the title of `x` can be written in `d`: whoever sees `d` sees `x` too, or it is of the same space.
+fn may_tell(db: &Connection, x: &Memory, d: &Memory) -> Result<bool> {
+    let global = |m: &Memory| m.project_id == 0 && m.space.is_empty();
+    let audience = protection::audience(x);
+    Ok(match (global(x), global(d)) {
+        (true, true) => audience.0.is_empty() || audience == protection::audience(d),
+        // A trade one, only where the project of `d` has that trade.
+        (true, false) => {
+            let space = db.query_row("SELECT COALESCE(m.space_id, p.space_id) FROM memory m LEFT JOIN project p ON p.id = m.project_id WHERE m.id = ?1", [&d.id], |f| f.get(0))?;
+            let from = if d.project_id == 0 { Scope::Space(space) } else { Scope::Project { id: d.project_id, space } };
+            !crate::trades::is_hidden(db, &from, &x.id)?
+        }
+        (false, true) => false,
+        (false, false) => x.space == d.space,
+    })
+}
+
+/// Whether `x` closes the open decision `d`: a later one of the same task, already resolved, whose title can be
+/// told there.
+fn closes(db: &Connection, x: &Memory, d: &Memory) -> Result<bool> {
+    let tasks = task_tags(d);
+    Ok(x.id != d.id && x.updated_at > d.updated_at && task_tags(x).iter().any(|t| tasks.contains(t)) && may_tell(db, x, d)?)
+}
+
+/// Whether `x` leaves the blocking decision `d` of an agent "for later": a later task resolved in its project.
+fn unblocks(x: &Memory, d: &Memory) -> bool {
+    let tasks = task_tags(d);
+    d.is_blocking()
+        && from_kumi(d)
+        && d.project_id != 0
+        && x.project_id == d.project_id
+        && x.kind == crate::memory::Kind::Decision
+        && x.created_at > d.created_at
+        && from_kumi(x)
+        && !task_tags(x).iter().any(|t| tasks.contains(t))
+}
+
+/// Both as they are now, if `d` is still open and `x` resolved: since they were listed, someone may have moved
+/// or changed either.
+fn still(db: &Connection, x: &str, d: &str) -> Option<(Memory, Memory)> {
+    use crate::memory::{self, OPEN, RESOLVED};
+    let (x, d) = (memory::get(db, x).ok()?, memory::get(db, d).ok()?);
+    let has = |m: &Memory, tag: &str| m.tags.iter().any(|t| t == tag);
+    (d.kind == memory::Kind::Decision && has(&d, OPEN) && !has(&d, RESOLVED) && has(&x, RESOLVED)).then_some((x, d))
+}
+
+/// Closes `d` with what `x` says, both read, checked and written in one transaction.
+fn close_with(db: &mut Connection, x: &str, d: &str) -> Result<bool> {
+    let tx = crate::memory::write_tx(db)?;
+    let Some((x, d)) = still(&tx, x, d) else { return Ok(false) };
+    if !closes(&tx, &x, &d)? {
+        return Ok(false);
+    }
+    let title: String = x.title.chars().take(100).collect();
+    let short = &x.id[..12.min(x.id.len())];
+    let answer = if is_spanish(&d.content) {
+        format!("Cerrada sola: otra memoria posterior de la misma tarea ya está resuelta ({short} «{title}»).")
+    } else {
+        format!("Closed by itself: a later memory of the same task is already resolved ({short} «{title}»).")
+    };
+    if crate::memory::resolve_decision_in(&tx, &d.id, &answer, Some("closed by Omoikane: same task resolved later".into()), false, Actor::Agent)?.is_err() {
+        return Ok(false);
+    }
+    tx.commit()?;
+    Ok(true)
+}
+
+/// `d` no longer blocks, because of `x`; in one transaction too.
+fn unblock_with(db: &mut Connection, x: &str, d: &str) -> Result<bool> {
+    use crate::memory::{self, BLOCKING};
+    let tx = memory::write_tx(db)?;
+    let Some((x, d)) = still(&tx, x, d).filter(|(x, d)| unblocks(x, d)) else { return Ok(false) };
+    let tags: Vec<String> = d.tags.iter().filter(|t| *t != BLOCKING).cloned().collect();
+    let short = &x.id[..12.min(x.id.len())];
+    let note = if is_spanish(&d.content) {
+        format!("Ya no bloquea: después se resolvió otra tarea de este proyecto ({short}). Decídela cuando puedas.")
+    } else {
+        format!("No longer blocking: a later task of this project was resolved after it ({short}). Decide it when you can.")
+    };
+    let c = memory::Changes { tags: Some(tags), append: Some(note), reason: Some("no longer blocking: the project moved on".into()), actor: Actor::Agent, ..Default::default() };
+    memory::update_in(&tx, &d.id, c, None, None)?;
+    tx.commit()?;
+    Ok(true)
+}
+
 /// What fixes itself, without asking anyone, and always reversibly (the trash or the history). Runs at
 /// session start, when opening the web view and in `omoi review` / `omoi decisions`:
 ///
@@ -141,10 +226,11 @@ fn task_tags(m: &Memory) -> Vec<&str> {
 /// - An agent's blocking decision (Kumi: `kumi` + `blocking`) becomes "for later" when a decision of a
 ///   later task has already been resolved in its project: the work went on without it.
 pub fn cleanup(db: &mut Connection) -> Result<Cleanup> {
-    use crate::memory::{self, OPEN, BLOCKING, STATUS, RESOLVED};
+    use crate::memory::{self, OPEN, STATUS, RESOLVED};
     let mut r = Cleanup::default();
     let now = db_now(db)?;
-    // Nobody asked for this: a verified memory, if they are protected, stays for the person to decide.
+    // Nobody asked for this: a verified memory, if they are protected, stays for the person to decide. So it is
+    // written as an agent would, which is checked again when writing: someone may be verifying it now.
     let protected = protection::is_on(db)?;
     let keep = |m: &Memory| protected && m.verified.is_some();
 
@@ -156,7 +242,10 @@ pub fn cleanup(db: &mut Connection) -> Result<Cleanup> {
             continue;
         }
         if !seen.insert((m.project_id, m.space.clone())) && days_between(&m.updated_at, &now) > STATUS_DAYS_TO_TRASH && !is_closed_status(m) && !m.pinned && !keep(m) {
-            memory::forget(db, &m.id)?;
+            match memory::forget_as(db, &m.id, Actor::Agent) {
+                Err(e) if protection::is_denied(&e) => continue,
+                x => x?,
+            };
             r.statuses_trashed.push(m.id.clone());
         }
     }
@@ -168,37 +257,27 @@ pub fn cleanup(db: &mut Connection) -> Result<Cleanup> {
     }
     let resolved = memory::with_tag(db, &Scope::All, RESOLVED)?;
     for d in &open {
-        let tasks = task_tags(d);
-        let proof = resolved.iter().find(|x| x.id != d.id && x.updated_at > d.updated_at && task_tags(x).iter().any(|t| tasks.contains(t)));
+        let mut proof = None;
+        for x in &resolved {
+            if closes(db, x, d)? {
+                proof = Some(x);
+                break;
+            }
+        }
         if let Some(x) = proof {
-            let title: String = x.title.chars().take(100).collect();
-            let short = &x.id[..12.min(x.id.len())];
-            let answer = if is_spanish(&d.content) {
-                format!("Cerrada sola: otra memoria posterior de la misma tarea ya está resuelta ({short} «{title}»).")
-            } else {
-                format!("Closed by itself: a later memory of the same task is already resolved ({short} «{title}»).")
-            };
-            if let Ok(Ok(_)) = memory::resolve_decision(db, &d.id, &answer, Some("closed by Omoikane: same task resolved later".into()), false, Actor::Person) {
+            if let Ok(true) = close_with(db, &x.id, &d.id) {
                 r.decisions_closed.push(d.id.clone());
             }
             continue;
         }
-        let by_agent = from_kumi(d);
-        if d.is_blocking() && by_agent && d.project_id != 0 {
-            let later = resolved.iter().find(|x| {
-                x.project_id == d.project_id && x.kind == memory::Kind::Decision && x.created_at > d.created_at && from_kumi(x) && !task_tags(x).iter().any(|t| tasks.contains(t))
-            });
-            if let Some(x) = later {
-                let tags: Vec<String> = d.tags.iter().filter(|t| *t != BLOCKING).cloned().collect();
-                let short = &x.id[..12.min(x.id.len())];
-                let note = if is_spanish(&d.content) {
-                    format!("Ya no bloquea: después se resolvió otra tarea de este proyecto ({short}). Decídela cuando puedas.")
-                } else {
-                    format!("No longer blocking: a later task of this project was resolved after it ({short}). Decide it when you can.")
-                };
-                let c = memory::Changes { tags: Some(tags), append: Some(note), reason: Some("no longer blocking: the project moved on".into()), ..Default::default() };
-                memory::update(db, &d.id, c, None)?;
-                r.blockers_downgraded.push(d.id.clone());
+        if let Some(x) = resolved.iter().find(|x| unblocks(x, d)) {
+            match unblock_with(db, &x.id, &d.id) {
+                Err(e) if protection::is_denied(&e) => continue,
+                done => {
+                    if done? {
+                        r.blockers_downgraded.push(d.id.clone());
+                    }
+                }
             }
         }
     }
@@ -2108,6 +2187,30 @@ mod tests {
         let v = versions(&without_history(&t));
         assert!(v.values().flatten().any(|x| x == &vec![0, 3, 0]), "{v:?} {:?}", without_history(&t));
         assert!(!v.values().flatten().any(|x| x == &vec![0, 6, 2]), "{v:?}");
+    }
+
+    /// The cleanup lists first and writes later: what was moved or changed in between is looked at again.
+    #[test]
+    fn a_decision_moved_meanwhile_is_not_closed() {
+        use crate::memory::{Kind, NewMemory};
+        let dir = crate::common::TempDir::new("cleanup-moved");
+        let mut db = crate::db::open(&dir.join("o.db")).unwrap();
+        let mut save = |project: &str, title: &str, tags: &[&str]| {
+            let n = NewMemory { project: project.into(), kind: Some(Kind::Decision), title: title.into(), content: format!("About {title}."), tags: tags.iter().map(|t| t.to_string()).collect(), ..Default::default() };
+            crate::memory::save(&mut db, n, None).unwrap()
+        };
+        let d = save("/a", "Which linker", &["open", "task:1"]);
+        let there = save("/b", "Another thing", &[]);
+        let x = save("", "The linker is lld", &["resolved", "task:1", "trade:cobol"]);
+        db.execute("UPDATE memory SET updated_at = '2099-01-01T00:00:00.000Z' WHERE id = ?1", [&x.id]).unwrap();
+        crate::trades::add(&db, d.project_id, &["cobol".to_string()]).unwrap();
+        assert!(closes(&db, &x, &d).unwrap(), "as it was listed");
+        db.execute("UPDATE memory SET project_id = ?1 WHERE id = ?2", params![there.project_id, d.id]).unwrap();
+        assert!(!close_with(&mut db, &x.id, &d.id).unwrap());
+        assert!(!crate::memory::get(&db, &d.id).unwrap().content.contains("lld"));
+        db.execute("UPDATE memory SET project_id = ?1 WHERE id = ?2", params![d.project_id, d.id]).unwrap();
+        assert!(close_with(&mut db, &x.id, &d.id).unwrap());
+        assert!(!close_with(&mut db, &x.id, &d.id).unwrap(), "already closed");
     }
 
     #[test]

@@ -1146,6 +1146,7 @@ fn import_obsidian(c: &Common, vault: &Path, space: Option<String>, prefer: Opti
     use omoikane::obsidian::{Prefer, ExportScope};
     importing(c, dry_run)?;
     let (mut db, model) = open_with_model(c)?;
+    omoikane::protection::guard(&db, Actor::of_shell())?;
     let what = match space {
         Some(s) => ExportScope::Space(project::find_space(&db, &s)?),
         None => ExportScope::Personal,
@@ -1285,6 +1286,7 @@ fn import_okf(c: &Common, folder: &Path, space: Option<String>, global: bool, tr
         eprintln!("{}", tr!("omoikane: the bundle says OKF {v}; this version reads 0.2: importing what it understands", "omoikane: el bundle dice OKF {v}; esta versión lee la 0.2: se importa lo que entiende"));
     }
     let (mut db, model) = open_with_model(c)?;
+    omoikane::protection::guard(&db, Actor::of_shell())?;
     let target = match space {
         Some(s) => omoikane::okf::Destination::Space(project::find_space(&db, &s)?),
         None if global => omoikane::okf::Destination::Project(String::new()),
@@ -2150,6 +2152,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             if omoikane::backup::is_own_format(&file)? {
                 let path = c.db.clone().unwrap_or_else(db::default_path);
                 let (mut db, model) = open_with_model(c)?;
+                omoikane::protection::guard(&db, Actor::of_shell())?;
                 // The verified seals, as in `import --okf`: the ones this person set; another person's,
                 // only with --trust-verified; and from an agent's shell, none.
                 let agent = omoikane::verified::agent_shell();
@@ -4200,7 +4203,7 @@ fn doctor(c: &Common) -> Result<()> {
             None if omoikane::backup::backups_to_keep() == 0 => println!("{}", tr!("backups    off (OMOIKANE_BACKUPS=0)", "copias     apagadas (OMOIKANE_BACKUPS=0)")),
             None => println!("{}", tr!("backups    none yet (the first one happens at the next session start)", "copias     todavía ninguna (la primera, al empezar la próxima sesión)")),
         }
-        let waiting = omoikane::proposals::count(&base, &Scope::All)?;
+        let waiting = omoikane::proposals::count(&base, &Scope::from_project(&base, &project_of(c)?)?)?;
         if omoikane::protection::is_on(&base)? {
             println!("{}", tr!("verified   protected from agents; {waiting} proposals waiting (`omoi proposals`)", "verificad. protegidas de los agentes; {waiting} propuestas esperando (`omoi proposals`)"));
         } else if waiting > 0 {

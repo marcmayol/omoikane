@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 const PREFIX: &str = "propuesta:";
 /// The last number given in this database: never deleted, so that no number is used twice.
 const LAST: &str = "propuesta_ultima";
-/// How many may wait on one memory, how many rejections are remembered and how long one can be.
+/// How many may wait on one memory from one space, how many rejections are remembered and how long one can be.
 pub const MAX_WAITING: usize = 20;
 pub const MAX_REJECTED: usize = 20;
 pub const MAX_BYTES: usize = 64 * 1024;
@@ -187,8 +187,9 @@ pub(crate) fn add_in(db: &Connection, viewer: &Scope, m: &Memory, wanted: Wanted
     if let Some(r) = s.rejected.iter().find(|r| r.print == print) {
         return Ok(Added::Rejected(r.clone()));
     }
+    // Of its own space: how many another client's sessions left isn't told, nor does it stop this one.
     ensure!(
-        s.waiting.len() < MAX_WAITING,
+        s.waiting.iter().filter(|w| w.origin.space == p.origin.space && w.origin.general == p.origin.general).count() < MAX_WAITING,
         tr!(
             "that memory already has {MAX_WAITING} proposals waiting: ask the user to look at them (`omoi proposals`, or Review in the web view) before adding more",
             "esa memoria ya tiene {MAX_WAITING} propuestas esperando: pide al usuario que las mire (`omoi proposals`, o Revisar en la vista web) antes de añadir más"
@@ -211,8 +212,10 @@ pub(crate) fn add_in(db: &Connection, viewer: &Scope, m: &Memory, wanted: Wanted
 pub fn add(db: &mut Connection, viewer: &Scope, read: &Memory, wanted: Wanted, reason: &str, source: &str) -> Result<Added> {
     let tx = crate::memory::write_tx(db)?;
     let m = crate::memory::get(&tx, &read.id)?;
+    // What the person answers to a proposal is told to whoever repeats it: only about memories it sees.
+    crate::memory::in_scope(&tx, viewer, &m.id)?;
     ensure!(
-        base_of(&m) == base_of(read),
+        base_of(&m) == base_of(read) && Place::of(&m) == Place::of(read) && m.verified.is_some(),
         tr!("that memory has just changed: read it again and propose it on what it says now", "esa memoria acaba de cambiar: léela otra vez y propónlo sobre lo que dice ahora")
     );
     let r = add_in(&tx, viewer, &m, wanted, reason, source)?;

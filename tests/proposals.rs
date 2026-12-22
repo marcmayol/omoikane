@@ -261,3 +261,70 @@ fn turning_it_off_leaves_them_to_be_decided() {
     let other = memory::save(&mut e.db, NewMemory { project: p.clone(), kind: Some(Kind::Fact), title: "x".into(), content: "y".into(), ..Default::default() }, None).unwrap();
     assert!(other.verified.is_none());
 }
+
+/// What isn't seen from there isn't proposed either, nor does it answer what the person said about it.
+#[test]
+fn not_on_another_spaces_memory() {
+    let mut e = Env::new("p-foreign");
+    let (a, b) = (e.a.clone(), e.b.clone());
+    let id = e.verified(&b, "Beta port", "It is 80.", &[]);
+    let n = propose(&e, &b, json!({ "id": id, "content": "81." }));
+    reject(&mut e.db, &id, n, "beta says no").unwrap();
+    let before = e.dump();
+    for args in [vec!["forget", &id, "--yes"], vec!["update", &id, "--content", "81."]] {
+        let (code, out, err) = e.shell(&a, &args);
+        assert_eq!(code, 1, "{args:?}: {out}{err}");
+        assert!(!format!("{out}{err}").contains("beta says no"), "{out}{err}");
+    }
+    assert_eq!(changed(&before, &e.dump()).into_iter().filter(|c| c.contains("propuesta")).collect::<Vec<_>>(), Vec::<String>::new());
+}
+
+/// Moved, or no longer verified, between reading it and proposing: nothing is left.
+#[test]
+fn it_moved_before_proposing() {
+    let mut e = Env::new("p-moved");
+    let (a, b) = (e.a.clone(), e.b.clone());
+    let id = e.verified(&a, "Port", "It is 80.", &[]);
+    let read = e.get(&id);
+    let text = || proposals::Wanted::Text { title: "Port".into(), content: "81.".into(), kind: "fact".into(), leaks_allowed: false };
+    memory::update(&mut e.db, &id, Changes { project: Some(b), ..Default::default() }, None).unwrap();
+    assert!(proposals::add(&mut e.db, &Scope::All, &read, text(), "", "test").is_err());
+    memory::update(&mut e.db, &id, Changes { project: Some(a), ..Default::default() }, None).unwrap();
+    omoikane::verified::unverify(&mut e.db, &id).unwrap();
+    assert!(proposals::add(&mut e.db, &Scope::All, &read, text(), "", "test").is_err());
+    assert_eq!(proposals::count(&e.db, &Scope::All).unwrap(), 0);
+}
+
+/// Accepting a title doesn't rewrite the text there was, and what would not be stored as shown isn't accepted.
+#[test]
+fn accepted_as_shown() {
+    let mut e = Env::new("p-shown");
+    let p = e.p.clone();
+    let secret = format!("AKIA{}", "Q3EGRIPWML7X2VBN");
+    let id = e.save(&p, "Port", "x", &[]);
+    // Saved with the redaction off.
+    e.db.execute("UPDATE memory SET content = ?2 WHERE id = ?1", rusqlite::params![id, format!("The key is {secret}")]).unwrap();
+    e.verify(&id);
+    let n = propose(&e, &p, json!({ "id": id, "title": "Key" }));
+    let m = accept(&mut e.db, &id, n, Some("Ana")).unwrap().memory;
+    assert_eq!((m.title.as_str(), m.content.contains(&secret), m.verified.is_some()), ("Key", true, true));
+    let n = propose(&e, &p, json!({ "id": id, "content": "None." }));
+    e.db.execute("UPDATE meta SET v = replace(v, 'None.', ?1) WHERE k LIKE 'propuesta:%'", [&format!("Now {secret}")]).unwrap();
+    assert!(accept(&mut e.db, &id, n, Some("Ana")).unwrap_err().contains("as it was shown"));
+    assert_eq!(proposals::count(&e.db, &Scope::All).unwrap(), 1);
+}
+
+/// Another client's proposals aren't counted: neither in the limit nor by `doctor`.
+#[test]
+fn each_space_has_its_own_queue() {
+    let mut e = Env::new("p-queue");
+    let (a, b) = (e.a.clone(), e.b.clone());
+    let id = e.verified("", "Everyone's", "x", &[]);
+    for i in 0..proposals::MAX_WAITING {
+        propose(&e, &a, json!({ "id": id, "content": format!("From a, {i}.") }));
+    }
+    assert!(e.call(&a, "update", json!({ "id": id, "content": "One more." }), Actor::Agent).1);
+    assert!(e.cli(&b, &["doctor"]).contains("; 0 proposals"));
+    assert!(e.cli(&a, &["doctor"]).contains("; 20 proposals"));
+    propose(&e, &b, json!({ "id": id, "content": "From b." }));
+}

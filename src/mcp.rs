@@ -35,11 +35,12 @@ If the user asks to continue something and it is unclear what, do at most one `s
 When you finish a piece of work or the session winds down, save where it was left (what is done, what is next) with the tag `status`, so the next session can pick it up; keep one per project: if it already has one, `update` it with `content`, rewritten to say how things stand now, instead of adding a dated entry with `append` (the previous text stays in its history). What is worth finding later (a trap, a decision) goes in its own memory.
 When a product or business decision belongs to the user and you can't ask right now, save it as kind decision with the tag `open` (the question, the options, what you assumed meanwhile) and keep working; when you finish a long piece of work, tell the user which ones you left. Add the tag `blocking` too only when the work can't go on without the answer (no safe assumption, or a wrong guess would be costly to undo): then stop that part and ask; without it the decision is for later. `decisions` lists the open ones, blocking first, and closes one with the user's answer (`resolve` and `answer`).
 If a memory stops holding on a known day (a token that expires, an offer, a plan with a date), add the tag `review:YYYY-MM-DD` and say in `review_reason` what to check that day (\"the API token expires\"): that day it shows up at the start of the session with that reason.
-When something you remembered changes, `update` it with a reason; `forget` it only when it is wrong or no longer applies (it goes to the trash for 30 days; `update` with restore=true brings it back).
+When something you remembered changes, `update` it with a reason; `forget` it only when it is wrong or no longer applies (it goes to the trash for 30 days; `update` with restore=true brings it back). With dry_run=true, `forget` only says what would be left behind: links, memories that hold again, skills.
 To fix one part of a memory use `update` with `replace` ([{find, with}], each `find` literal and found exactly once); to add a step, `append`; to merge several memories into one, `update` the one that stays with the merged text in `content` and the others' ids in `absorb` (they go to the trash, superseded by it, and their tags, paths and history move to it).
 A memory marked ⚠ may be outdated: before relying on it, look at the newer one it names; then `update` the old one (or `forget` it if the new one replaces it), asking the user if it is not clear.
 When one memory replaces another, say so: `supersedes` (in `remember` or `update`) with the old one's id. When two disagree and you can't tell which holds, ask the user; if you can't ask now, mark it with `contradicts`: the one it contradicts goes ON HOLD (no automatic recall, lower in search) until the user says which holds. Save their answer with `decisions` (contradiction: both ids, keep: the one that holds or \"both\", answer: their words); the user can also decide in the web view. When a warning pairs two that both hold, `compatible`. That judgment is kept, travels with sync and shows wherever the memories show up.
 A memory marked verified was checked by a person: trust it over an unverified one that disagrees. Only the user verifies (`omoi verify` or the web view); never do it yourself, and if you change its text, tell the user it is no longer verified.
+If the user protects their verified memories, an `update` with a new text, or a `forget`, answers `proposed`: nothing has changed yet, it waits for the user to accept or reject it, so tell them. For that, send only the text and a `reason`: anything else in the same `update` is refused. Don't get round it by saving another memory with `remember` or `force`. When `context` brings `proposals_waiting`, remind the user.
 Call `context` at the start of a session to get the user's preferences and pinned memories for this project.";
 
 #[derive(Clone)]
@@ -768,6 +769,8 @@ impl Server {
                 // With a key: the one with that key in this scope, created or updated in the same transaction
                 // (with its data, if given).
                 let tx = memory::write_tx(db)?;
+                let (supersedes, contradicts) = (Some(supersedes), Some(contradicts));
+                protection::check_targets(&tx, actor, &[&supersedes, &contradicts])?;
                 let (mut m, by_key, mut hidden) = match &key {
                     Some(k) => {
                         let mut masked = Vec::new();
@@ -800,7 +803,7 @@ impl Server {
                         m = memory::get(&tx, &m.id)?;
                     }
                     // The reason for a verdict given when saving is the new memory itself: its title.
-                    judge(&tx, &m.id, Some(supersedes), Some(contradicts), None, &m.title, &source, actor)
+                    judge(&tx, &m.id, supersedes, contradicts, None, &m.title, &source, actor)
                 })();
                 if rest.as_ref().is_err_and(protection::is_denied) {
                     return Err(rest.unwrap_err());
@@ -1043,6 +1046,7 @@ impl Server {
                     anyhow::ensure!(absorb.is_none(), "a client's memory becomes a new trade memory: promote it first, without `absorb`");
                     let tags = c.tags.clone().unwrap_or_else(|| current.tags.clone());
                     let tx = memory::write_tx(db)?;
+                    protection::check_targets(&tx, actor, &[&p.supersedes, &p.contradicts])?;
                     let m = crate::trades::create_trade_memory_in(&tx, &current, &c, tags, &source, model)?;
                     let rest = (|| -> Result<Vec<&'static str>> {
                         let hidden = match p.data {
@@ -1099,6 +1103,7 @@ impl Server {
                 // All in one transaction. If what comes with the change fails, the change stays, as always; if it
                 // is against a protected memory (someone may have verified it just now), nothing does.
                 let tx = memory::write_tx(db)?;
+                protection::check_targets(&tx, actor, &[&p.supersedes, &p.contradicts])?;
                 let (mut m, changed, absorbed) = if only_verdicts {
                     (memory::get(&tx, &id)?, Vec::new(), Vec::new())
                 } else if let Some(ids) = absorb {

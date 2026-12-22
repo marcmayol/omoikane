@@ -16,6 +16,7 @@ use crate::search::{self, SearchOptions};
 use crate::embed::Model;
 use crate::http::Viewpoint;
 use crate::memory::{self, Scope, Changes, Memory, Forgotten, Version};
+use crate::protection::Actor;
 use crate::project::Space;
 use crate::tr;
 use anyhow::Result;
@@ -201,7 +202,7 @@ impl State {
             return Ok(false);
         }
         let before = crate::review::before(db)?;
-        match memory::restore(db, id, model) {
+        match memory::restore_as(db, id, Actor::of_shell(), model) {
             Ok(r) => {
                 crate::review::refresh_for(db, &before, std::slice::from_ref(&r.id))?;
                 self.notice = tr!("restored: {}", "recuperada: {}", r.title);
@@ -268,7 +269,7 @@ impl State {
             View::Delete => {
                 if yes && let Some(m) = self.selected().cloned() {
                     let before = crate::review::before(db)?;
-                    memory::forget(db, &m.id)?;
+                    memory::forget_as(db, &m.id, Actor::of_shell())?;
                     crate::review::refresh_for(db, &before, std::slice::from_ref(&m.id))?;
                     self.notice = tr!("forgotten: {} (t: trash)", "olvidada: {} (t: papelera)", m.title);
                     self.view = View::List;
@@ -342,7 +343,7 @@ impl State {
                 }
                 KeyCode::Char('p') => {
                     if let Some(m) = self.selected().cloned() {
-                        let c = Changes { pinned: Some(!m.pinned), reason: Some("pinned from omoi tui".into()), ..Default::default() };
+                        let c = Changes { pinned: Some(!m.pinned), reason: Some("pinned from omoi tui".into()), actor: Actor::of_shell(), ..Default::default() };
                         let before = crate::review::before(db)?;
                         memory::update(db, &m.id, c, None)?;
                         crate::review::refresh_for(db, &before, std::slice::from_ref(&m.id))?;

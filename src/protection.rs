@@ -237,13 +237,7 @@ pub(crate) fn check_written(db: &Connection, actor: Actor, id: &str) -> Result<(
         return Ok(());
     }
     match key_clash(db, id)? {
-        Some(other) => Err(deny(
-            tr!(
-                "a memory with that key, in the same place, was verified by a person and is protected: nothing was saved. Propose the change to that memory with `update`, or tell the user",
-                "una persona verificó una memoria con esa misma clave, en el mismo sitio, y está protegida: no se ha guardado nada. Propón el cambio de esa memoria con `update`, o díselo al usuario"
-            ),
-            vec![other],
-        )),
+        Some(other) => Err(deny(same_key(), vec![other])),
         None => Ok(()),
     }
 }
@@ -305,6 +299,79 @@ fn kept<T>(db: &Connection, projects: &[(i64, i64)], own: bool, f: impl FnOnce()
         }
     }
     Ok(r)
+}
+
+/// [`refuse_if_any`] for what is written from now on through `db`, checked by the database itself in each
+/// transaction: an import writes in many, over a long while, and the person may verify a memory, or turn this
+/// on, meanwhile. The triggers are temporary: they go with the connection and no other one has them.
+pub fn guard(db: &Connection, actor: Actor) -> Result<()> {
+    if actor == Actor::Person {
+        return Ok(());
+    }
+    // In one transaction: the seal noted as not valid has to be the one that was checked.
+    crate::project::in_a_transaction(db, || set_guard(db))
+}
+
+fn set_guard(db: &Connection) -> Result<()> {
+    db.execute_batch("CREATE TEMP TABLE IF NOT EXISTS seal_not_valid(id TEXT PRIMARY KEY, extra TEXT, foreign_mark TEXT)")?;
+    let sealed: Vec<String> = db.prepare("SELECT id FROM memory WHERE instr(extra, '\"verified\"') > 0")?.query_map([], |f| f.get(0))?.collect::<rusqlite::Result<_>>()?;
+    // With the seal it had: once the person verifies that memory, it is another one and counts.
+    for id in sealed {
+        if !is_verified(db, &id)? {
+            db.execute(
+                "INSERT OR REPLACE INTO temp.seal_not_valid SELECT id, extra, COALESCE((SELECT v FROM main.meta WHERE k = ?2 || memory.id), '') FROM main.memory WHERE id = ?1",
+                [id.as_str(), crate::verified::FOREIGN_SEAL_PREFIX],
+            )?;
+        }
+    }
+    let why = tr!(
+        "there are memories verified by a person and they are protected: this can't go on from an agent's shell. The user can do it in their terminal",
+        "hay memorias verificadas por una persona y están protegidas: esto no puede seguir desde la shell de un agente. El usuario puede hacerlo en su terminal"
+    )
+    .replace('\'', "''");
+    for table in ["memory", "verdict", "project"] {
+        for op in ["INSERT", "UPDATE", "DELETE"] {
+            db.execute_batch(&format!(
+                "CREATE TEMP TRIGGER IF NOT EXISTS guard_{table}_{op} BEFORE {op} ON main.{table}
+                 WHEN (SELECT v FROM main.meta WHERE k = '{META}') = '1'
+                   AND EXISTS (SELECT 1 FROM main.memory WHERE instr(extra, '\"verified\"') > 0 
+                     AND NOT EXISTS (SELECT 1 FROM temp.seal_not_valid s WHERE s.id = main.memory.id AND s.extra = main.memory.extra
+                       AND s.foreign_mark = COALESCE((SELECT v FROM main.meta WHERE k = '{}' || main.memory.id), '')))
+                 BEGIN SELECT RAISE(ABORT, '{why}'); END",
+                crate::verified::FOREIGN_SEAL_PREFIX
+            ))?;
+        }
+    }
+    Ok(())
+}
+
+/// Before writing: what the agent wants to supersede or contradict, all of it. An error on the first one can't
+/// hide that another is protected. An id that can't be found gives its error when judging it.
+pub(crate) fn check_targets(db: &Connection, actor: Actor, targets: &[&Option<Vec<String>>]) -> Result<()> {
+    if !applies(db, actor)? {
+        return Ok(());
+    }
+    for id in targets.iter().copied().flatten().flatten() {
+        if let Ok(id) = crate::memory::resolve_id(db, id) {
+            check_judged(db, actor, &id)?;
+        }
+    }
+    Ok(())
+}
+
+/// Before `remember` with the key of `id`, which would replace it.
+pub(crate) fn check_key(db: &Connection, actor: Actor, id: &str) -> Result<()> {
+    if applies(db, actor)? && is_verified(db, id)? {
+        return Err(deny(same_key(), vec![id.to_string()]));
+    }
+    Ok(())
+}
+
+fn same_key() -> String {
+    tr!(
+        "a memory with that key, in the same place, was verified by a person and is protected: nothing was saved. Propose the change to that memory with `update`, or tell the user",
+        "una persona verificó una memoria con esa misma clave, en el mismo sitio, y está protegida: no se ha guardado nada. Propón el cambio de esa memoria con `update`, o díselo al usuario"
+    )
 }
 
 /// Whether there is any verified memory: importing and the TUI, in an agent's shell, don't look at which.

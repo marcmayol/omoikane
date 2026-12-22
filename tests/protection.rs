@@ -418,6 +418,12 @@ fn the_same_key_twice_is_left_to_the_person() {
     assert!(notices.iter().any(|n| serde_json::to_value(n).unwrap().to_string().contains("both have the key «port»")), "{:?}", serde_json::to_value(&notices));
     // The agent can't write in the one that already clashes, either.
     e.refused(&p, "update", json!({ "id": newer, "content": "More." }));
+    // Not even without touching its text: whatever makes it the last one changed would win it the key.
+    e.refused(&p, "update", json!({ "id": newer, "data": { "revision": 2 } }));
+    e.refused(&p, "update", json!({ "id": newer, "evidence": [{ "kind": "user-said", "detail": "yes" }] }));
+    e.shell_refused(&p, &["update", &newer, "--data", "{\"revision\":2}"]);
+    // Nor with something after it that fails.
+    e.shell_refused(&p, &["update", &newer, "--data", "{\"revision\":2}", "--review-reason", "Tomorrow"]);
     protection::set(&e.db, false).unwrap();
     // Off, the newest wins, as always (`key_of` only looks at the first one).
     e.db.execute("UPDATE memory SET tags = '[\"topic:port\"]' WHERE id = ?1", [&newer]).unwrap();
@@ -520,4 +526,149 @@ fn verified_while_the_agent_was_changing_it() {
         assert_eq!(changed(&before, &e.dump()), Vec::<String>::new(), "{n}");
         assert!(e.get(&id).verified.is_some());
     }
+}
+
+/// The review of the code (Codex, 22-dec-2026): the ways round it that it found.
+#[test]
+fn verified_while_the_tui_was_open() {
+    use omoikane::tui::State;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let mut e = Env::new("tui-open");
+    let p = e.p.clone();
+    let id = e.save(&p, "Port", "It is 80.", &[]);
+    let mut agents = db::open(&e.dir.join("o.db")).unwrap();
+    let mut tui = State::new(p);
+    tui.load(&mut agents, None).unwrap();
+    e.verify(&id);
+    let mut refused = false;
+    for k in ['d', 's', 'y'] {
+        refused |= tui.key(KeyEvent::new(KeyCode::Char(k), KeyModifiers::NONE), &mut agents, None).is_err();
+    }
+    assert!(refused, "the key that forgets it");
+    assert!(e.get(&id).verified.is_some());
+}
+
+#[test]
+fn verified_during_an_import() {
+    let mut e = Env::new("import-race");
+    let p = e.p.clone();
+    let id = e.save(&p, "Port", "It is 80.", &[]);
+    // One whose seal isn't valid here doesn't count.
+    let odd = e.save(&p, "Odd", "Sealed for another text.", &[]);
+    e.db.execute("UPDATE memory SET extra = '{\"verified\":{\"by\":\"Ana\",\"at\":\"2026-01-01\",\"text\":\"nothing\"}}' WHERE id = ?1", [&odd]).unwrap();
+    let odd_counts = e.get(&odd).verified.is_some();
+    assert!(!odd_counts);
+    let mut import = db::open(&e.dir.join("o.db")).unwrap();
+    protection::guard(&import, Actor::Agent).unwrap();
+    let text = |t: &str| Changes { content: Some(t.into()), ..Default::default() };
+    // As the imports write: without saying who asks.
+    memory::update(&mut import, &id, text("It is 81."), None).unwrap();
+    e.verify(&id);
+    let before = e.dump();
+    assert!(memory::update(&mut import, &id, text("It is 82."), None).unwrap_err().to_string().contains("protected"));
+    assert!(memory::forget(&mut import, &id).unwrap_err().to_string().contains("protected"));
+    let n = NewMemory { project: p.clone(), kind: Some(Kind::Fact), title: "New".into(), content: "x".into(), ..Default::default() };
+    assert!(memory::save(&mut import, n, None).is_err());
+    assert_eq!(changed(&before, &e.dump()), Vec::<String>::new());
+    assert!(verdicts::set(&import, &id, &odd, SUPERSEDED, "", "x").is_err());
+    // Nobody else has it, the person's import neither, and turned off it lets go.
+    protection::guard(&e.db, Actor::Person).unwrap();
+    memory::update(&mut e.db, &odd, text("Changed."), None).unwrap();
+    protection::set(&e.db, false).unwrap();
+    memory::update(&mut import, &id, text("It is 82."), None).unwrap();
+    // The one whose seal wasn't valid when it began, verified meanwhile: it counts too, with no other one.
+    let odd = e.save(&p, "Odd again", "Sealed for another text.", &[]);
+    e.db.execute("UPDATE memory SET extra = '{\"verified\":{\"by\":\"Ana\",\"at\":\"2026-01-01\",\"text\":\"nothing\"}}' WHERE id = ?1", [&odd]).unwrap();
+    protection::set(&e.db, true).unwrap();
+    let mut import = db::open(&e.dir.join("o.db")).unwrap();
+    protection::guard(&import, Actor::Agent).unwrap();
+    memory::update(&mut import, &id, text("It is 83."), None).unwrap();
+    e.verify(&odd);
+    assert!(memory::update(&mut import, &odd, text("Other."), None).unwrap_err().to_string().contains("protected"));
+    assert!(memory::forget(&mut import, &odd).is_err());
+}
+
+/// Between checking a seal and noting it as not valid nobody can write: it would note the one just put.
+#[test]
+fn the_guard_of_an_import_is_set_in_one_transaction() {
+    let e = Env::new("import-lock");
+    let import = db::open(&e.dir.join("o.db")).unwrap();
+    import.busy_timeout(std::time::Duration::ZERO).unwrap();
+    e.db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(protection::guard(&import, Actor::Agent).is_err(), "someone is writing");
+    e.db.execute_batch("COMMIT").unwrap();
+    protection::guard(&import, Actor::Agent).unwrap();
+    assert!(import.is_autocommit());
+}
+
+/// With nothing verified, an agent's shell imports as always, also a file that brings a person's seals.
+#[test]
+fn an_agent_still_imports_with_nothing_verified() {
+    let mut from = Env::off("import-from");
+    let p = from.p.clone();
+    for i in 0..3 {
+        from.verified(&p, &format!("Memory {i}"), &format!("Text number {i}."), &[]);
+    }
+    let file = from.dir.join("export.json");
+    std::fs::write(&file, from.cli(&p, &["export"])).unwrap();
+    let e = Env::new("import-into");
+    let (code, out, err) = e.shell(&e.p, &["import", file.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(e.db.query_row("SELECT count(*) FROM memory", [], |f| f.get::<_, i64>(0)).unwrap(), 3);
+}
+
+#[test]
+fn an_earlier_mistake_does_not_hide_a_protected_one() {
+    let mut e = Env::new("two-targets");
+    let p = e.p.clone();
+    let a = e.save(&p, "Plain", "Nothing.", &[]);
+    let id = e.verified(&p, "Port", "It is 80.", &[]);
+    for field in ["supersedes", "contradicts"] {
+        e.refused(&p, "update", json!({ "id": a, "title": "Changed", field: [a, id] }));
+    }
+    assert_eq!(e.get(&a).title, "Plain");
+}
+
+/// `remember` with its key would replace it, even saying the same.
+#[test]
+fn the_same_text_by_key_is_refused_too() {
+    let mut e = Env::new("key-same-text");
+    let p = e.p.clone();
+    e.verified(&p, "Production", "Blue-green.", &["topic:deploy"]);
+    e.refused(&p, "remember", json!({ "title": "Production", "content": "Blue-green.", "kind": "fact", "key": "deploy", "data": { "a": 1 } }));
+}
+
+/// The cleanup closes a decision with what another client resolved under the same task name: its title would go
+/// from one to the other.
+#[test]
+fn the_cleanup_does_not_cross_clients() {
+    let mut e = Env::off("cleanup-spaces");
+    let (a, a2, b) = (e.a.clone(), e.a2.clone(), e.b.clone());
+    let open = e.save_kind(&a, Kind::Decision, "Which provider", "To decide.", &["open", "task:42"]);
+    let theirs = e.save_kind(&b, Kind::Decision, "Globex leaves its provider", "Done.", &["resolved", "task:42"]);
+    e.db.execute("UPDATE memory SET updated_at = '2099-01-01T00:00:00.000Z' WHERE id = ?1", [&theirs]).unwrap();
+    omoikane::review::cleanup(&mut e.db).unwrap();
+    assert!(!e.get(&open).content.contains("Globex") && e.get(&open).tags.contains(&"open".to_string()), "{}", e.get(&open).content);
+    // Nor what a project of nobody's resolved into one that every client sees.
+    let everyones = e.save_kind("", Kind::Decision, "Which bank", "To decide.", &["open", "task:43"]);
+    let p = e.p.clone();
+    let private = e.save_kind(&p, Kind::Decision, "My own account", "Done.", &["resolved", "task:43"]);
+    e.db.execute("UPDATE memory SET updated_at = '2099-01-01T00:00:00.000Z' WHERE id = ?1", [&private]).unwrap();
+    omoikane::review::cleanup(&mut e.db).unwrap();
+    assert!(e.get(&everyones).tags.contains(&"open".to_string()) && !e.get(&everyones).content.contains("My own"));
+    // Nor a trade one, where nobody has that trade.
+    let local = e.save_kind(&a, Kind::Decision, "Which linker", "To decide.", &["open", "task:44"]);
+    let trade = e.save_kind("", Kind::Decision, "The linker is lld", "Done.", &["resolved", "task:44", "trade:cobol"]);
+    e.db.execute("UPDATE memory SET updated_at = '2099-01-01T00:00:00.000Z' WHERE id = ?1", [&trade]).unwrap();
+    omoikane::review::cleanup(&mut e.db).unwrap();
+    assert!(e.get(&local).tags.contains(&"open".to_string()) && !e.get(&local).content.contains("lld"));
+    let project = e.get(&local).project_id;
+    omoikane::trades::add(&e.db, project, &["cobol".to_string()]).unwrap();
+    omoikane::review::cleanup(&mut e.db).unwrap();
+    assert!(e.get(&local).tags.contains(&"resolved".to_string()), "where they have it, it does");
+    // Within the same client, it does.
+    let ours = e.save_kind(&a2, Kind::Decision, "The provider stays", "Done.", &["resolved", "task:42"]);
+    e.db.execute("UPDATE memory SET updated_at = '2099-01-01T00:00:00.000Z' WHERE id = ?1", [&ours]).unwrap();
+    omoikane::review::cleanup(&mut e.db).unwrap();
+    assert!(e.get(&open).tags.contains(&"resolved".to_string()));
 }

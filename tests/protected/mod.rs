@@ -30,7 +30,11 @@ impl Env {
     pub fn off(name: &str) -> Env {
         // Without the model installed on this machine, if any: here the tools run inside the test.
         static NO_MODEL: std::sync::Once = std::sync::Once::new();
-        NO_MODEL.call_once(|| unsafe { std::env::set_var("OMOIKANE_MODELS", std::env::temp_dir().join("omoi-no-models")) });
+        NO_MODEL.call_once(|| unsafe {
+            std::env::set_var("OMOIKANE_MODELS", std::env::temp_dir().join("omoi-no-models"));
+            // And as an agent's shell: what runs inside the test and looks at it (the TUI).
+            std::env::set_var("CLAUDECODE", "1");
+        });
         let dir = TempDir::new(&format!("protection-{name}"));
         let paths: Vec<String> = NAMES
             .iter()

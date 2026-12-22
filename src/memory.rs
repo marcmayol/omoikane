@@ -683,6 +683,7 @@ pub(crate) fn save_by_key_in(tx: &Transaction, key: &str, mut new: NewMemory, da
         .optional()?;
     let r = match existing {
         Some(id) => {
+            protection::check_key(tx, new.actor, &id)?;
             let before = read(tx, &id)?;
             let mut tags = before.tags.clone();
             tags.extend(new.tags.iter().cloned());
@@ -827,13 +828,12 @@ pub fn resolve_repeated_keys(db: &Connection) -> Result<usize> {
     let mut groups: std::collections::BTreeMap<Group, Vec<Memory>> = std::collections::BTreeMap::new();
     for (id, project_id, space_id, tags, updated_at) in rows {
         let tags: Vec<String> = serde_json::from_str(&tags).unwrap_or_default();
-        let m = Memory { id, project_id, tags, updated_at, ..Default::default() };
+        let m = Memory { id, project_id, space: crate::project::space_key(db, space_id)?, tags, updated_at, ..Default::default() };
         if let Some(key) = key_of(&m).map(str::to_string) {
             groups.entry((project_id, space_id, key, trade_scope(&m.tags))).or_default().push(m);
         }
     }
     let active = crate::verdicts::pairs(db)?;
-    let protected = protection::is_on(db)?;
     let mut n = 0;
     for ((_, _, key, _), mut v) in groups.into_iter().filter(|(_, v)| v.len() > 1) {
         v.sort_by(|a, b| key_winner(b, a));
@@ -841,7 +841,7 @@ pub fn resolve_repeated_keys(db: &Connection) -> Result<usize> {
         for other in &v[1..] {
             // With any active verdict the pair is already judged, as in `review::trade_duplicates`:
             // after "it's fine as is" (`compatible`) the next sync or import set it as superseded again.
-            // Only the one that this same code set the other way round is flipped (the losing one was changed later
+            // (Looked at again when writing.) Only the one that this same code set the other way round is flipped (the losing one was changed later
             // and now it is the winner).
             let reversed = |x: &crate::verdicts::Verdict| x.relation == crate::verdicts::SUPERSEDED && x.memory_id == winner.id && x.reason.starts_with(REPEATED_KEY_REASON);
             if active.get(&crate::verdicts::pair_key(&other.id, &winner.id)).is_some_and(|x| !reversed(x)) {
@@ -851,7 +851,19 @@ pub fn resolve_repeated_keys(db: &Connection) -> Result<usize> {
             // ([`protected_key_clashes`]). It doesn't win either: with another machine that doesn't protect
             // them, each sync would turn the other's verdict round. (`other` is half read: the seal isn't in it.)
             n += crate::project::in_a_transaction(db, || {
-                if protected && read(db, &other.id)?.verified.is_some() {
+                // Someone may have changed either, or judged them, since they were read: the next time, then.
+                let (Ok(o), Ok(w)) = (read(db, &other.id), read(db, &winner.id)) else { return Ok(0) };
+                let same = |now: &Memory, then: &Memory| {
+                    let place = now.project_id == then.project_id && (now.project_id != 0 || now.space == then.space);
+                    place && now.updated_at == then.updated_at && now.tags == then.tags
+                };
+                if !same(&o, other) || !same(&w, winner) {
+                    return Ok(0);
+                }
+                if o.verified.is_some() && protection::is_on(db)? {
+                    return Ok(0);
+                }
+                if crate::verdicts::pairs(db)?.get(&crate::verdicts::pair_key(&other.id, &winner.id)).is_some_and(|x| !reversed(x)) {
                     return Ok(0);
                 }
                 let author = crate::verdicts::author(db, "sync", &other.id);
@@ -1834,6 +1846,12 @@ pub struct Extras {
 
 /// Writes them, leaving `m` as it ends up. Returns the kinds of secret taken out of the data.
 pub(crate) fn add_extras_in(tx: &Transaction, m: &mut Memory, x: Extras, actor: Actor) -> Result<Vec<&'static str>> {
+    let any = x.data.is_some() || !x.evidence.is_empty() || x.review_reason.is_some() || x.valid_from.is_some() || x.valid_until.is_some();
+    // They may make it the last one changed, and with a repeated key that one wins it. Before writing any: if a
+    // later one fails, the earlier ones stay ([`commit_unless_denied`]).
+    if any {
+        protection::check_written(tx, actor, &m.id)?;
+    }
     let hidden = match x.data {
         Some(d) => put_data_in(tx, &m.id, d)?,
         None => Vec::new(),
@@ -1917,15 +1935,25 @@ pub fn accept_proposal(db: &mut Connection, viewer: &Scope, id: &str, n: i64, ve
                 );
             }
             let known = p.kind.parse::<Kind>().ok();
+            let (title, content) = (p.title.clone(), p.content.clone());
             let c = Changes {
-                title: Some(p.title),
-                content: Some(p.content),
+                // Only what it changes: what was already there isn't written again.
+                title: (p.title != m.title).then_some(p.title),
+                content: (p.content != m.content).then_some(p.content),
                 kind: known,
                 kind_text: if known.is_none() { Some(p.kind) } else { None },
                 reason: Some(p.reason).filter(|r| !r.is_empty()),
                 ..Default::default()
             };
             let (mut memory, _) = update_in(&tx, &id, c, None, model)?;
+            // What the person was shown is what they accept, and may be vouching for.
+            ensure!(
+                memory.title == title && memory.content == content,
+                tr!(
+                    "that text would not be stored as it was shown (it seems to carry a secret): reject it, or change the memory yourself",
+                    "ese texto no se guardaría como se ha enseñado (parece que lleva un secreto): recházalo, o cambia tú la memoria"
+                )
+            );
             proposals::take(&tx, &id, n)?;
             if let Some(by) = verify {
                 memory = crate::verified::verify_in(&tx, &id, by, None)?.0;
@@ -2322,6 +2350,23 @@ pub fn resolve_decision(
     allow_leaks: bool,
     actor: Actor,
 ) -> Result<std::result::Result<Memory, Vec<crate::trades::Leak>>> {
+    let tx = write_tx(db)?;
+    let r = resolve_decision_in(&tx, id, answer, reason, allow_leaks, actor)?;
+    if r.is_ok() {
+        tx.commit()?;
+    }
+    Ok(r)
+}
+
+/// `resolve_decision` inside an open transaction: the caller commits.
+pub(crate) fn resolve_decision_in(
+    db: &Transaction,
+    id: &str,
+    answer: &str,
+    reason: Option<String>,
+    allow_leaks: bool,
+    actor: Actor,
+) -> Result<std::result::Result<Memory, Vec<crate::trades::Leak>>> {
     let m = get(db, id)?;
     ensure!(m.kind == Kind::Decision, tr!("{} is not a decision", "{} no es una decisión", m.id));
     ensure!(
@@ -2352,7 +2397,7 @@ pub fn resolve_decision(
         actor,
         ..Default::default()
     };
-    Ok(Ok(update(db, &m.id, c, None)?))
+    Ok(Ok(update_in(db, &m.id, c, None, None)?.0))
 }
 
 /// The memories of the scope that carry all these tags (and, if asked, of this kind), from newest
