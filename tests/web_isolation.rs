@@ -112,10 +112,20 @@ impl Server {
 
     /// The view's «Run» button: the command, with the page's Origin and view token.
     fn run(&self, command: &str) -> (u16, String) {
-        let body = serde_json::json!({ "command": command }).to_string();
+        self.page("/api/run", serde_json::json!({ "command": command }))
+    }
+
+    /// A POST from the page: with its Origin and its view token.
+    fn page(&self, path: &str, body: serde_json::Value) -> (u16, String) {
+        self.sent(path, &body, true, Some(&self.view_token()))
+    }
+
+    fn sent(&self, path: &str, body: &serde_json::Value, origin: bool, view: Option<&str>) -> (u16, String) {
+        let body = body.to_string();
+        let origin = if origin { format!("Origin: http://127.0.0.1:{}\r\n", self.1) } else { String::new() };
+        let view = view.map(|t| format!("X-Omoikane-View: {t}\r\n")).unwrap_or_default();
         let r = self.raw(&format!(
-            "POST /api/run HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\nOrigin: http://127.0.0.1:{p}\r\nX-Omoikane-View: {}\r\nAuthorization: Bearer secreto\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            self.view_token(),
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\n{origin}{view}Authorization: Bearer secreto\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len(),
             p = self.1
         ));
@@ -136,12 +146,17 @@ server stderr: {}", std::fs::read_to_string(&self.2).unwrap_or_default());
 }
 
 fn serve(p: &Fixture, folder: &Path) -> Server {
+    serve_with(p, folder, &[])
+}
+
+fn serve_with(p: &Fixture, folder: &Path, env: &[(&str, &str)]) -> Server {
     let port = common::free_port();
     let log = p.dir.join(format!("serve-{port}.log"));
     let child = p
         .command(folder)
         .args(["serve", "--port", &port.to_string()])
         .env("OMOIKANE_HTTP_TOKEN", "secreto")
+        .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(std::fs::File::create(&log).unwrap())
@@ -610,4 +625,185 @@ fn health_proves_the_token_without_sending_it() {
     assert!(!o.status.success(), "it must not take the squatter for itself: {err}");
     assert!(err.contains("OMOIKANE_HTTP_TOKEN"), "{err}");
     assert!(!seen.lock().unwrap().contains("secreto"), "the token went to the squatter");
+}
+
+/// 1.23, verified memories protected. Two clients and a project of nobody, with a verified memory each and a
+/// verified global one that both clients see.
+fn protected(name: &str) -> Fixture {
+    let p = Fixture { dir: common::TempDir::new(name) };
+    for n in ["acme", "globex", "one", "two"] {
+        std::fs::create_dir_all(p.project(n).join(".git")).unwrap();
+    }
+    let home = p.home();
+    for (n, t) in [("acme", "Acme port"), ("globex", "Globex port"), ("one", "One port"), ("two", "Two port")] {
+        p.ok(&p.project(n), &["remember", "-f", "-k", "fact", "-t", t, &format!("The {n} server listens on 80.")]);
+    }
+    p.ok(&home, &["remember", "-k", "preference", "-t", "Short answers", "--global", "Short answers, please."]);
+    for n in ["acme", "globex"] {
+        p.ok(&home, &["space", "add", n]);
+        p.ok(&home, &["space", "assign", n, p.project(n).to_str().unwrap()]);
+    }
+    for t in ["Acme port", "Globex port", "One port", "Two port", "Short answers"] {
+        verify(&p, t);
+    }
+    omoikane::protection::set(&p.db(), true).unwrap();
+    p
+}
+
+/// By the library: `omoi verify` refuses in the shell of the agent that may be running these tests.
+fn verify(p: &Fixture, title: &str) {
+    omoikane::verified::verify(&mut p.db(), &p.id(title), "Ana").unwrap();
+}
+
+fn text_of(p: &Fixture, id: &str) -> String {
+    p.db().query_row("SELECT content FROM memory WHERE id = ?1", [id], |f| f.get(0)).unwrap()
+}
+
+fn sealed(p: &Fixture, id: &str) -> bool {
+    omoikane::memory::get(&p.db(), id).unwrap().verified.is_some()
+}
+
+/// `/tools/` is the agent, whatever it sends; `/api/tool/` the person, and only from the page.
+#[test]
+fn only_the_page_changes_a_protected_memory() {
+    let p = protected("web-persona");
+    let s = serve(&p, &p.home());
+    let (id, view) = (p.id("One port"), s.view_token());
+    let change = serde_json::json!({ "id": id, "content": "It listens on 81.", "reason": "moved" });
+    for (origin, v) in [(false, None), (true, Some(view.as_str()))] {
+        let (status, r) = s.sent("/tools/update", &change, origin, v);
+        assert!(status == 200 && r.contains("\"proposed\": true"), "{status} {r}");
+    }
+    let (_, r) = s.sent("/tools/forget", &serde_json::json!({ "id": id }), true, Some(&view));
+    assert!(r.contains("\"proposed\": true"), "{r}");
+    for path in ["/api/tool/update", "/api/tool/forget", "/api/tool/remember", "/api/proposal"] {
+        for (origin, v) in [(false, None), (true, None), (false, Some(view.as_str())), (true, Some("0000"))] {
+            let (status, r) = s.sent(path, &change, origin, v);
+            assert_eq!(status, 403, "{path} {origin} {v:?}: {r}");
+        }
+    }
+    assert_eq!(text_of(&p, &id), "The one server listens on 80.");
+    assert!(sealed(&p, &id));
+
+    let (status, r) = s.page("/api/tool/search", serde_json::json!({ "query": "port" }));
+    assert_eq!(status, 404, "{r}");
+    let (status, r) = s.page("/api/tool/update", change);
+    assert!(status == 200 && !r.contains("proposed"), "{status} {r}");
+    assert_eq!(text_of(&p, &id), "It listens on 81.");
+    let (status, r) = s.page("/api/tool/remember", serde_json::json!({ "title": "From the page", "content": "Text.", "kind": "fact", "force": true }));
+    assert_eq!(status, 200, "{r}");
+    let two = p.id("Two port");
+    let (status, r) = s.page("/api/tool/forget", serde_json::json!({ "id": two }));
+    assert_eq!(status, 200, "{r}");
+    assert_eq!(p.count("SELECT count(*) FROM memory WHERE id = ?1", &two), 0);
+    // Not even from the page outside what it sees.
+    let acme = serve(&p, &p.project("acme"));
+    let globex = p.id("Globex port");
+    let (status, r) = acme.page("/api/tool/update", serde_json::json!({ "id": globex, "content": "Mine." }));
+    assert_ne!(status, 200, "{r}");
+    assert_eq!(text_of(&p, &globex), "The globex server listens on 80.");
+}
+
+/// Accept, accept and verify, and reject, from the page.
+#[test]
+fn the_page_decides_the_proposals() {
+    let p = protected("web-propuestas");
+    let s = serve(&p, &p.home());
+    let propose = |title: &str, content: &str| -> i64 {
+        let (_, r) = s.post("/tools/update", serde_json::json!({ "id": p.id(title), "content": content, "reason": "moved" }));
+        serde_json::from_str::<serde_json::Value>(&r).unwrap()["proposal"].as_i64().unwrap_or_else(|| panic!("{r}"))
+    };
+    let list = || -> serde_json::Value { serde_json::from_str(&s.get("/api/proposals")).unwrap() };
+    let decide = |title: &str, n: i64, action: &str| s.page("/api/proposal", serde_json::json!({ "id": p.id(title), "n": n, "action": action, "reason": "no, 80" }));
+
+    let one = propose("One port", "81.");
+    let late = propose("One port", "82.");
+    let l = list();
+    assert_eq!((l[0]["n"].as_i64(), l[0]["stale"].as_bool(), l[0]["content"].as_str()), (Some(one), Some(false), Some("81.")), "{l}");
+    assert!(l[0]["diff"].as_str().unwrap().contains("81."), "{l}");
+    assert_eq!(decide("One port", one, "whatever").0, 400);
+    let (status, r) = decide("One port", one, "accept");
+    assert_eq!(status, 200, "{r}");
+    assert_eq!(text_of(&p, &p.id("One port")), "81.");
+    assert!(!sealed(&p, &p.id("One port")), "accepted without verifying");
+    assert_eq!(decide("One port", one, "accept").0, 400, "twice");
+    assert_eq!(list()[0]["stale"], true, "made on the text there was before");
+    assert_eq!(decide("One port", late, "accept").0, 400);
+    assert_eq!(decide("One port", late, "reject").0, 200);
+
+    let n = propose("Two port", "83.");
+    assert_eq!(decide("Two port", n, "verify").0, 200);
+    assert_eq!(text_of(&p, &p.id("Two port")), "83.");
+    assert!(sealed(&p, &p.id("Two port")));
+
+    let n = propose("Two port", "84.");
+    assert_eq!(decide("Two port", n, "reject").0, 200);
+    let (_, r) = s.post("/tools/update", serde_json::json!({ "id": p.id("Two port"), "content": "84.", "reason": "moved" }));
+    assert!(r.contains("\"proposed\": false") && r.contains("no, 80"), "{r}");
+    assert_eq!(list(), serde_json::json!([]));
+}
+
+/// What one client's agent proposed on a memory both see isn't there for the other.
+#[test]
+fn proposals_do_not_cross_spaces_on_the_web() {
+    let p = protected("web-propuestas-espacio");
+    let (acme, globex) = (serve(&p, &p.project("acme")), serve(&p, &p.project("globex")));
+    let id = p.id("Short answers");
+    let (_, r) = acme.post("/tools/update", serde_json::json!({ "id": id, "content": "Long.", "reason": "Acme asked for it" }));
+    let n = serde_json::from_str::<serde_json::Value>(&r).unwrap()["proposal"].as_i64().unwrap_or_else(|| panic!("{r}"));
+    assert!(acme.get("/api/proposals").contains("Acme asked for it"));
+    assert_eq!(globex.get("/api/proposals"), "[]");
+    for action in ["accept", "verify", "reject"] {
+        let (status, r) = globex.page("/api/proposal", serde_json::json!({ "id": id, "n": n, "action": action }));
+        assert!(status == 400 && !r.contains("Acme"), "{status} {r}");
+    }
+    assert_eq!(text_of(&p, &id), "Short answers, please.");
+    let home = serve(&p, &p.home());
+    assert!(home.get("/api/proposals").contains("Acme asked for it"), "from the home folder, all of them");
+    let (status, r) = home.page("/api/proposal", serde_json::json!({ "id": id, "n": n, "action": "reject" }));
+    assert_eq!(status, 200, "{r}");
+}
+
+/// The four routes that never asked for the page's token do so only with the protection on.
+#[test]
+fn the_old_routes_ask_for_the_token_only_when_protected() {
+    let p = protected("web-rutas");
+    let s = serve(&p, &p.home());
+    let one = p.id("One port");
+    let calls = || {
+        [
+            ("/api/redact", serde_json::json!({ "id": one })),
+            ("/api/split", serde_json::json!({ "id": one, "parts": [{ "title": "One port", "content": "80." }, { "title": "Rest", "content": "More." }] })),
+            ("/api/restore", serde_json::json!({ "id": "ZZZZ" })),
+            ("/api/contradiction", serde_json::json!({ "a": one, "b": one, "keep": "both" })),
+        ]
+    };
+    let before = text_of(&p, &one);
+    for (path, body) in calls() {
+        assert_eq!(s.post(path, body).0, 403, "{path}");
+    }
+    assert_eq!(text_of(&p, &one), before);
+    for (path, body) in calls() {
+        let (status, r) = s.page(path, body);
+        assert_ne!(status, 403, "{path}: {r}");
+    }
+    assert_eq!(text_of(&p, &one), "80.", "the split went through from the page");
+    omoikane::protection::set(&p.db(), false).unwrap();
+    for (path, body) in calls() {
+        let (status, r) = s.post(path, body);
+        assert_ne!(status, 403, "{path}: {r}");
+    }
+}
+
+/// «Run» is the person even if the server was started from an agent's shell.
+#[test]
+fn run_is_the_person_from_an_agents_shell() {
+    let p = protected("web-run");
+    // The same command in that shell is refused: it would move the verified one.
+    let o = p.command(&p.home()).args(["projects", "merge", "one", "two", "--force"]).env("CLAUDECODE", "1").stdin(Stdio::null()).output().unwrap();
+    assert!(!o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let s = serve_with(&p, &p.home(), &[("CLAUDECODE", "1")]);
+    let (status, r) = s.run("omoi projects merge one two --force");
+    assert_eq!(status, 200, "{r}");
+    assert_eq!(p.count("SELECT count(*) FROM memory m JOIN project p ON p.id = m.project_id WHERE p.name = ?1", "two"), 2);
 }

@@ -294,6 +294,9 @@ button.chip:hover { border-color: var(--accent); }
 .pair .md { max-height: 320px; overflow-y: auto; font-size: 13px; }
 .pair .lb.on-hold-lb { color: var(--delink); }
 .pair .choose { align-self: flex-start; margin-top: 4px; }
+.warn .acts[hidden] { display: none; }
+.warn .reject-box .contra-reason { flex: 1 1 240px; width: auto; }
+.prop .diff { max-height: 360px; overflow: auto; }
 .warn .contra-reason { width: 100%; box-sizing: border-box; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: 13px var(--sans); }
 .warn textarea.merge-text { width: 100%; min-height: 220px; resize: vertical; background: var(--bg); color: var(--ink); border: 1px solid var(--line2); border-radius: 9px; padding: 8px 10px; font-size: 13px; line-height: 1.45; }
 .open-decisions { margin-bottom: 22px; }
@@ -419,6 +422,12 @@ const T = ES ? {
   created: 'Creada', changed: 'Cambiada', recalled: 'Recordada', times: n => `${n} ${n === 1 ? 'vez' : 'veces'}`, source: 'Origen', author: 'Autor', paths: 'Rutas', id: 'Id',
   verified: 'Verificada', byWhom: (b, f) => `por ${b} · ${f}`, notVerified: 'No: la escribió un agente', writtenIn: 'Escrita en', basedOn: 'Se basa en', evidenceKinds: { 'user-said': 'Lo dijo el usuario', 'code-read': 'Leído en el código', tested: 'Probado', doc: 'Documentación', inferred: 'Lo dedujo un agente' }, inferred: 'Solo la dedujo un agente: nadie lo dijo ni lo probó', makeSkill: 'Hacer skill', makeSkillT: 'La escribe como skill en .agents/skills y .claude/skills del repositorio de su proyecto; luego súbela con un commit', skillMade: r => `Skill: ${r}`, verify: 'Verificar', unverify: 'Quitar verificación',
   linkMissing: id => `No hay ninguna memoria ${id} a la vista: puede que se olvidara (mira la Papelera, arriba), que sea de otro espacio que el de la carpeta en la que arrancó omoi serve, o que el id esté mal copiado.`, linkAmbiguous: id => `Hay varias memorias que empiezan por ${id}: el enlace necesita más caracteres del id.`,
+  prop: {
+    title: 'Propuestas de los agentes', sub: 'Un agente quiere cambiar u olvidar una memoria que verificaste, y está protegida: no cambia nada hasta que decidas.',
+    why: 'Motivo:', forget: 'Propone olvidarla. Iría a la papelera.', stale: 'Caducada: la memoria cambió, o se movió, después de esta propuesta. Solo se puede rechazar.',
+    accept: 'Aceptar', verify: 'Aceptar y verificar', reject: 'Rechazar', whyNot: 'Por qué no (opcional, se le dice al agente)',
+    accepted: 'Aceptada. La memoria ya no está verificada, así que tampoco protegida.', verified: 'Aceptada y verificada.', forgotten: 'Olvidada: está en la papelera.', rejected: 'Rechazada: la memoria se queda como estaba.'
+  },
   verifyT: 'Respondes de que este texto es correcto. Si alguien lo cambia, deja de estar verificada.',
   edit: 'Editar', editT: 'Cambiar el título y el texto', titleL: 'Título', write: 'Escribir', preview: 'Vista previa', save: 'Guardar', saving: 'Guardando…',
   discardSure: '¿Descartar los cambios?', discard: 'Descartar', keepEditing: 'Seguir editando', changedMeanwhile: 'Esta memoria ha cambiado mientras la editabas.', saveAnyway: 'Guardar igualmente',
@@ -488,6 +497,12 @@ const T = ES ? {
   created: 'Created', changed: 'Changed', recalled: 'Recalled', times: n => `${n} time${n === 1 ? '' : 's'}`, source: 'Source', author: 'Author', paths: 'Paths', id: 'Id',
   verified: 'Verified', byWhom: (b, f) => `by ${b} · ${f}`, notVerified: 'No: written by an agent', writtenIn: 'Written in', basedOn: 'Based on', evidenceKinds: { 'user-said': 'The user said it', 'code-read': 'Read in the code', tested: 'Tested', doc: 'Documentation', inferred: 'An agent worked it out' }, inferred: 'Only an agent worked it out: nobody said or tested it', makeSkill: 'Make skill', makeSkillT: "Writes it as a skill in .agents/skills and .claude/skills of its project's repository; then commit it", skillMade: r => `Skill: ${r}`, verify: 'Verify', unverify: 'Remove verification',
   linkMissing: id => `There is no memory ${id} in view: it may have been forgotten (see Trash, at the top), belong to another space than the folder omoi serve started in, or the id may be mistyped.`, linkAmbiguous: id => `Several memories start with ${id}: the link needs more characters of the id.`,
+  prop: {
+    title: 'Proposals from agents', sub: 'An agent wants to change or forget a memory you verified, and it is protected: nothing changes until you decide.',
+    why: 'Why:', forget: 'It proposes to forget it. It would go to the trash.', stale: 'Out of date: the memory changed, or was moved, after this proposal. It can only be rejected.',
+    accept: 'Accept', verify: 'Accept and verify', reject: 'Reject', whyNot: 'Why not (optional, the agent is told)',
+    accepted: 'Accepted. The memory is not verified now, so it is not protected either.', verified: 'Accepted and verified.', forgotten: 'Forgotten: it is in the trash.', rejected: 'Rejected: the memory stays as it was.'
+  },
   verifyT: 'You vouch that this text is right. If anyone changes it, it is no longer verified.',
   edit: 'Edit', editT: 'Change the title and the text', titleL: 'Title', write: 'Write', preview: 'Preview', save: 'Save', saving: 'Saving…',
   discardSure: 'Discard the changes?', discard: 'Discard', keepEditing: 'Keep editing', changedMeanwhile: 'This memory changed while you were editing it.', saveAnyway: 'Save anyway',
@@ -599,7 +614,6 @@ function wireRunButtons(v) {
     if (!b.dataset.confirm) { b.dataset.confirm = '1'; b.textContent = T.runSure; return; }
     b.disabled = true;
     action(async () => {
-      const viewToken = document.querySelector('meta[name="omoikane-view"]')?.content || '';
       const r = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Omoikane-View': viewToken, ...authHeaders }, body: JSON.stringify({ command: b.dataset.run }) });
       if (!r.ok) throw new Error(await r.text());
       toast(T.ran);
@@ -619,7 +633,7 @@ function shortWhen(s) {
 
 // View state.
 let onHold = new Set();
-let memories = [], found = null, query = '', warnings = [], reviewOpen = {}, reviewMerge = {}, reviewSplit = {}, candidates = [], trash = [];
+let memories = [], found = null, query = '', warnings = [], proposals = [], reviewOpen = {}, reviewMerge = {}, reviewSplit = {}, candidates = [], trash = [];
 // From /api/projects: the projects (with their space and whether their folder is gone) and the spaces.
 let projectEntries = [], spaces = [], spaceConflicts = [], paused = [], duplicates = [];
 // From /api/overview: the manager view, already filtered by the server (only what is seen from where it
@@ -634,8 +648,11 @@ function toast(text, ms = 2200) {
   clearTimeout(toast.t); toast.t = setTimeout(() => a.hidden = true, ms);
 }
 
-async function tool(name, args) {
-  const r = await fetch('/tools/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders }, body: JSON.stringify(args) });
+// The token `omoi serve` puts in this page when serving it, which a POST that hasn't loaded it doesn't have:
+// it is what tells the server that a person pressed the button.
+const viewToken = document.querySelector('meta[name="omoikane-view"]')?.content || '';
+async function tool(name, args, route = '/tools/') {
+  const r = await fetch(route + name, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders, ...(route === '/tools/' ? {} : { 'X-Omoikane-View': viewToken }) }, body: JSON.stringify(args) });
   const t = await r.text();
   let v; try { v = JSON.parse(t); } catch (e) { v = t; }
   if (!r.ok) throw new Error(typeof v === 'string' ? v : (v.error || t));
@@ -644,6 +661,9 @@ async function tool(name, args) {
     throw new Error(T.leaks(v.trade_leaks.map(f => `${f.type}: ${f.text}`).join(', ')));
   return v;
 }
+// What the person changes from this page. `tool` is what agents use, and with the verified memories
+// protected (`omoi verify --protect on`) there a change is only proposed.
+const personTool = (name, args) => tool(name, args, '/api/tool/');
 
 /* ---------- Markdown: everything is escaped and then formatted; links only http(s). ---------- */
 function inlineMd(s) {
@@ -778,6 +798,8 @@ async function load() {
     warnings = rv.ok ? await rv.json() : [];
     const rc = await fetch('/api/candidates', { headers: authHeaders });
     candidates = rc.ok ? await rc.json() : [];
+    const rq = await fetch('/api/proposals', { headers: authHeaders });
+    proposals = rq.ok ? await rq.json() : [];
     const rt = await fetch('/api/trash', { headers: authHeaders });
     trash = rt.ok ? await rt.json() : [];
     const rp = await fetch('/api/projects', { headers: authHeaders });
@@ -785,14 +807,14 @@ async function load() {
     projectEntries = projData.projects || []; spaces = projData.spaces || []; spaceConflicts = projData.space_conflicts || []; paused = projData.paused || []; duplicates = projData.duplicates || [];
     renderScope(projData.scope);
     await loadOverview();
-  } catch (e) { warnings = []; candidates = []; trash = []; projectEntries = []; spaces = []; spaceConflicts = []; paused = []; duplicates = []; overview = null; }
+  } catch (e) { warnings = []; proposals = []; candidates = []; trash = []; projectEntries = []; spaces = []; spaceConflicts = []; paused = []; duplicates = []; overview = null; }
   if (filters.space !== '*' && filters.space !== '' && !spaces.some(s => s.key === filters.space)) filters.space = '*';
   // Contradictions go in their own section (1.14): the contradicted one of each, on hold.
   const contradictions = warnings.filter(a => a.kind === 'contradicts');
   onHold = new Set(contradictions.map(a => a.other_id));
   const cc = $('nav-contra').querySelector('.count');
   cc.textContent = contradictions.length; cc.hidden = !contradictions.length;
-  const c = $('nav-review').querySelector('.count'), n = warnings.length - contradictions.length + candidates.length + projectEntries.filter(x => x.gone).length + spaceConflicts.length + paused.length + duplicates.length;
+  const c = $('nav-review').querySelector('.count'), n = warnings.length - contradictions.length + proposals.length + candidates.length + projectEntries.filter(x => x.gone).length + spaceConflicts.length + paused.length + duplicates.length;
   c.textContent = n; c.hidden = !n;
   const cp = $('nav-trash').querySelector('.count');
   cp.textContent = trash.length; cp.hidden = !trash.length;
@@ -1115,7 +1137,7 @@ function wireEdit(el, m, redraw) {
     if (d.until !== vu(now)) args.valid_until = d.until;
     q('esave').disabled = true; q('esave').textContent = T.saving;
     try {
-      await tool('update', args);
+      await personTool('update', args);
       editing.delete(m.id); editPreview.delete(m.id); dropDraft(m.id);
       toast(T.done); await load();
     } catch (e) { toast(T.error + ': ' + e.message, 6000); q('esave').disabled = false; q('esave').textContent = T.save; }
@@ -1197,17 +1219,14 @@ async function wireDetail(el, m, open = goTo, redraw = render) {
     if (t && !t.hidden && !el.contains(document.activeElement)) t.focus({ preventScroll: true });
   }
   for (const b of el.querySelectorAll('[data-tag]')) b.onclick = () => { filters.tag = b.dataset.tag; filters.project = '*'; page = 1; location.hash = '#/'; render(); };
-  q('pin').onclick = () => action(() => tool('update', { id: m.id, pinned: !m.pinned }));
+  q('pin').onclick = () => action(() => personTool('update', { id: m.id, pinned: !m.pinned }));
   // Verifying isn't an agent tool: it goes through its own route (see `verified`).
   q('verify').onclick = () => action(async () => {
-    // With the token `omoi serve` puts in this page when serving it: a POST that hasn't loaded it doesn't have it.
-    const viewToken = document.querySelector('meta[name="omoikane-view"]')?.content || '';
     const r = await fetch('/api/verify', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Omoikane-View': viewToken, ...authHeaders }, body: JSON.stringify({ id: m.id, unverify: !!m.verified }) });
     if (!r.ok) throw new Error(await r.text());
   });
   if (q('skill')) q('skill').onclick = async () => {
     try {
-      const viewToken = document.querySelector('meta[name="omoikane-view"]')?.content || '';
       const r = await fetch('/api/skill', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Omoikane-View': viewToken, ...authHeaders }, body: JSON.stringify({ id: m.id }) });
       if (!r.ok) throw new Error(await r.text());
       const made = await r.json();
@@ -1219,12 +1238,12 @@ async function wireDetail(el, m, open = goTo, redraw = render) {
     if (!p) return;
     if (p === '@other') { p = prompt(T.folderPrompt); if (!p) return; }
     const args = isSpace(p) ? { space: p.slice(SPACE_PREFIX.length) } : { project: p === '@global' ? '' : p };
-    action(() => tool('update', { id: m.id, ...args, reason: 'moved from the web view' }));
+    action(() => personTool('update', { id: m.id, ...args, reason: 'moved from the web view' }));
   };
   q('forget').onclick = () => {
     q('forget-box').innerHTML = `${esc(T.forgetSure)} <button class="btn pri" data-a="yes">${T.yesForget}</button> <button class="btn" data-a="no">${T.cancel}</button>`;
     q('no').onclick = () => render();
-    q('yes').onclick = () => action(async () => { await tool('forget', { id: m.id }); openKey = null; panelMemory = null; });
+    q('yes').onclick = () => action(async () => { await personTool('forget', { id: m.id }); openKey = null; panelMemory = null; });
   };
   if (!m.versions) return;
   if (q('hist')) q('hist').onclick = () => { historyOpen[m.id] = !historyOpen[m.id]; render(); };
@@ -1247,6 +1266,22 @@ function renderReview() {
   const groups = {};
   for (const a of warnings) if (a.kind !== 'contradicts') (groups[a.kind] = groups[a.kind] || []).push(a);
   const order = ['secret', 'history_secret', 'review_date', 'superseded', 'outdated', 'trade_duplicate', 'broken_link', 'stale_status', 'code_drift', 'due', 'broken_path', 'unused', 'too_long'];
+  // What agents proposed on memories the person verified (`proposals`): against the text there is now.
+  const proposalHTML = p => {
+    const now = memories.find(x => x.id === p.id) || { title: p.memory_title, content: '' }, forget = p.op === 'forget';
+    return `<div class="warn prop" data-n="${p.n}">
+      <div class="hdr"><a class="t" href="#/memoria/${esc(p.id)}">${esc(p.memory_title)}</a>${now.id ? scopePill(scopeOf(now)) : ''}<span class="what">${esc(shortWhen(p.at))}${p.source ? ' · ' + esc(p.source) : ''}</span></div>
+      ${p.reason ? `<div class="note">${esc(T.prop.why)} ${esc(p.reason)}</div>` : ''}
+      ${forget ? `<div>${esc(T.prop.forget)}</div>` : `${now.id && now.kind !== p.kind ? `<div class="note">${esc(T.kind)}: ${esc(now.kind)} → ${esc(p.kind)}</div>` : ''}${diffHTML(now, p)}`}
+      ${p.stale ? `<div class="note">${esc(T.prop.stale)}</div>` : ''}
+      <div class="acts">${p.stale ? '' : `<button class="btn pri" data-r="accept">${esc(T.prop.accept)}</button>${forget ? '' : `<button class="btn" data-r="verify" title="${esc(T.verifyT)}">${esc(T.prop.verify)}</button>`}`}<button class="btn" data-r="reject">${esc(T.prop.reject)}</button></div>
+      <div class="reject-box acts" hidden><input class="contra-reason" maxlength="500" aria-label="${esc(T.prop.whyNot)}" placeholder="${esc(T.prop.whyNot)}"><button class="btn pri" data-r="yes">${esc(T.prop.reject)}</button><button class="btn" data-r="no">${esc(T.cancel)}</button></div>
+    </div>`;
+  };
+  const proposalsHTML = !proposals.length ? '' : `
+    <div class="group"><h2>${esc(T.prop.title)}</h2><span class="n">${proposals.length}</span></div>
+    <p class="empty" style="padding:0 0 10px">${esc(T.prop.sub)}</p>
+    ${proposals.map(proposalHTML).join('')}`;
   const sessionsHTML = !candidates.length ? '' : `
     <div class="group"><h2>${esc(T.sessions)}</h2><span class="n">${candidates.length}</span></div>
     <p class="empty" style="padding:0 0 10px">${esc(T.sessionsSub)}</p>
@@ -1303,7 +1338,7 @@ function renderReview() {
       <div class="cmd"><span class="note">${esc(x.other ? T.dupYes : T.dupSee)}</span><code>${esc(x.command)}</code>${runButton(x.command)}<button class="btn" data-copy="${esc(x.command)}">${esc(T.copy)}</button></div>
       <div class="cmd"><span class="note">${esc(x.other ? T.dupNo : T.dupReal)}</span><code>${esc(x.dismiss)}</code>${runButton(x.dismiss)}<button class="btn" data-copy="${esc(x.dismiss)}">${esc(T.copy)}</button></div>
     </div>`).join('')}`;
-  const body = !warnings.some(a => a.kind !== 'contradicts') && !candidates.length && !gone.length && !spaceConflicts.length && !paused.length && !duplicates.length ? `<p class="empty">${esc(T.nothingToReview)}</p>` : sessionsHTML + pausedHTML + outside + dups + goneHTML + order.filter(k => groups[k]).map(k => `
+  const body = !warnings.some(a => a.kind !== 'contradicts') && !proposals.length && !candidates.length && !gone.length && !spaceConflicts.length && !paused.length && !duplicates.length ? `<p class="empty">${esc(T.nothingToReview)}</p>` : proposalsHTML + sessionsHTML + pausedHTML + outside + dups + goneHTML + order.filter(k => groups[k]).map(k => `
     <div class="group"><h2>${esc(T.warningKinds[k][0])}</h2><span class="n">${groups[k].length}</span></div>
     <p class="empty" style="padding:0 0 10px">${esc(T.warningKinds[k][1])}</p>
     ${groups[k].map(warningHTML).join('')}`).join('');
@@ -1312,6 +1347,23 @@ function renderReview() {
     ${body}
   </div>`;
   const v = $('view');
+  for (const el of v.querySelectorAll('.warn.prop')) {
+    const p = proposals.find(x => String(x.n) === el.dataset.n), q = n => el.querySelector(`[data-r="${n}"]`), box = el.querySelector('.reject-box'), why = box.querySelector('input');
+    const decide = (act, done) => async () => {
+      try {
+        const r = await fetch('/api/proposal', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Omoikane-View': viewToken, ...authHeaders }, body: JSON.stringify({ id: p.id, n: p.n, action: act, reason: why.value.trim() }) });
+        if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).error || t; } catch (e) { /* not JSON */ } throw new Error(m); }
+        toast(done, 6000);
+      } catch (e) { toast(T.error + ': ' + e.message, 6000); }
+      await load();
+    };
+    if (q('accept')) q('accept').onclick = decide('accept', p.op === 'forget' ? T.prop.forgotten : T.prop.accepted);
+    if (q('verify')) q('verify').onclick = decide('verify', T.prop.verified);
+    q('reject').onclick = () => { q('reject').parentElement.hidden = true; box.hidden = false; why.focus(); };
+    q('no').onclick = () => { box.hidden = true; q('reject').parentElement.hidden = false; q('reject').focus(); };
+    q('yes').onclick = decide('reject', T.prop.rejected);
+    why.onkeydown = e => { if (e.key === 'Enter') q('yes').onclick(); };
+  }
   for (const el of v.querySelectorAll('.warn.cand')) {
     const c = candidates.find(x => String(x.id) === el.dataset.c);
     const dismiss = async () => {
@@ -1332,7 +1384,7 @@ function renderReview() {
         args = { title: answer.slice(0, 90), content: c.text, kind: c.kind === 'milestone' || c.kind === 'subagent' ? 'fact' : c.kind, force: true };
       }
       if (c.project) args.project = c.project; else args.global = true;
-      await tool('remember', args);
+      await personTool('remember', args);
       await dismiss();
     });
   }
@@ -1340,7 +1392,7 @@ function renderReview() {
   for (const b of v.querySelectorAll('[data-copy]')) b.onclick = async () => {
     try { await navigator.clipboard.writeText(b.dataset.copy); toast(T.copied); } catch (e) { toast(b.dataset.copy); }
   };
-  for (const el of v.querySelectorAll('.warn:not(.cand):not(.trash):not(.gone)')) {
+  for (const el of v.querySelectorAll('.warn:not(.cand):not(.trash):not(.gone):not(.prop)')) {
     const a = warnings.find(x => warningKey(x) === el.dataset.k);
     const q = n => el.querySelector(`[data-r="${n}"]`);
     q('open').onclick = () => { reviewOpen[el.dataset.k] = !reviewOpen[el.dataset.k]; render(); };
@@ -1358,7 +1410,7 @@ function renderReview() {
           throw new Error(T.pairChanged);
         }
       }
-      await tool('update', { id: el.dataset.newer, content, absorb: [el.dataset.older], reason: T.mergeReason });
+      await personTool('update', { id: el.dataset.newer, content, absorb: [el.dataset.older], reason: T.mergeReason });
       delete reviewMerge[el.dataset.k];
     });
     q('fine').onclick = () => action(async () => {
@@ -1376,7 +1428,7 @@ function renderReview() {
     }
     if (q('confirm-split')) q('confirm-split').onclick = () => action(async () => {
       const parts = reviewSplit[el.dataset.k].filter(t => t.content.trim());
-      const r = await fetch('/api/split', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders }, body: JSON.stringify({ id: a.memory_id, parts, reason: T.splitReason }) });
+      const r = await fetch('/api/split', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Omoikane-View': viewToken, ...authHeaders }, body: JSON.stringify({ id: a.memory_id, parts, reason: T.splitReason }) });
       if (!r.ok) throw new Error(await r.text());
       delete reviewSplit[el.dataset.k];
       toast(T.splitDone(parts.length));
@@ -1386,16 +1438,16 @@ function renderReview() {
       const current = await tool('get', { id: a.memory_id });
       let content = current.content;
       for (const l of brokenLinks(a, current)) content = content.split(`[[${l}]]`).join(l);
-      await tool('update', { id: a.memory_id, content, reason: T.removeLinkReason });
+      await personTool('update', { id: a.memory_id, content, reason: T.removeLinkReason });
     });
     if (q('redact')) q('redact').onclick = () => action(async () => {
-      const r = await fetch('/api/redact', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders }, body: JSON.stringify({ id: a.memory_id }) });
+      const r = await fetch('/api/redact', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Omoikane-View': viewToken, ...authHeaders }, body: JSON.stringify({ id: a.memory_id }) });
       if (!r.ok) throw new Error(await r.text());
     });
     if (q('forget')) q('forget').onclick = () => {
       q('forget-box').innerHTML = `${esc(T.forgetSure)} <button class="btn pri" data-r="yes">${T.yesForget}</button> <button class="btn" data-r="no">${T.cancel}</button>`;
       q('no').onclick = () => render();
-      q('yes').onclick = () => action(() => tool('forget', { id: a.memory_id }));
+      q('yes').onclick = () => action(() => personTool('forget', { id: a.memory_id }));
     };
   }
 }
@@ -1523,7 +1575,7 @@ function renderContradictions() {
     reasonInput.oninput = e => { contradictionReasons[el.dataset.k] = e.target.value; };
     const decide = keep => async () => {
       try {
-        const r = await fetch('/api/contradiction', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders }, body: JSON.stringify({ a: a.memory_id, b: a.other_id, keep, reason: reasonInput.value.trim() }) });
+        const r = await fetch('/api/contradiction', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Omoikane-View': viewToken, ...authHeaders }, body: JSON.stringify({ a: a.memory_id, b: a.other_id, keep, reason: reasonInput.value.trim() }) });
         if (!r.ok) throw new Error(await r.text());
         delete contradictionReasons[el.dataset.k];
         toast(keep === 'both' ? T.contra.bothDone : T.contra.oneDone, 6000);
@@ -1550,7 +1602,7 @@ function renderTrash() {
   </div>`;
   for (const el of $('view').querySelectorAll('.warn.trash')) {
     el.querySelector('[data-r="restore"]').onclick = () => action(async () => {
-      const r = await fetch('/api/restore', { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders }, body: JSON.stringify({ id: el.dataset.t }) });
+      const r = await fetch('/api/restore', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Omoikane-View': viewToken, ...authHeaders }, body: JSON.stringify({ id: el.dataset.t }) });
       if (!r.ok) throw new Error(await r.text());
     });
   }
@@ -1756,7 +1808,7 @@ function wireOpenDecisions() {
       try {
         await action(async () => {
           const current = await tool('get', { id });
-          await tool('update', {
+          await personTool('update', {
             id,
             append: `${T.decided} (${new Date().toISOString().slice(0, 10)}): ${answer}`,
             tags: [...(current.tags || []).filter(t => t !== OPEN_TAG && t !== BLOCKING_TAG && t !== 'resolved'), 'resolved'],

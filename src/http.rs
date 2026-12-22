@@ -31,6 +31,11 @@
 //!   space (`memory::split`)
 //! - `POST /api/redact` with `{id}` → the memory without whatever looks like a secret (`memory::redact`), with
 //!   the reason «redacted» in its history
+//! - `GET /api/proposals` → what agents proposed on verified memories (`proposals`), with its diff and whether it
+//!   is out of date; and `POST /api/proposal` with `{id, n, action, reason}`, `action` being `accept`, `verify`
+//!   (accept and verify) or `reject`: a person's decision, so it asks for the same as «Verify»
+//! - `POST /api/tool/<update|forget|remember>` → the same tools, used by the person in the view: they do change
+//!   protected memories (`protection`), so they ask for the same as «Verify»
 //! - `GET /health` → `{"ok": true, "version": …}`, without the bearer token; with `?challenge=…` and
 //!   `OMOIKANE_HTTP_TOKEN`, also `proof` (`health_proof`), so `serve --open` knows the server on its port is its own
 //! - `GET /tools` → names, descriptions and schemas of the tools
@@ -44,7 +49,8 @@
 //! request (except the page, which carries no data, and `/health`) must carry `Authorization: Bearer <token>`.
 //! `POST /api/verify` and `POST /api/skill` (the view's «Verify» and «Make skill» buttons) also ask for the view token, a new one on
 //! each `omoi serve` that only lives inside the page (`X-Omoikane-View`): it stops a `curl` with a
-//! made-up `Origin`, not an agent with a shell set on loading the page to extract it.
+//! made-up `Origin`, not an agent with a shell set on loading the page to extract it. With the protection of
+//! verified memories on, `/api/split`, `/api/redact`, `/api/contradiction` and `/api/restore` ask for it too.
 //! A request without `Host`, or that the browser marks `Sec-Fetch-Site: cross-site`, is refused, and
 //! every response forbids framing (`harden`).
 //!
@@ -565,12 +571,24 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
             // Where it looks from: computed on every request, because a project can change
             // space while the server is running.
             let db_path = db.clone();
+            // From this view's page: `Origin` (from here: other websites were already cut off above) and the
+            // token that lives inside the page (`new_view_token`); a `curl` with a made-up `Origin` is not enough.
+            let from_view = header("Origin").is_some() && header(VIEW_HEADER).is_some_and(|t| same_secret(&t, &view_token));
             let mut base = db::open(&db)?;
             let server = Viewpoint::new(&base, dir.clone(), server_project.clone())?;
             let m = match look_from(&base, &server, param("dir"))? {
                 Ok(m) => m,
                 Err(r) => return Ok(r),
             };
+            // A person's decisions that never asked for the page's token: they do once it is what tells the person
+            // from an agent. Not before, so as not to break the scripts of whoever doesn't use the protection.
+            if method == Method::Post
+                && !from_view
+                && matches!(path, "/api/split" | "/api/redact" | "/api/contradiction" | "/api/restore")
+                && crate::protection::is_on(&base)?
+            {
+                return Ok(error(403, "verified memories are protected (`omoi verify --protect`): this is for a person, from the button in the web view or `omoi` in a terminal"));
+            }
             match (method, path) {
                 // The page asks for this first, before showing anything: what fixes itself.
                 (Method::Post, "/api/cleanup") => {
@@ -778,12 +796,8 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
                         Err(e) => Ok(error(400, &format!("{e:#}"))),
                     }
                 }
-                // The view's «Verify» button: a person's mark (`verified`). It is not a
-                // tool (`/tools/`, what agents use over HTTP), and it asks for what this view's page
-                // sends: `Origin` (from here: other websites were already cut off above) and the token that
-                // lives inside the page (`new_view_token`); a `curl` with a made-up `Origin` is not enough.
                 (Method::Post, "/api/run") => {
-                    if header("Origin").is_none() || !header(VIEW_HEADER).is_some_and(|t| same_secret(&t, &view_token)) {
+                    if !from_view {
                         return Ok(error(403, "this runs from the button in the web view only"));
                     }
                     let v = json_body(&mut request)?;
@@ -795,12 +809,17 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
                         Ok(a) => a,
                         Err(e) => return Ok(error(403, &e)),
                     };
-                    let output = std::process::Command::new(std::env::current_exe()?)
+                    let mut command = std::process::Command::new(std::env::current_exe()?);
+                    command
                         .arg("--db")
                         .arg(&db_path)
                         .args(&args)
-                        .stdin(std::process::Stdio::null())
-                        .output()?;
+                        .stdin(std::process::Stdio::null());
+                    // Whoever pressed the button is the person, even if the server was started from an agent's shell.
+                    for v in crate::verified::AGENT_ENV_VARS {
+                        command.env_remove(v);
+                    }
+                    let output = command.output()?;
                     let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
                     let (out, err) = (text(&output.stdout), text(&output.stderr));
                     if !output.status.success() {
@@ -818,7 +837,7 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
                 // The view's «Make skill» button (`skill`): it writes files into the repository of the
                 // memory's project, so it asks for the same as «Verify»: this view's page.
                 (Method::Post, "/api/skill") => {
-                    if header("Origin").is_none() || !header(VIEW_HEADER).is_some_and(|t| same_secret(&t, &view_token)) {
+                    if !from_view {
                         return Ok(error(403, "this runs from the button in the web view only (agents: the `skill` tool)"));
                     }
                     let v = json_body(&mut request)?;
@@ -838,8 +857,10 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
                         Err(e) => Ok(error(400, &format!("{e:#}"))),
                     }
                 }
+                // The view's «Verify» button: a person's mark (`verified`). It is not a tool (`/tools/`, what
+                // agents use over HTTP).
                 (Method::Post, "/api/verify") => {
-                    if header("Origin").is_none() || !header(VIEW_HEADER).is_some_and(|t| same_secret(&t, &view_token)) {
+                    if !from_view {
                         return Ok(error(403, "verifying is for a person: use the button in the web view, or `omoi verify` in a terminal"));
                     }
                     let v = json_body(&mut request)?;
@@ -866,6 +887,37 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
                     };
                     crate::sync::schedule(&db_path);
                     Ok(json(200, serde_json::to_string(&r)?))
+                }
+                (Method::Get, "/api/proposals") => Ok(json(200, serde_json::to_string(&crate::proposals::waiting(&base, &m.view, None)?)?)),
+                (Method::Post, "/api/proposal") => {
+                    if !from_view {
+                        return Ok(error(403, "accepting or rejecting a proposal is for a person: use the buttons in the web view, or `omoi proposals` in a terminal"));
+                    }
+                    let v = json_body(&mut request)?;
+                    let (id, n) = (v["id"].as_str().unwrap_or_default(), v["n"].as_i64().unwrap_or_default());
+                    let action = v["action"].as_str().unwrap_or_default();
+                    let before = crate::review::before(&base)?;
+                    let done = match action {
+                        "accept" | "verify" => {
+                            let by = match memory::get(&base, id) {
+                                Ok(current) if action == "verify" => Some(crate::verified::default_verifier(&base, &current)?),
+                                _ => None,
+                            };
+                            memory::accept_proposal(&mut base, &m.view, id, n, by.as_deref(), None).map(|r| {
+                                let _ = crate::review::refresh_for(&base, &before, std::slice::from_ref(&r.memory.id));
+                                serde_json::json!({ "accepted": n, "op": r.op, "memory": r.memory })
+                            })
+                        }
+                        "reject" => crate::proposals::reject(&mut base, &m.view, id, n, v["reason"].as_str().unwrap_or_default()).map(|()| serde_json::json!({ "rejected": n })),
+                        _ => return Ok(error(400, "action must be accept, verify or reject")),
+                    };
+                    match done {
+                        Ok(r) => {
+                            crate::sync::schedule(&db_path);
+                            Ok(json(200, r.to_string()))
+                        }
+                        Err(e) => Ok(error(400, &format!("{e:#}"))),
+                    }
                 }
                 (Method::Get, "/api/candidates") => {
                     // What was set aside carries its session's folder: only those of visible projects.
@@ -942,6 +994,22 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
                     let out = mcp::run_tool_full(db_path, m.dir, Some("search"), &args.to_string(), "http", Actor::Agent)?;
                     Ok(with_counts(json(if out.is_error { 400 } else { 200 }, out.text), out.counts))
                 }
+                // The same tools, from the person in the view: only the ones its buttons use.
+                (Method::Post, r) if r.starts_with("/api/tool/") => {
+                    if !from_view {
+                        return Ok(error(403, "this is for the web view (agents and scripts: POST /tools/<name>)"));
+                    }
+                    let name = &r["/api/tool/".len()..];
+                    if !matches!(name, "update" | "forget" | "remember") {
+                        return Ok(error(404, "only update, forget and remember: the rest goes to POST /tools/<name>"));
+                    }
+                    drop(base);
+                    let body = read_body(&mut request)?;
+                    match mcp::run_tool_full(db_path, m.dir, Some(name), &body, "http", Actor::Person) {
+                        Ok(out) => Ok(json(if out.is_error { 400 } else { 200 }, out.text)),
+                        Err(e) => Ok(error(400, &format!("{e:#}"))),
+                    }
+                }
                 (Method::Post, r) if r.starts_with("/tools/") => {
                     drop(base);
                     let name = &r["/tools/".len()..];
@@ -951,7 +1019,7 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
                         Err(e) => Ok(error(400, &format!("{e:#}"))),
                     }
                 }
-                _ => Ok(error(404, "not found: GET /, GET /api/memories, GET /api/projects, GET /api/overview, GET /api/review, POST /api/review/dismiss, POST /api/contradiction, GET /api/trash, POST /api/restore, POST /api/redact, POST /api/skill, POST /api/verify, GET /api/candidates, POST /api/candidates/dismiss, GET /api/sync, GET /health, GET /tools, GET /search?q=, POST /tools/<name>")),
+                _ => Ok(error(404, "not found: GET /, GET /api/memories, GET /api/projects, GET /api/overview, GET /api/review, POST /api/review/dismiss, POST /api/contradiction, GET /api/trash, POST /api/restore, POST /api/redact, POST /api/skill, POST /api/verify, GET /api/candidates, POST /api/candidates/dismiss, GET /api/proposals, POST /api/proposal, GET /api/sync, GET /health, GET /tools, GET /search?q=, POST /tools/<name>, POST /api/tool/<update|forget|remember>")),
             }
         })()
         .unwrap_or_else(|e| error(500, &format!("{e:#}")));
