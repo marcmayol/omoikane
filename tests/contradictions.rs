@@ -23,7 +23,7 @@ impl Fixture {
     }
 
     fn call(&self, name: &str, args: Value) -> (Value, bool) {
-        let (t, error) = match omoikane::mcp::run_tool(self.db.clone(), Some(self.project.clone()), Some(name), &args.to_string(), "test") {
+        let (t, error) = match omoikane::mcp::run_tool(self.db.clone(), Some(self.project.clone()), Some(name), &args.to_string(), "test", omoikane::protection::Actor::Agent) {
             Ok(r) => r,
             Err(e) => (format!("{e:#}"), true),
         };

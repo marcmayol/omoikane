@@ -343,7 +343,7 @@ impl Keep {
 
 /// The person's decision on the pair `a`-`b`: `One(x)` leaves the other superseded by `x`;
 /// `Both`, compatible. `reason`, what they said (or empty). Returns the one left superseded, if any.
-pub fn resolve(db: &Connection, a: &str, b: &str, keep: &Keep, reason: &str, author: &str) -> Result<Option<String>> {
+pub fn resolve(db: &Connection, a: &str, b: &str, keep: &Keep, reason: &str, author: &str, actor: crate::protection::Actor) -> Result<Option<String>> {
     let (a, b) = (crate::memory::resolve_id(db, a)?, crate::memory::resolve_id(db, b)?);
     anyhow::ensure!(a != b, "a memory can't be judged against itself");
     match keep {
@@ -359,7 +359,11 @@ pub fn resolve(db: &Connection, a: &str, b: &str, keep: &Keep, reason: &str, aut
             } else {
                 anyhow::bail!("`keep` has to be one of the two memories, or \"both\"")
             };
-            set(db, &other, x, SUPERSEDED, reason, author)?;
+            // Checked and written together: the person may be verifying it.
+            crate::project::in_a_transaction(db, || {
+                crate::protection::check_judged(db, actor, &other)?;
+                set(db, &other, x, SUPERSEDED, reason, author)
+            })?;
             Ok(Some(other))
         }
     }

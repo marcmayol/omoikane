@@ -158,7 +158,7 @@ fn the_notice_also_in_context() {
     long_ones(&mut db, 0, review::NOTICE_MIN);
     let path = dir.join("o.db");
     let context = || {
-        let (t, error) = omoikane::mcp::run_tool(path.clone(), Some(folder.clone()), Some("context"), "", "test").unwrap();
+        let (t, error) = omoikane::mcp::run_tool(path.clone(), Some(folder.clone()), Some("context"), "", "test", omoikane::protection::Actor::Agent).unwrap();
         assert!(!error, "{t}");
         serde_json::from_str::<serde_json::Value>(&t).unwrap()
     };
@@ -192,7 +192,7 @@ fn broken_paths_do_not_repeat_the_notice_in_context() {
         };
         memory::save(&mut db, n, None).unwrap();
     }
-    let (t, error) = omoikane::mcp::run_tool(dir.join("o.db"), Some(folder.clone()), Some("context"), "", "test").unwrap();
+    let (t, error) = omoikane::mcp::run_tool(dir.join("o.db"), Some(folder.clone()), Some("context"), "", "test", omoikane::protection::Actor::Agent).unwrap();
     assert!(!error, "{t}");
     let r: serde_json::Value = serde_json::from_str(&t).unwrap();
     assert!(r["review"].as_array().unwrap().iter().filter(|a| a["kind"] == review::BROKEN_PATH).count() >= 5, "{r}");

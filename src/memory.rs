@@ -4,6 +4,7 @@
 //! there is never an unindexed memory nor an index pointing to a deleted memory.
 
 use crate::embed::Model;
+use crate::protection::{self, Actor};
 use crate::{tr, vectors};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
@@ -162,6 +163,8 @@ pub struct NewMemory {
     pub review_reason: Option<String>,
     /// When it holds (`validity`), already checked: goes to `memory.extra`.
     pub valid: Option<crate::validity::Validity>,
+    /// Who saves it: an agent can't take the key of a protected memory (`protection`).
+    pub actor: Actor,
 }
 
 /// Only what comes in `Some` changes.
@@ -189,6 +192,8 @@ pub struct Changes {
     /// Text appended at the end of the content (one more step in a recipe), with a blank
     /// line in between.
     pub append: Option<String>,
+    /// Who changes it: an agent can't change what matters of a protected memory (`protection`).
+    pub actor: Actor,
 }
 
 /// A piece that `replace` or `append` changed, with [`CONTEXT`] characters on each side: what the
@@ -460,7 +465,7 @@ fn clean_title(t: &str) -> Result<String> {
 
 /// What is written here (not what comes from sync nor what comes back from the trash) goes
 /// through `secrets::redact`, unless `OMOIKANE_REDACT=0`. Records the kind of each one in `found`.
-fn strip_secrets(text: &str, found: &mut Vec<&'static str>) -> String {
+pub(crate) fn strip_secrets(text: &str, found: &mut Vec<&'static str>) -> String {
     if !crate::secrets::enabled() {
         return text.to_string();
     }
@@ -491,7 +496,7 @@ pub(crate) fn as_stored(title: &str, content: &str, paths: &[String], tags: &[St
 }
 
 /// Paths relative to the project root, with `/` and no leading `./`.
-fn norm_paths(ps: &[String]) -> Vec<String> {
+pub(crate) fn norm_paths(ps: &[String]) -> Vec<String> {
     let mut v: Vec<String> = ps
         .iter()
         .map(|p| single_line(p).replace('\\', "/"))
@@ -645,15 +650,22 @@ pub fn key_of(m: &Memory) -> Option<&str> {
 /// duplicates: the key already says which one it is. The `data`, if given, go to `memory.extra` like those of
 /// [`set_data`] and in the same transaction (without them, whatever it had stays); as there, changing
 /// only the data doesn't create a version, and the same thing again (text and data) changes nothing.
-pub fn save_by_key(db: &mut Connection, key: &str, mut new: NewMemory, data: Option<serde_json::Value>, model: Option<&Model>) -> Result<SavedByKey> {
+pub fn save_by_key(db: &mut Connection, key: &str, new: NewMemory, data: Option<serde_json::Value>, model: Option<&Model>) -> Result<SavedByKey> {
     let key = topic_key(key)?;
     let mut redacted_kinds = Vec::new();
     let data = ready_data(data, &mut redacted_kinds)?;
+    let tx = write_tx(db)?;
+    let r = save_by_key_in(&tx, &key, new, data, redacted_kinds, model)?;
+    tx.commit()?;
+    Ok(r)
+}
+
+/// [`save_by_key`] inside an already open transaction (the caller commits), with the key and the data ready.
+pub(crate) fn save_by_key_in(tx: &Transaction, key: &str, mut new: NewMemory, data: Option<serde_json::Value>, redacted_kinds: Vec<&'static str>, model: Option<&Model>) -> Result<SavedByKey> {
     let tag = format!("{TOPIC_TAG}{key}");
     new.tags.retain(|t| !t.trim().to_lowercase().starts_with(TOPIC_TAG));
     new.tags.push(tag.clone());
-    let tx = write_tx(db)?;
-    let (project_id, space_id) = placement(&tx, &new.project, new.project_id, new.space_id)?;
+    let (project_id, space_id) = placement(tx, &new.project, new.project_id, new.space_id)?;
     // A global one with `trade:<trade>` belongs to that trade's scope (the default path of the web
     // factory); with no trade, to the person. Each combination of trades (and of who for, `trade-for:`) is its
     // own scope.
@@ -671,7 +683,7 @@ pub fn save_by_key(db: &mut Connection, key: &str, mut new: NewMemory, data: Opt
         .optional()?;
     let r = match existing {
         Some(id) => {
-            let before = read(&tx, &id)?;
+            let before = read(tx, &id)?;
             let mut tags = before.tags.clone();
             tags.extend(new.tags.iter().cloned());
             let mut paths = before.paths.clone();
@@ -684,25 +696,25 @@ pub fn save_by_key(db: &mut Connection, key: &str, mut new: NewMemory, data: Opt
                 tags: Some(tags),
                 pinned: new.pinned.then_some(true),
                 reason: Some(format!("key {key}")),
+                actor: new.actor,
                 ..Default::default()
             };
-            let (m, _) = update_in(&tx, &id, c, None, model)?;
+            let (m, _) = update_in(tx, &id, c, None, model)?;
             SavedByKey { memory: m, created: false, similar_keys: Vec::new(), redacted: Vec::new() }
         }
         None => {
             new.project_id = Some(project_id);
             new.space_id = space_id;
-            let m = insert_in(&tx, &ulid::Ulid::generate().to_string(), new, None, model)?;
-            let similar = similar_keys(&tx, project_id, space_id, &key)?;
+            let m = insert_in(tx, &ulid::Ulid::generate().to_string(), new, None, model)?;
+            let similar = similar_keys(tx, project_id, space_id, key)?;
             SavedByKey { memory: m, created: true, similar_keys: similar, redacted: Vec::new() }
         }
     };
     let data_changed = match data {
-        Some(d) => set_data_in(&tx, &r.memory.id, Some(d))?,
+        Some(d) => set_data_in(tx, &r.memory.id, Some(d))?,
         None => false,
     };
-    let r = if data_changed { SavedByKey { memory: read(&tx, &r.memory.id)?, redacted: redacted_kinds, ..r } } else { SavedByKey { redacted: redacted_kinds, ..r } };
-    tx.commit()?;
+    let r = if data_changed { SavedByKey { memory: read(tx, &r.memory.id)?, redacted: redacted_kinds, ..r } } else { SavedByKey { redacted: redacted_kinds, ..r } };
     Ok(r)
 }
 
@@ -740,7 +752,7 @@ fn edit_distance(a: &str, b: &str) -> usize {
 
 /// The tags that give the trade scope of a keyed memory, sorted: its trades
 /// (`trade:web`, …) and who for (`trade-for:client`).
-fn trade_scope(tags: &[String]) -> Vec<String> {
+pub(crate) fn trade_scope(tags: &[String]) -> Vec<String> {
     let mut v: Vec<String> = tags.iter().filter(|t| t.starts_with(crate::trades::PREFIX) || t.starts_with(crate::trades::FOR_PREFIX)).cloned().collect();
     v.sort();
     v
@@ -821,6 +833,7 @@ pub fn resolve_repeated_keys(db: &Connection) -> Result<usize> {
         }
     }
     let active = crate::verdicts::pairs(db)?;
+    let protected = protection::is_on(db)?;
     let mut n = 0;
     for ((_, _, key, _), mut v) in groups.into_iter().filter(|(_, v)| v.len() > 1) {
         v.sort_by(|a, b| key_winner(b, a));
@@ -834,12 +847,54 @@ pub fn resolve_repeated_keys(db: &Connection) -> Result<usize> {
             if active.get(&crate::verdicts::pair_key(&other.id, &winner.id)).is_some_and(|x| !reversed(x)) {
                 continue;
             }
-            let author = crate::verdicts::author(db, "sync", &other.id);
-            crate::verdicts::set(db, &other.id, &winner.id, crate::verdicts::SUPERSEDED, &format!("{REPEATED_KEY_REASON}{key} written on two computers"), &author)?;
-            n += 1;
+            // A verified one, if they are protected, isn't judged here: the pair goes to Review
+            // ([`protected_key_clashes`]). It doesn't win either: with another machine that doesn't protect
+            // them, each sync would turn the other's verdict round. (`other` is half read: the seal isn't in it.)
+            n += crate::project::in_a_transaction(db, || {
+                if protected && read(db, &other.id)?.verified.is_some() {
+                    return Ok(0);
+                }
+                let author = crate::verdicts::author(db, "sync", &other.id);
+                crate::verdicts::set(db, &other.id, &winner.id, crate::verdicts::SUPERSEDED, &format!("{REPEATED_KEY_REASON}{key} written on two computers"), &author)?;
+                Ok(1)
+            })?;
         }
     }
     Ok(n)
+}
+
+/// With verified memories protected (`protection`): the pairs [`resolve_repeated_keys`] leaves unjudged, as
+/// (the one that wins the key, the verified one, the key). None without the protection, nor those with a verdict.
+pub(crate) fn protected_key_clashes(db: &Connection) -> Result<Vec<(String, String, String)>> {
+    if !protection::is_on(db)? {
+        return Ok(Vec::new());
+    }
+    let mut q = db.prepare("SELECT id, project_id, space_id, tags, updated_at FROM memory WHERE tags LIKE '%\"topic:%'")?;
+    let rows: Vec<(String, i64, Option<i64>, String, String)> =
+        q.query_map([], |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?, f.get(3)?, f.get(4)?)))?.collect::<rusqlite::Result<_>>()?;
+    type Group = (i64, Option<i64>, String, Vec<String>);
+    let mut groups: std::collections::BTreeMap<Group, Vec<Memory>> = std::collections::BTreeMap::new();
+    for (id, project_id, space_id, tags, updated_at) in rows {
+        let tags: Vec<String> = serde_json::from_str(&tags).unwrap_or_default();
+        // By every key it has, not just the first.
+        for key in tags.iter().filter_map(|t| t.strip_prefix(TOPIC_TAG)) {
+            let m = Memory { id: id.clone(), project_id, updated_at: updated_at.clone(), ..Default::default() };
+            groups.entry((project_id, space_id, key.to_string(), trade_scope(&tags))).or_default().push(m);
+        }
+    }
+    let active = crate::verdicts::pairs(db)?;
+    let mut r = Vec::new();
+    for ((_, _, key, _), mut v) in groups.into_iter().filter(|(_, v)| v.len() > 1) {
+        v.sort_by(|a, b| key_winner(b, a));
+        // The verified one may win, and then the others are the ones to look at.
+        let verified: Vec<bool> = v.iter().map(|m| Ok(read(db, &m.id)?.verified.is_some())).collect::<Result<_>>()?;
+        for i in 1..v.len() {
+            if verified[i] && !active.contains_key(&crate::verdicts::pair_key(&v[0].id, &v[i].id)) {
+                r.push((v[0].id.clone(), v[i].id.clone(), key.clone()));
+            }
+        }
+    }
+    Ok(r)
 }
 
 /// A layer of [`resolve_key`] as it comes out in `get --key … --resolve --json`: its scope
@@ -978,7 +1033,7 @@ fn insert(db: &mut Connection, id: &str, new: NewMemory, origin: Option<&Origin>
 }
 
 /// `insert` inside an already open transaction (the caller commits).
-fn insert_in(tx: &Transaction, id: &str, new: NewMemory, origin: Option<&Origin>, model: Option<&Model>) -> Result<Memory> {
+pub(crate) fn insert_in(tx: &Transaction, id: &str, new: NewMemory, origin: Option<&Origin>, model: Option<&Model>) -> Result<Memory> {
     let kind = new.kind.with_context(|| tr!("missing kind: fact, decision, gotcha, preference or procedure", "falta el tipo: fact, decision, gotcha, preference o procedure"))?;
     // Redacted before validating: what counts for the title's 200 characters is what is stored.
     let mut redacted = Vec::new();
@@ -1048,6 +1103,9 @@ fn insert_in(tx: &Transaction, id: &str, new: NewMemory, origin: Option<&Origin>
     index_memory(tx, n, &m)?;
     if let Some(model) = model {
         vectors::save(tx, n, model, &m.title, &m.content)?;
+    }
+    if origin.is_none() || new.actor == Actor::Agent {
+        protection::check_written(tx, new.actor, id)?;
     }
     Ok(Memory { redacted, ..m })
 }
@@ -1158,7 +1216,7 @@ fn update_from(db: &mut Connection, id: &str, c: Changes, origin: Option<&Origin
 
 /// `update` inside an already open transaction (the caller commits), with the
 /// id already resolved.
-fn update_in(tx: &Transaction, id: &str, c: Changes, origin: Option<&Origin>, model: Option<&Model>) -> Result<(Memory, Vec<AppliedChange>)> {
+pub(crate) fn update_in(tx: &Transaction, id: &str, c: Changes, origin: Option<&Origin>, model: Option<&Model>) -> Result<(Memory, Vec<AppliedChange>)> {
     let before = read(tx, id)?;
     let before_hlc = hlc_of(tx, id)?;
     // The change's stamp: the origin's, or a local one later than that of the version being changed.
@@ -1221,14 +1279,19 @@ fn update_in(tx: &Transaction, id: &str, c: Changes, origin: Option<&Origin>, mo
         (before.project_id, before_space)
     };
     let moved = project_id != before.project_id || space_id != before_space;
+    // What expires verdicts: title, content or kind (pinning, tagging or moving don't).
+    let judged_changed = after.title != before.title || after.content != before.content || after.kind_str() != before.kind_str();
+    if origin.is_none() {
+        // Where it is counts for its trades: `after` says so.
+        let after = Memory { project_id, space: if space_id.is_some() { "moved".into() } else if moved { String::new() } else { before.space.clone() }, ..after.clone() };
+        protection::check_change(tx, c.actor, &before, &after, judged_changed, moved)?;
+    }
     // A client's memory made global (only the person can: `mcp` refuses it to an agent in a project) keeps
     // its id, and its history is client text: it stays on this machine and is shown only from a general
     // folder, and promoting it to a trade later creates a new memory (`trades::history_local_only`).
     if origin.is_none() && moved && project_id == 0 && space_id.is_none() && !before.space.is_empty() {
         tx.execute("INSERT OR IGNORE INTO meta(k, v) VALUES ('historial_local:' || ?1, '')", [id])?;
     }
-    // What expires verdicts: title, content or kind (pinning, tagging or moving don't).
-    let judged_changed = after.title != before.title || after.content != before.content || after.kind_str() != before.kind_str();
     let text_changed = judged_changed || after.paths != before.paths || after.tags != before.tags;
     let content_hlc: Option<String> = match origin {
         Some(o) if judged_changed => Some(if o.content_hlc.is_empty() { o.hlc.to_string() } else { o.content_hlc.to_string() }),
@@ -1249,6 +1312,9 @@ fn update_in(tx: &Transaction, id: &str, c: Changes, origin: Option<&Origin>, mo
         }
         if origin.is_none() && moved {
             trim_provenance(tx, id)?;
+        }
+        if origin.is_none() {
+            protection::check_written(tx, c.actor, id)?;
         }
         return Ok((Memory { redacted, ..read(tx, id)? }, changed));
     }
@@ -1285,6 +1351,9 @@ fn update_in(tx: &Transaction, id: &str, c: Changes, origin: Option<&Origin>, mo
     }
     if origin.is_none() && (moved || after.tags != before.tags) {
         trim_provenance(tx, id)?;
+    }
+    if origin.is_none() {
+        protection::check_written(tx, c.actor, id)?;
     }
     unindex_memory(tx, n)?;
     let m = read(tx, id)?;
@@ -1348,7 +1417,15 @@ fn save_version(tx: &Transaction, id: &str, m: &Memory, changed_at: Option<&str>
 /// that reached them by tag now resolve to this one) and their history hangs from that of the
 /// one that stays, with the reason «absorbed from <id>». All in one transaction. Returns the one that stays,
 /// what `replace`/`append` changed and the absorbed ids.
-pub fn absorb(db: &mut Connection, id: &str, ids: &[String], mut c: Changes, model: Option<&Model>) -> Result<(Memory, Vec<AppliedChange>, Vec<String>)> {
+pub fn absorb(db: &mut Connection, id: &str, ids: &[String], c: Changes, model: Option<&Model>) -> Result<(Memory, Vec<AppliedChange>, Vec<String>)> {
+    let tx = write_tx(db)?;
+    let r = absorb_in(&tx, id, ids, c, model)?;
+    tx.commit()?;
+    Ok(r)
+}
+
+/// [`absorb`] inside an already open transaction (the caller commits).
+pub(crate) fn absorb_in(tx: &Transaction, id: &str, ids: &[String], mut c: Changes, model: Option<&Model>) -> Result<(Memory, Vec<AppliedChange>, Vec<String>)> {
     ensure!(
         c.content.is_some(),
         tr!(
@@ -1356,16 +1433,19 @@ pub fn absorb(db: &mut Connection, id: &str, ids: &[String], mut c: Changes, mod
             "absorb necesita el texto fundido: escribe el contenido que junta las memorias y pásalo en `content` (Omoikane no lo redacta)"
         )
     );
-    let id = resolve_id(db, id)?;
-    let tx = write_tx(db)?;
-    let live = read(&tx, &id)?;
+    let id = resolve_id(tx, id)?;
+    let live = read(tx, &id)?;
+    protection::check_gone(tx, c.actor, &live)?;
     let mut absorbed: Vec<Memory> = Vec::new();
     for other in ids {
-        let other = resolve_id(&tx, other)?;
+        let other = resolve_id(tx, other)?;
         ensure!(other != id, tr!("a memory can't absorb itself", "una memoria no puede absorberse a sí misma"));
         if !absorbed.iter().any(|a| a.id == other) {
-            absorbed.push(read(&tx, &other)?);
+            absorbed.push(read(tx, &other)?);
         }
+    }
+    for a in &absorbed {
+        protection::check_gone(tx, c.actor, a)?;
     }
     ensure!(!absorbed.is_empty(), tr!("absorb: no memory to absorb", "absorb: ninguna memoria que absorber"));
     // Tags and paths: those in the changes (or the live one's) plus those of the absorbed ones.
@@ -1381,21 +1461,21 @@ pub fn absorb(db: &mut Connection, id: &str, ids: &[String], mut c: Changes, mod
     if c.reason.as_deref().map(str::trim).unwrap_or("").is_empty() {
         c.reason = Some(format!("absorbed {list}"));
     }
-    let (m, changed) = update_in(&tx, &id, c, None, model)?;
+    let actor = c.actor;
+    let (m, changed) = update_in(tx, &id, c, None, model)?;
     for a in &absorbed {
         // The verdict before deleting it: it is resolved against the live memories, and holds again if
         // someone restores it from the trash.
-        crate::verdicts::set(&tx, &a.id, &id, crate::verdicts::SUPERSEDED, &format!("absorbed into {id}"), "omoikane")?;
+        crate::verdicts::set(tx, &a.id, &id, crate::verdicts::SUPERSEDED, &format!("absorbed into {id}"), "omoikane")?;
         // Its history, from the oldest to the last live one, after that of the one that stays.
         let reason = format!("absorbed from {}", a.id);
-        for v in history(&tx, &a.id)?.into_iter().rev() {
+        for v in history(tx, &a.id)?.into_iter().rev() {
             let snapshot = Memory { title: v.title, content: v.content, kind: v.kind.parse().unwrap_or(a.kind), paths: v.paths, tags: v.tags, ..a.clone() };
-            save_version(&tx, &id, &snapshot, Some(&v.changed_at), Some(&reason))?;
+            save_version(tx, &id, &snapshot, Some(&v.changed_at), Some(&reason))?;
         }
-        save_version(&tx, &id, a, None, Some(&reason))?;
-        delete_in(&tx, &a.id, None)?;
+        save_version(tx, &id, a, None, Some(&reason))?;
+        delete_in(tx, &a.id, None, actor)?;
     }
-    tx.commit()?;
     Ok((m, changed, absorbed.into_iter().map(|a| a.id).collect()))
 }
 
@@ -1467,6 +1547,10 @@ pub fn redact(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<Me
             }
         }
     }
+    // What was proposed on it may carry the same secret.
+    if !found.is_empty() || history_changed {
+        crate::proposals::forget_all(&tx, &id)?;
+    }
     if history_changed && !stamped {
         let hlc = crate::clock::stamp_after(&tx, &hlc_of(&tx, &id)?)?;
         tx.execute("UPDATE memory SET hlc = ?2 WHERE id = ?1", params![id, hlc])?;
@@ -1502,12 +1586,22 @@ pub fn reindex_words(db: &mut Connection) -> Result<usize> {
 /// bring it back from another computer, and stays in the trash (`forgotten`) with its history, from where
 /// `restore` brings it back. Returns what was forgotten.
 pub fn forget(db: &mut Connection, id: &str) -> Result<Memory> {
-    delete(db, id, None)
+    forget_as(db, id, Actor::Person)
+}
+
+/// [`forget`], saying who asks: an agent can't with a protected memory (`protection`).
+pub fn forget_as(db: &mut Connection, id: &str, actor: Actor) -> Result<Memory> {
+    delete(db, id, None, actor)
 }
 
 /// Forgets and also removes it from the trash: there is no going back.
 pub fn forget_for_good(db: &mut Connection, id: &str) -> Result<Memory> {
-    let m = delete(db, id, None)?;
+    forget_for_good_as(db, id, Actor::Person)
+}
+
+/// [`forget_for_good`], saying who asks (see [`forget_as`]).
+pub fn forget_for_good_as(db: &mut Connection, id: &str, actor: Actor) -> Result<Memory> {
+    let m = delete(db, id, None, actor)?;
     db.execute("DELETE FROM forgotten WHERE id = ?1", [&m.id])?;
     Ok(m)
 }
@@ -1550,7 +1644,7 @@ pub fn empty_trash_of(db: &mut Connection, ids: &[String]) -> Result<usize> {
 /// For sync: forget with the mark (stamp and date) coming from another computer. The memory is
 /// kept aside in case it has to be brought back (`restore`).
 pub(crate) fn forget_with(db: &mut Connection, id: &str, hlc: &str, deleted_at: &str, machine: &str) -> Result<Memory> {
-    delete(db, id, Some((hlc, deleted_at, machine)))
+    delete(db, id, Some((hlc, deleted_at, machine)), Actor::Person)
 }
 
 /// A memory in the trash.
@@ -1585,6 +1679,12 @@ pub fn trash(db: &Connection) -> Result<Vec<Forgotten>> {
 /// forget: so it also comes back to the other computers on the next sync. Its previous history
 /// is kept.
 pub fn restore(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<Memory> {
+    restore_as(db, id, Actor::Person, model)
+}
+
+/// [`restore`], saying who asks: an agent can't if a verdict that comes back is against a protected memory, or
+/// if its project takes a space and protected ones stop being seen (`protection`).
+pub fn restore_as(db: &mut Connection, id: &str, actor: Actor, model: Option<&Model>) -> Result<Memory> {
     // The id as in the other commands: uppercase, and a prefix that matches several is an error.
     let id = id.trim().to_uppercase();
     // At least 4 characters, like `get` and `forget` (`resolve_id`): with just one you could pull out of
@@ -1614,7 +1714,7 @@ pub fn restore(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<M
     let versions: Vec<Version> = serde_json::from_str(&versions).unwrap_or_default();
     let mark: String = tx.query_row("SELECT hlc FROM tombstone WHERE id = ?1", [&id], |f| f.get(0)).optional()?.unwrap_or_default();
     let hlc = crate::clock::stamp_after(&tx, &mark)?;
-    let (project_id, space_id) = stored_placement(&tx, &m)?;
+    let (project_id, space_id) = stored_placement(&tx, &m, actor)?;
     let new = NewMemory {
         project: m.project.clone(),
         project_id: Some(project_id),
@@ -1631,6 +1731,7 @@ pub fn restore(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<M
         evidence: Vec::new(),
         review_reason: None,
         valid: None,
+        actor,
     };
     // It comes back with its usual text: the content stamp is the one from when it was forgotten (the verdicts it
     // had still hold).
@@ -1641,6 +1742,14 @@ pub fn restore(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<M
     for v in &versions {
         put_version(&tx, &id, v)?;
     }
+    // The verdicts it had hold again.
+    for v in crate::verdicts::pairs(&tx)?.into_values() {
+        match v.relation.as_str() {
+            crate::verdicts::SUPERSEDED if v.other_id == id => protection::check_judged(&tx, actor, &v.memory_id)?,
+            crate::verdicts::CONTRADICTS if v.memory_id == id => protection::check_judged(&tx, actor, &v.other_id)?,
+            _ => {}
+        }
+    }
     tx.execute("DELETE FROM forgotten WHERE id = ?1", [&id])?;
     tx.commit()?;
     Ok(r)
@@ -1648,7 +1757,7 @@ pub fn restore(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<M
 
 /// Where a memory stored outside the database (trash, backup) comes back to: its project by key (or,
 /// in backups from before schema 10, by path), its space, or global.
-pub(crate) fn stored_placement(tx: &Connection, m: &Memory) -> Result<(i64, Option<i64>)> {
+pub(crate) fn stored_placement(tx: &Connection, m: &Memory, actor: Actor) -> Result<(i64, Option<i64>)> {
     if !m.project.is_empty() || !m.project_key.is_empty() {
         let id = match crate::project::resolve(tx, &m.project)? {
             Some((id, _)) if m.project_key.is_empty() || crate::project::key_of(tx, id)? == m.project_key => id,
@@ -1659,24 +1768,26 @@ pub(crate) fn stored_placement(tx: &Connection, m: &Memory) -> Result<(i64, Opti
         // with a space keeps its own.
         if !m.space.is_empty() && crate::project::space_of(tx, id)?.is_none() {
             let s = crate::project::space_of_key(tx, &m.space)?;
-            tx.execute("UPDATE project SET space_id = ?2 WHERE id = ?1", params![id, s])?;
+            protection::keeping_verified(tx, actor, &[(id, id)], true, || Ok(tx.execute("UPDATE project SET space_id = ?2 WHERE id = ?1", params![id, s])?))?;
         }
         return Ok((id, None));
     }
     Ok((0, crate::project::space_of_key(tx, &m.space)?))
 }
 
-fn delete(db: &mut Connection, id: &str, mark: Option<(&str, &str, &str)>) -> Result<Memory> {
+fn delete(db: &mut Connection, id: &str, mark: Option<(&str, &str, &str)>, actor: Actor) -> Result<Memory> {
     let id = resolve_id(db, id)?;
     let tx = write_tx(db)?;
-    let m = delete_in(&tx, &id, mark)?;
+    let m = delete_in(&tx, &id, mark, actor)?;
     tx.commit()?;
     Ok(m)
 }
 
 /// `delete` inside an already open transaction (the caller commits), with the id
 /// already resolved.
-fn delete_in(tx: &Transaction, id: &str, mark: Option<(&str, &str, &str)>) -> Result<Memory> {
+fn delete_in(tx: &Transaction, id: &str, mark: Option<(&str, &str, &str)>, actor: Actor) -> Result<Memory> {
+    protection::check_gone(tx, actor, &read(tx, id)?)?;
+    crate::proposals::forget_all(tx, id)?;
     let (hlc, deleted_at): (String, Option<&str>) = match mark {
         Some((h, d, _)) => {
             crate::clock::receive(tx, h)?;
@@ -1707,6 +1818,123 @@ fn delete_in(tx: &Transaction, id: &str, mark: Option<(&str, &str, &str)>) -> Re
     // memory_version and memory_path go away with ON DELETE CASCADE.
     tx.execute("DELETE FROM memory WHERE id = ?1", [id])?;
     Ok(m)
+}
+
+/// What goes with a change and is not a version: each one is written on its own.
+#[derive(Clone, Debug, Default)]
+pub struct Extras {
+    /// `Some(None)` removes it.
+    pub data: Option<Option<serde_json::Value>>,
+    /// Already cleaned (`evidence::clean`).
+    pub evidence: Vec<crate::evidence::Evidence>,
+    pub review_reason: Option<String>,
+    pub valid_from: Option<String>,
+    pub valid_until: Option<String>,
+}
+
+/// Writes them, leaving `m` as it ends up. Returns the kinds of secret taken out of the data.
+pub(crate) fn add_extras_in(tx: &Transaction, m: &mut Memory, x: Extras, actor: Actor) -> Result<Vec<&'static str>> {
+    let hidden = match x.data {
+        Some(d) => put_data_in(tx, &m.id, d)?,
+        None => Vec::new(),
+    };
+    let mut touched = false;
+    if !x.evidence.is_empty() && crate::trades::from_tags(&m.tags).is_empty() {
+        touched |= add_evidence_in(tx, &m.id, &x.evidence)?;
+    }
+    if let Some(r) = &x.review_reason {
+        ensure!(
+            crate::review::review_date_of(&m.tags).is_some(),
+            tr!("--review-reason goes with a review date: add --tag review:YYYY-MM-DD too", "--review-reason va con una fecha de revisión: añade también --tag review:AAAA-MM-DD")
+        );
+        touched |= set_review_reason_in(tx, &m.id, r)?;
+    }
+    if x.valid_from.is_some() || x.valid_until.is_some() {
+        touched |= set_validity_in(tx, &m.id, x.valid_from.as_deref(), x.valid_until.as_deref(), actor)?.1;
+    }
+    if touched {
+        // What only the change knows stays.
+        *m = Memory { redacted: std::mem::take(&mut m.redacted), unverified: m.unverified.take(), ..read(tx, &m.id)? };
+    }
+    Ok(hidden)
+}
+
+/// Confirms a change after what came with it: also if that failed (the change stays and the error is told, as
+/// always), except if it is against a protected memory (`protection`), when everything is undone.
+pub(crate) fn commit_unless_denied<T>(tx: Transaction, rest: Result<T>) -> Result<T> {
+    if !rest.as_ref().is_err_and(protection::is_denied) {
+        tx.commit()?;
+    }
+    rest
+}
+
+/// [`update_with_changes`] with its [`Extras`], in one transaction. `text`: false if only the extras change (no
+/// new version). Returns also the kinds of secret taken out of the data.
+pub fn update_all(db: &mut Connection, id: &str, c: Changes, text: bool, x: Extras, model: Option<&Model>) -> Result<(Memory, Vec<AppliedChange>, Vec<&'static str>)> {
+    let actor = c.actor;
+    let tx = write_tx(db)?;
+    let id = resolve_id(&tx, id)?;
+    let (mut m, changed) = if text { update_in(&tx, &id, c, None, model)? } else { (read(&tx, &id)?, Vec::new()) };
+    let rest = add_extras_in(&tx, &mut m, x, actor);
+    let hidden = commit_unless_denied(tx, rest)?;
+    Ok((m, changed, hidden))
+}
+
+/// What accepting a proposal did.
+#[derive(Clone, Debug)]
+pub struct Accepted {
+    pub op: crate::proposals::Op,
+    /// As it is left (or as it was, if it was to forget it).
+    pub memory: Memory,
+}
+
+/// The person accepts what an agent proposed (`proposals`) on memory `id`: the change and taking the proposal
+/// off go in the same transaction, so that accepting it twice does it once. With `verify`, its new text is
+/// verified by that person in the same step; without it, it is left unverified (and no longer protected).
+/// `viewer`: from where they look; a proposal that doesn't show from there isn't there.
+pub fn accept_proposal(db: &mut Connection, viewer: &Scope, id: &str, n: i64, verify: Option<&str>, model: Option<&Model>) -> Result<Accepted> {
+    use crate::proposals::{self, Op};
+    let tx = write_tx(db)?;
+    let Ok(id) = resolve_id(&tx, id) else { bail!(proposals::gone()) };
+    let m = read(&tx, &id)?;
+    let p = proposals::acceptable(&tx, viewer, &m, n)?;
+    let r = match p.op {
+        Op::Forget => {
+            ensure!(verify.is_none(), tr!("that proposal is to forget the memory: there is nothing to verify", "esa propuesta es de olvidar la memoria: no hay nada que verificar"));
+            Accepted { op: p.op, memory: delete_in(&tx, &id, None, Actor::Person)? }
+        }
+        Op::Text => {
+            // The names of clients and projects may have changed since it was proposed.
+            if !crate::trades::of_memory(&m).is_empty() {
+                let leaks = crate::trades::blocking_leaks(crate::trades::leaks_in(&tx, &[("title", p.title.clone()), ("content", p.content.clone()), ("reason", p.reason.clone())])?, p.leaks_allowed);
+                ensure!(
+                    leaks.is_empty(),
+                    tr!(
+                        "that text names a project or a client ({}) and this is a trade memory, which every client sees: reject it, or write it yourself without that",
+                        "ese texto nombra un proyecto o un cliente ({}) y esta es una memoria de oficio, que ven todos los clientes: recházala, o escríbela tú sin eso",
+                        leaks.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(", ")
+                    )
+                );
+            }
+            let known = p.kind.parse::<Kind>().ok();
+            let c = Changes {
+                title: Some(p.title),
+                content: Some(p.content),
+                kind: known,
+                kind_text: if known.is_none() { Some(p.kind) } else { None },
+                reason: Some(p.reason).filter(|r| !r.is_empty()),
+                ..Default::default()
+            };
+            let (mut memory, _) = update_in(&tx, &id, c, None, model)?;
+            proposals::take(&tx, &id, n)?;
+            if let Some(by) = verify {
+                memory = crate::verified::verify_in(&tx, &id, by, None)?.0;
+            }
+            Accepted { op: p.op, memory }
+        }
+    };
+    tx.commit()?;
+    Ok(r)
 }
 
 /// Records a version that comes from outside (another computer, a backup, the trash). The one already there with that
@@ -2092,6 +2320,7 @@ pub fn resolve_decision(
     answer: &str,
     reason: Option<String>,
     allow_leaks: bool,
+    actor: Actor,
 ) -> Result<std::result::Result<Memory, Vec<crate::trades::Leak>>> {
     let m = get(db, id)?;
     ensure!(m.kind == Kind::Decision, tr!("{} is not a decision", "{} no es una decisión", m.id));
@@ -2120,6 +2349,7 @@ pub fn resolve_decision(
         append: Some(format!("Answer ({day}): {answer}")),
         tags: Some(tags),
         reason: Some(reason.unwrap_or_else(|| "decision resolved".into())),
+        actor,
         ..Default::default()
     };
     Ok(Ok(update(db, &m.id, c, None)?))
@@ -2179,19 +2409,24 @@ pub fn data_from_text(t: &str) -> Result<serde_json::Value> {
 /// sync carries it, and doesn't create a version (like pinning). Whatever looks like a secret in the
 /// texts is masked, as in the content; returns the masked kinds.
 pub fn set_data(db: &mut Connection, id: &str, data: Option<serde_json::Value>) -> Result<Vec<&'static str>> {
+    let id = resolve_id(db, id)?;
+    let tx = write_tx(db)?;
+    let redacted_kinds = put_data_in(&tx, &id, data)?;
+    tx.commit()?;
+    Ok(redacted_kinds)
+}
+
+/// [`set_data`] inside an already open transaction (the caller commits), with the full id.
+pub(crate) fn put_data_in(tx: &Transaction, id: &str, data: Option<serde_json::Value>) -> Result<Vec<&'static str>> {
     let mut redacted_kinds = Vec::new();
     let data = ready_data(data, &mut redacted_kinds)?;
-    let tx = write_tx(db)?;
-    let id = resolve_id(&tx, id)?;
-    if set_data_in(&tx, &id, data)? {
-        tx.commit()?;
-    }
+    set_data_in(tx, id, data)?;
     Ok(redacted_kinds)
 }
 
 /// The data as stored: without `null`, with whatever looks like a secret masked (records the kinds
 /// in `redacted_kinds`) and at most [`DATA_MAX`].
-fn ready_data(data: Option<serde_json::Value>, redacted_kinds: &mut Vec<&'static str>) -> Result<Option<serde_json::Value>> {
+pub(crate) fn ready_data(data: Option<serde_json::Value>, redacted_kinds: &mut Vec<&'static str>) -> Result<Option<serde_json::Value>> {
     let data = data.filter(|d| !d.is_null()).map(|d| redact_json(d, redacted_kinds));
     if let Some(d) = &data {
         ensure!(serde_json::to_string(d)?.len() <= DATA_MAX, tr!("data over {DATA_MAX} bytes", "datos de más de {DATA_MAX} bytes"));
@@ -2246,17 +2481,23 @@ pub fn clean_review_reason(t: &str) -> Option<String> {
 /// no new version and `updated_at` untouched, with a new stamp so it travels. `false` if it already had it.
 pub fn set_review_reason(db: &mut Connection, id: &str, reason: &str) -> Result<bool> {
     let id = resolve_id(db, id)?;
-    let Some(reason) = clean_review_reason(reason) else { return Ok(false) };
     let tx = write_tx(db)?;
-    let extra: String = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [&id], |f| f.get(0))?;
+    let r = set_review_reason_in(&tx, &id, reason)?;
+    tx.commit()?;
+    Ok(r)
+}
+
+/// [`set_review_reason`] inside an already open transaction (the caller commits), with the full id.
+pub(crate) fn set_review_reason_in(tx: &Transaction, id: &str, reason: &str) -> Result<bool> {
+    let Some(reason) = clean_review_reason(reason) else { return Ok(false) };
+    let extra: String = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [id], |f| f.get(0))?;
     let mut o: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&extra).unwrap_or_default();
     if o.get(REVIEW_REASON_KEY).and_then(|v| v.as_str()) == Some(reason.as_str()) {
         return Ok(false);
     }
     o.insert(REVIEW_REASON_KEY.into(), reason.into());
-    let hlc = crate::clock::stamp_after(&tx, &hlc_of(&tx, &id)?)?;
+    let hlc = crate::clock::stamp_after(tx, &hlc_of(tx, id)?)?;
     tx.execute("UPDATE memory SET extra = ?2, hlc = ?3 WHERE id = ?1", params![id, serde_json::to_string(&o)?, hlc])?;
-    tx.commit()?;
     Ok(true)
 }
 
@@ -2267,20 +2508,28 @@ pub fn set_review_reason(db: &mut Connection, id: &str, reason: &str) -> Result<
 pub fn set_validity(db: &mut Connection, id: &str, from: Option<&str>, until: Option<&str>) -> Result<(Option<crate::validity::Validity>, bool)> {
     let id = resolve_id(db, id)?;
     let tx = write_tx(db)?;
-    let extra: String = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [&id], |f| f.get(0))?;
+    let r = set_validity_in(&tx, &id, from, until, Actor::Person)?;
+    tx.commit()?;
+    Ok(r)
+}
+
+/// [`set_validity`] inside an already open transaction (the caller commits), with the full id. An agent can't
+/// change it in a protected memory.
+pub(crate) fn set_validity_in(tx: &Transaction, id: &str, from: Option<&str>, until: Option<&str>, actor: Actor) -> Result<(Option<crate::validity::Validity>, bool)> {
+    let extra: String = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [id], |f| f.get(0))?;
     let mut o: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&extra).unwrap_or_default();
     let before = o.get(crate::validity::KEY).and_then(|v| crate::validity::from_column(Some(&v.to_string())));
     let after = crate::validity::changed(before.as_ref(), from, until)?;
     if after == before {
         return Ok((after, false));
     }
+    protection::check_validity(tx, actor, id)?;
     match &after {
         Some(v) => o.insert(crate::validity::KEY.into(), serde_json::to_value(v)?),
         None => o.remove(crate::validity::KEY),
     };
-    let hlc = crate::clock::stamp_after(&tx, &hlc_of(&tx, &id)?)?;
+    let hlc = crate::clock::stamp_after(tx, &hlc_of(tx, id)?)?;
     tx.execute(&format!("UPDATE memory SET extra = ?2, hlc = ?3, updated_at = {NOW} WHERE id = ?1"), params![id, serde_json::to_string(&o)?, hlc])?;
-    tx.commit()?;
     Ok((after, true))
 }
 
@@ -2290,14 +2539,20 @@ pub fn set_validity(db: &mut Connection, id: &str, from: Option<&str>, until: Op
 pub fn add_evidence(db: &mut Connection, id: &str, new_ones: &[crate::evidence::Evidence]) -> Result<bool> {
     let id = resolve_id(db, id)?;
     let tx = write_tx(db)?;
-    let extra: String = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [&id], |f| f.get(0))?;
+    let r = add_evidence_in(&tx, &id, new_ones)?;
+    tx.commit()?;
+    Ok(r)
+}
+
+/// [`add_evidence`] inside an already open transaction (the caller commits), with the full id.
+pub(crate) fn add_evidence_in(tx: &Transaction, id: &str, new_ones: &[crate::evidence::Evidence]) -> Result<bool> {
+    let extra: String = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [id], |f| f.get(0))?;
     let mut o: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&extra).unwrap_or_default();
     if !crate::evidence::add(&mut o, new_ones) {
         return Ok(false);
     }
-    let hlc = crate::clock::stamp_after(&tx, &hlc_of(&tx, &id)?)?;
+    let hlc = crate::clock::stamp_after(tx, &hlc_of(tx, id)?)?;
     tx.execute("UPDATE memory SET extra = ?2, hlc = ?3 WHERE id = ?1", params![id, serde_json::to_string(&o)?, hlc])?;
-    tx.commit()?;
     Ok(true)
 }
 

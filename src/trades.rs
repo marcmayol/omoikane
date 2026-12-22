@@ -1254,6 +1254,21 @@ pub fn create_trade_memory(
     source: &str,
     model: Option<&crate::embed::Model>,
 ) -> Result<Memory> {
+    let tx = crate::memory::write_tx(db)?;
+    let m = create_trade_memory_in(&tx, current, c, tags, source, model)?;
+    tx.commit()?;
+    Ok(m)
+}
+
+/// [`create_trade_memory`] inside an already open transaction (the caller commits).
+pub(crate) fn create_trade_memory_in(
+    db: &rusqlite::Transaction,
+    current: &Memory,
+    c: &crate::memory::Changes,
+    tags: Vec<String>,
+    source: &str,
+    model: Option<&crate::embed::Model>,
+) -> Result<Memory> {
     let (title, content) = crate::memory::text_after(current, c)?;
     let data = crate::memory::data_of(db, &[current.id.as_str()])?.remove(&current.id);
     let new = crate::memory::NewMemory {
@@ -1266,11 +1281,12 @@ pub fn create_trade_memory(
         tags,
         pinned: c.pinned.unwrap_or(current.pinned),
         source: source.to_string(),
+        actor: c.actor,
         ..Default::default()
     };
-    let m = crate::memory::save(db, new, model)?;
+    let m = crate::memory::insert_in(db, &ulid::Ulid::generate().to_string(), new, None, model)?;
     if let Some(d) = data {
-        crate::memory::set_data(db, &m.id, Some(d))?;
+        crate::memory::put_data_in(db, &m.id, Some(d))?;
     }
     Ok(m)
 }

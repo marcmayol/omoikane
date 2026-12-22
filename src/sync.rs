@@ -2424,6 +2424,7 @@ impl<'a> Applier<'a> {
                         evidence: Vec::new(),
                         review_reason: None,
                         valid: None,
+                        actor: Default::default(),
                     };
                     memory::save_with_id(db, &id, new_memory, &o, model)?;
                     r.created += 1;

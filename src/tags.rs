@@ -139,7 +139,7 @@ pub fn variant_pairs(db: &Connection, scope: &Scope) -> Result<Vec<(String, usiz
 
 /// Replaces tag `from` with `to` in every memory of the scope that carries it, each one with its
 /// version in the history. Returns how many changed. System tags are not merged.
-pub fn merge(db: &mut Connection, scope: &Scope, from: &str, to: &str) -> Result<usize> {
+pub fn merge(db: &mut Connection, scope: &Scope, from: &str, to: &str, actor: crate::protection::Actor) -> Result<usize> {
     let (from, to) = (from.trim().trim_start_matches('#').to_lowercase(), to.trim().trim_start_matches('#').to_lowercase());
     anyhow::ensure!(!from.is_empty() && !to.is_empty() && from != to, "{}", crate::tr!("give two different tags: --merge FROM TO", "di dos etiquetas distintas: --merge DE A"));
     anyhow::ensure!(
@@ -147,12 +147,14 @@ pub fn merge(db: &mut Connection, scope: &Scope, from: &str, to: &str) -> Result
         "{}",
         crate::tr!("«{}» and «{}»: tags with a meaning for Omoikane (open, blocking, status, draft, the ones with `:`…) are not merged", "«{}» y «{}»: las etiquetas con significado para Omoikane (open, blocking, status, draft, las que llevan `:`…) no se unen", from, to)
     );
+    // All or none: a protected decision (`protection`) may refuse it.
+    let tx = crate::memory::write_tx(db)?;
     let ids: Vec<String> = {
-        let mut q = db.prepare(&format!("SELECT m.id FROM memory m WHERE EXISTS (SELECT 1 FROM json_each(m.tags) j WHERE j.value = ?1) AND {}", scope.sql()))?;
+        let mut q = tx.prepare(&format!("SELECT m.id FROM memory m WHERE EXISTS (SELECT 1 FROM json_each(m.tags) j WHERE j.value = ?1) AND {}", scope.sql()))?;
         q.query_map([&from], |f| f.get(0))?.collect::<rusqlite::Result<_>>()?
     };
     for id in &ids {
-        let m = crate::memory::get(db, id)?;
+        let m = crate::memory::get(&tx, id)?;
         let mut tags: Vec<String> = Vec::new();
         for t in m.tags {
             let t = if t == from { to.clone() } else { t };
@@ -160,9 +162,10 @@ pub fn merge(db: &mut Connection, scope: &Scope, from: &str, to: &str) -> Result
                 tags.push(t);
             }
         }
-        let changes = crate::memory::Changes { tags: Some(tags), reason: Some(format!("tag «{from}» merged into «{to}»")), ..Default::default() };
-        crate::memory::update(db, id, changes, None)?;
+        let changes = crate::memory::Changes { tags: Some(tags), reason: Some(format!("tag «{from}» merged into «{to}»")), actor, ..Default::default() };
+        crate::memory::update_in(&tx, id, changes, None, None)?;
     }
+    tx.commit()?;
     Ok(ids.len())
 }
 

@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use clap::{Arg, ArgAction, Args, Command, CommandFactory, FromArgMatches, Parser, Subcommand};
+use omoikane::protection::Actor;
 use omoikane::search::{self, SearchOptions};
 use omoikane::memory::{self, Scope, Changes, Memory, NewMemory, Kind, Version};
 use omoikane::embed::Model;
@@ -256,13 +257,17 @@ struct ListArgs {
 #[derive(Args)]
 struct VerifyArgs {
     /// Memory id (its start is enough).
-    id: String,
+    #[arg(required_unless_present = "protect")]
+    id: Option<String>,
     /// Who verifies it. By default, your name in the sync (OMOIKANE_AUTHOR or the one you joined with), or the system user.
     #[arg(long, value_name = "NAME")]
     by: Option<String>,
     /// Remove its verification instead.
     #[arg(long, conflicts_with = "by")]
     unverify: bool,
+    /// Protect your verified memories from agents: on, off or status. With it on, an agent can't rewrite, forget, supersede, move or hide one: a new text, or forgetting it, waits for you as a proposal (`omoi proposals`). Off by default, and only for this database.
+    #[arg(long, value_name = "on|off|status", value_parser = ["on", "off", "status"], conflicts_with_all = ["id", "by", "unverify", "yes"])]
+    protect: Option<String>,
     /// Don't ask (for a program you drive, after you approved it there). Without it, omoi asks in a terminal and refuses elsewhere. It always refuses inside a coding agent's shell.
     #[arg(short, long)]
     yes: bool,
@@ -1031,7 +1036,16 @@ fn main() -> Result<()> {
     // Remember, update, forget and restore know which memory they touch and bring the review up to date
     // with only that one (`review::refresh_for`); an import or whatever is done in the view, all of it.
     let whole_review = matches!(cli.command, Commands::Import { .. } | Commands::Tui { .. });
-    let r = run(c, cli.command);
+    let r = run(c, cli.command).map_err(|e| {
+        // A protected memory in the way: which one, if it is seen from this folder.
+        if !omoikane::protection::is_denied(&e) {
+            return e;
+        }
+        match open_db(c).and_then(|db| Ok((Scope::from_project(&db, &project_of(c)?)?, db))) {
+            Ok((here, db)) => omoikane::protection::explain(&db, &here, e),
+            Err(_) => e,
+        }
+    });
     if writes && r.is_ok() {
         // Whatever needs reviewing is brought up to date for recall, which only reads (see `review`).
         if whole_review && let Ok(db) = open_db(c) {
@@ -1091,9 +1105,15 @@ fn export_okf(c: &Common, folder: &Path, space: Option<String>) -> Result<()> {
     Ok(())
 }
 
+/// Before reading what is imported: from an agent's shell, not over memories a person verified (`protection`).
+fn importing(c: &Common, dry_run: bool) -> Result<()> {
+    if dry_run { Ok(()) } else { omoikane::protection::refuse_if_any(&open_db(c)?, Actor::of_shell()) }
+}
+
 /// `omoi import --obsidian`: apart from `run` so as not to enlarge its stack frame.
 fn import_obsidian(c: &Common, vault: &Path, space: Option<String>, prefer: Option<&str>, dry_run: bool) -> Result<()> {
     use omoikane::obsidian::{Prefer, ExportScope};
+    importing(c, dry_run)?;
     let (mut db, model) = open_with_model(c)?;
     let what = match space {
         Some(s) => ExportScope::Space(project::find_space(&db, &s)?),
@@ -1216,6 +1236,7 @@ fn import_obsidian(c: &Common, vault: &Path, space: Option<String>, prefer: Opti
 
 /// `omoi import --okf`: apart from `run` so as not to enlarge its stack frame.
 fn import_okf(c: &Common, folder: &Path, space: Option<String>, global: bool, trust: bool, yes: bool, dry_run: bool) -> Result<()> {
+    importing(c, dry_run)?;
     // From the home folder, everything would go global (any project sees it): only if asked for.
     let current = project_of(c)?;
     anyhow::ensure!(
@@ -1479,7 +1500,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             let db = c.db.clone().unwrap_or_else(db::default_path);
             // The caller says who it is (the Claude Code mod sets mcp:claude-code).
             let origin = std::env::var("OMOIKANE_SOURCE").ok().filter(|o| !o.trim().is_empty()).unwrap_or_else(|| "mcp".into());
-            let out = omoikane::mcp::run_tool_full(db, c.dir.clone(), name.as_deref(), &args, &origin)?;
+            let out = omoikane::mcp::run_tool_full(db, c.dir.clone(), name.as_deref(), &args, &origin, Actor::Agent)?;
             let is_error = out.is_error;
             println!("{}", out.text);
             // The extra lines (a search's numbers) go to stderr, so stdout stays one JSON value, unless
@@ -1615,7 +1636,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 anyhow::bail!(tr!("--review-reason goes with a review date: add --tag review:YYYY-MM-DD too", "--review-reason va con una fecha de revisión: añade también --tag review:AAAA-MM-DD"));
             }
             let review_reason = review_reason.as_deref().and_then(memory::clean_review_reason);
-            let new_memory = NewMemory { project, space_id, kind: Some(kind), title, content, paths, tags, pinned, source, provenance, evidence, review_reason, valid, ..Default::default() };
+            let new_memory = NewMemory { project, space_id, kind: Some(kind), title, content, paths, tags, pinned, source, provenance, evidence, review_reason, valid, actor: Actor::of_shell(), ..Default::default() };
             if let Some(k) = key {
                 return remember_by_key(c, &mut db, &k, new_memory, data, model.as_ref(), &before);
             }
@@ -1730,6 +1751,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 reason,
                 replace: replace.into_iter().zip(with).collect(),
                 append,
+                actor: Actor::of_shell(),
                 ..Default::default()
             };
             let (mut db, model) = open_with_model(c)?;
@@ -1781,10 +1803,15 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 );
                 return Ok(());
             }
+            let extras = memory::Extras { data, evidence, review_reason, valid_from, valid_until };
+            if propose_instead(c, &mut db, &id, &changes, &extras, allow_leaks)? {
+                // Code 2, like the duplicates of `remember`: not an error, but the caller has to know it isn't done.
+                std::process::exit(2);
+            }
             // Only the data: no new version (like pinning it), and without `update`'s «nothing to change».
-            let gives_validity = valid_from.is_some() || valid_until.is_some();
+            let gives_validity = extras.valid_from.is_some() || extras.valid_until.is_some();
             if gives_validity {
-                omoikane::validity::changed(memory::get(&db, &id)?.valid.as_ref(), valid_from.as_deref(), valid_until.as_deref())?;
+                omoikane::validity::changed(memory::get(&db, &id)?.valid.as_ref(), extras.valid_from.as_deref(), extras.valid_until.as_deref())?;
             }
             let left_broken = {
                 let current = memory::get(&db, &id)?;
@@ -1794,30 +1821,9 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 }
             };
             let impact = omoikane::impact::Impact { broken_links: left_broken, ..Default::default() };
-            let data_only = (data.is_some() || !evidence.is_empty() || review_reason.is_some() || gives_validity) && no_changes(&changes);
-            let (mut m, changed) = if data_only {
-                (memory::get(&db, &id)?, Vec::new())
-            } else {
-                memory::update_with_changes(&mut db, &id, changes, model.as_ref())?
-            };
-            if let Some(d) = data {
-                warn_masked_data(&memory::set_data(&mut db, &m.id, d)?);
-            }
-            if !evidence.is_empty() && omoikane::trades::from_tags(&m.tags).is_empty() && memory::add_evidence(&mut db, &m.id, &evidence)? {
-                m = memory::get(&db, &m.id)?;
-            }
-            if let Some(r) = &review_reason {
-                anyhow::ensure!(
-                    omoikane::review::review_date_of(&m.tags).is_some(),
-                    tr!("--review-reason goes with a review date: add --tag review:YYYY-MM-DD too", "--review-reason va con una fecha de revisión: añade también --tag review:AAAA-MM-DD")
-                );
-                if memory::set_review_reason(&mut db, &m.id, r)? {
-                    m = memory::get(&db, &m.id)?;
-                }
-            }
-            if gives_validity && memory::set_validity(&mut db, &m.id, valid_from.as_deref(), valid_until.as_deref())?.1 {
-                m = memory::get(&db, &m.id)?;
-            }
+            let data_only = (extras.data.is_some() || !extras.evidence.is_empty() || extras.review_reason.is_some() || gives_validity) && no_changes(&changes);
+            let (m, changed, hidden) = memory::update_all(&mut db, &id, changes, !data_only, extras, model.as_ref())?;
+            warn_masked_data(&hidden);
             let _ = omoikane::review::refresh_for(&db, &before, std::slice::from_ref(&m.id));
             warn_redacted(&m);
             warn_unverified(&m);
@@ -1860,6 +1866,14 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 print!("{}", impact_text(&impact));
                 return Ok(());
             }
+            let actor = Actor::of_shell();
+            // A protected memory: an agent only proposes forgetting it (`--purge` is refused below).
+            if !purge && m.verified.is_some() && omoikane::protection::applies(&db, actor)? {
+                let here = Scope::from_project(&db, &project_of(c)?)?;
+                let r = omoikane::proposals::add(&mut db, &here, &m, omoikane::proposals::Wanted::Forget, "", "cli")?;
+                print_proposed(c, &m, "forget", &r)?;
+                std::process::exit(2);
+            }
             // Before asking: it is what the answer depends on. To stderr, like the question.
             eprint!("{}", impact_text(&impact));
             if !yes && !confirm_forget(&m, purge)? {
@@ -1867,7 +1881,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 return Ok(());
             }
             let before = omoikane::review::before(&db)?;
-            let m = if purge { memory::forget_for_good(&mut db, &m.id)? } else { memory::forget(&mut db, &m.id)? };
+            let m = if purge { memory::forget_for_good_as(&mut db, &m.id, actor)? } else { memory::forget_as(&mut db, &m.id, actor)? };
             let _ = omoikane::review::refresh_for(&db, &before, std::slice::from_ref(&m.id));
             if c.json {
                 let mut v = serde_json::to_value(&m)?;
@@ -2087,6 +2101,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
         Commands::Space { action } => spaces_cli(c, action.unwrap_or(SpaceAction::List)),
         Commands::Trades { action } => trades_cli(c, action.unwrap_or(TradesAction::List { all: false })),
         Commands::Tui { all } => {
+            omoikane::protection::refuse_if_any(&open_db(c)?, Actor::of_shell())?;
             let (mut db, model) = open_with_model(c)?;
             let project = project_of(c)?;
             let all = all || project::is_general(&project);
@@ -2095,6 +2110,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
         Commands::Import { okf: Some(folder), space, global, trust_verified, yes, dry_run, .. } => import_okf(c, &folder, space, global, trust_verified, yes, dry_run),
         Commands::Import { obsidian: Some(vault), space, prefer, dry_run, .. } => import_obsidian(c, &vault, space, prefer.as_deref(), dry_run),
         Commands::Import { file, force, dry_run, trust_verified, trust_file, .. } => {
+            importing(c, dry_run)?;
             let file = file.context("missing file")?;
             // A network file is not opened (see `project::is_local_path`).
             project::require_local(&file)?;
@@ -2759,7 +2775,7 @@ fn tags_cli(c: &Common, merge: Option<Vec<String>>, all: bool, project: Option<S
     let mut db = open_db(c)?;
     let scope = requested_scope(c, &db, all, project.as_deref(), space.as_deref())?;
     if let Some([from, a]) = merge.as_deref() {
-        let n = omoikane::tags::merge(&mut db, &scope, from, a)?;
+        let n = omoikane::tags::merge(&mut db, &scope, from, a, Actor::of_shell())?;
         if c.json {
             return json(&serde_json::json!({ "from": from, "to": a, "changed": n }));
         }
@@ -2885,7 +2901,7 @@ fn decisions_cli(c: &Common, d: DecisionsArgs) -> Result<()> {
             tr!("{id} is in another space: resolve it from that project", "{id} es de otro espacio: resuélvela desde ese proyecto")
         );
         let before = omoikane::review::before(&db)?;
-        let m = match memory::resolve_decision(&mut db, &id, answer, d.reason, d.allow_leaks)? {
+        let m = match memory::resolve_decision(&mut db, &id, answer, d.reason, d.allow_leaks, Actor::of_shell())? {
             Ok(m) => m,
             Err(leaks) => {
                 warn_leaks(c, &leaks)?;
@@ -3255,7 +3271,7 @@ fn paused_without_space_needs_force(db: &Connection, id: i64, target: i64, pause
 
 /// `omoi projects`.
 fn projects_cli(c: &Common, action: ProjectsAction) -> Result<()> {
-    let mut db = open_db(c)?;
+    let db = open_db(c)?;
     match action {
         ProjectsAction::List => {
             let base = Scope::from_project(&db, &project_of(c)?)?;
@@ -3311,18 +3327,16 @@ fn projects_cli(c: &Common, action: ProjectsAction) -> Result<()> {
                     project::space_key(&db, Some(d))?
                 ));
             }
-            if let Some(folder) = folder {
-                let new_path = project::of_dir(&folder)?;
-                let merged = project::move_to(&mut db, id, &new_path, force)?;
+            let new_path = folder.as_deref().map(project::of_dir).transpose()?;
+            let merged = project::move_as(&db, id, new_path.as_deref(), target, force, Actor::of_shell())?;
+            if let Some(new_path) = new_path {
                 if merged > 0 {
                     println!("{}", tr!("{new_path}: moved there (its {merged} memories joined it)", "{new_path}: movido allí (se le han sumado sus {merged} memorias)"));
                 } else {
                     println!("{}", tr!("moved to {new_path}", "movido a {new_path}"));
                 }
             }
-            if let (Some(s), Some(d)) = (space, target) {
-                project::assign_space(&db, id, Some(d))?;
-                db.execute("DELETE FROM meta WHERE k = 'personal:' || ?1", [id])?;
+            if let (Some(s), Some(_)) = (space, target) {
                 println!("{}", tr!("in the space «{s}» now", "ahora en el espacio «{s}»"));
                 if pause.is_some() {
                     println!("{}", tr!("it is no longer paused: it syncs again", "ya no está en pausa: vuelve a sincronizarse"));
@@ -3354,7 +3368,7 @@ fn projects_cli(c: &Common, action: ProjectsAction) -> Result<()> {
         }
         ProjectsAction::Merge { a, b, force } => {
             let (from, to) = (project::find(&db, &a)?, project::find(&db, &b)?);
-            let n = project::merge(&mut db, from, to, force)?;
+            let n = project::merge_as(&db, from, to, force, Actor::of_shell())?;
             println!("{}", tr!("merged: {n} memories moved to {b}", "fundidos: {n} memorias pasan a {b}"));
             Ok(())
         }
@@ -3413,8 +3427,7 @@ fn spaces_cli(c: &Common, action: SpaceAction) -> Result<()> {
                     "este proyecto se hizo personal a propósito (`omoi space unassign --force`): añade --force para meterlo en «{space_name}»"
                 ));
             }
-            project::assign_space(&db, id, Some(s))?;
-            db.execute("DELETE FROM meta WHERE k = 'personal:' || ?1", [id])?;
+            project::put_in_space(&db, id, s, Actor::of_shell())?;
             println!("{}", tr!("done: its memories are now seen only from the space «{space_name}» (and the home folder)", "hecho: sus memorias ya solo se ven desde el espacio «{space_name}» (y desde la carpeta de usuario)"));
             Ok(())
         }
@@ -3431,20 +3444,7 @@ fn spaces_cli(c: &Common, action: SpaceAction) -> Result<()> {
                     project::space_key(&db, Some(before))?
                 ));
             }
-            // What came from other computers through the space's repository belongs to the client, not to this
-            // person: it stays in the space, as a space memory (it still goes only to its
-            // repository and is no longer seen from this project). What was written here leaves with the project.
-            let mut kept_in_space = 0;
-            if let Some(before) = project::space_of(&db, id)? {
-                kept_in_space = db.execute(
-                    "UPDATE memory SET project_id = 0, space_id = ?2 WHERE project_id = ?1 AND source LIKE 'sync:%'",
-                    rusqlite::params![id, before],
-                )?;
-            }
-            project::assign_space(&db, id, None)?;
-            // The person has decided it is personal: putting it in a space again will require --force,
-            // even if a client's repository keeps proposing it.
-            db.execute("INSERT OR REPLACE INTO meta(k, v) VALUES ('personal:' || ?1, '1')", [id])?;
+            let kept_in_space = project::take_out_of_space(&db, id, Actor::of_shell())?;
             println!("{}", tr!("done: the project is no longer in a space", "hecho: el proyecto ya no está en ningún espacio"));
             if kept_in_space > 0 {
                 println!(
@@ -3458,6 +3458,47 @@ fn spaces_cli(c: &Common, action: SpaceAction) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// `update` on a protected memory from an agent's shell: a new text is left as a proposal (`proposals`), and said.
+/// False if it is to be written as usual.
+fn propose_instead(c: &Common, db: &mut Connection, id: &str, changes: &Changes, extras: &memory::Extras, allow_leaks: bool) -> Result<bool> {
+    use omoikane::{proposals, protection};
+    let m = memory::get(db, id)?;
+    if m.verified.is_none() || !protection::applies(db, changes.actor)? {
+        return Ok(false);
+    }
+    let Some((title, content, kind)) = proposals::new_text(&m, changes)? else { return Ok(false) };
+    if proposals::changes_more(db, &m, changes, extras)? {
+        return Err(protection::deny_mixed(&m.id));
+    }
+    let here = Scope::from_project(db, &project_of(c)?)?;
+    let wanted = proposals::Wanted::Text { title, content, kind, leaks_allowed: allow_leaks };
+    let r = proposals::add(db, &here, &m, wanted, changes.reason.as_deref().unwrap_or_default(), "cli")?;
+    print_proposed(c, &m, "text", &r)?;
+    Ok(true)
+}
+
+fn print_proposed(c: &Common, m: &Memory, op: &str, r: &omoikane::proposals::Added) -> Result<()> {
+    use omoikane::proposals::Added;
+    if c.json {
+        return json(&omoikane::proposals::answer(m, op, r));
+    }
+    println!(
+        "{}",
+        match r {
+            Added::Waiting(n) => tr!(
+                "not done: {} was verified by a person and is protected, so this is proposal {n}, waiting for them to accept or reject it (`omoi proposals`, or Review in `omoi serve`)",
+                "sin hacer: a {} la verificó una persona y está protegida, así que esto es la propuesta {n}, a la espera de que la acepte o la rechace (`omoi proposals`, o Revisar en `omoi serve`)",
+                short_id(&m.id)
+            ),
+            Added::Rejected(x) => {
+                let why = if x.reason.is_empty() { String::new() } else { format!(": {}", x.reason) };
+                tr!("not done: that same change to {} was already rejected on {}{why}", "sin hacer: ese mismo cambio de {} ya se rechazó el {}{why}", short_id(&m.id), x.at.get(..10).unwrap_or(&x.at))
+            }
+        }
+    );
+    Ok(())
 }
 
 /// The trades of `remember` (`--trade`, or `trade:` tags set by hand), validated and without
@@ -3571,6 +3612,8 @@ fn trades_cli(c: &Common, action: TradesAction) -> Result<()> {
         }
     };
     let names = |v: &[String]| -> Result<Vec<String>> { v.iter().map(|o| trades::valid_name(o)).collect() };
+    // An agent can't hide a protected memory from the project by taking its trade away.
+    let keeping = |id: i64, f: &dyn Fn() -> Result<()>| omoikane::protection::keeping_verified(&db, Actor::of_shell(), &[(id, id)], false, f);
     let show_state = |id: i64| -> Result<()> {
         let e = trades::status(&db, id)?;
         if c.json {
@@ -3627,17 +3670,19 @@ fn trades_cli(c: &Common, action: TradesAction) -> Result<()> {
         }
         TradesAction::Remove { trades: os, project } => {
             let (id, _) = chosen(project)?;
-            trades::remove(&db, id, &names(&os)?)?;
+            let os = names(&os)?;
+            keeping(id, &|| trades::remove(&db, id, &os))?;
             show_state(id)
         }
         TradesAction::Set { trades: os, project } => {
             let (id, _) = chosen(project)?;
-            trades::set(&db, id, &names(&os)?)?;
+            let os = names(&os)?;
+            keeping(id, &|| trades::set(&db, id, &os))?;
             show_state(id)
         }
         TradesAction::Auto { project } => {
             let (id, path) = chosen(project)?;
-            trades::auto(&db, id, &path)?;
+            keeping(id, &|| trades::auto(&db, id, &path).map(|_| ()))?;
             show_state(id)
         }
     }
@@ -3686,6 +3731,9 @@ fn warn_unverified(m: &Memory) {
 /// `omoi verify`: only a person. In a terminal it asks; elsewhere, it requires `--yes`; inside an agent's
 /// shell it always refuses (see `verified`).
 fn verify_cli(c: &Common, v: VerifyArgs) -> Result<()> {
+    if v.protect.as_deref() == Some("status") {
+        return print_protection(c, omoikane::protection::is_on(&open_db(c)?)?);
+    }
     if let Some(var) = omoikane::verified::agent_shell() {
         bail!(tr!(
             "verifying is for a person, and this looks like a coding agent's shell ({var} is set): run it in your own terminal, or use the web view (`omoi serve --open`)",
@@ -3693,7 +3741,11 @@ fn verify_cli(c: &Common, v: VerifyArgs) -> Result<()> {
         ));
     }
     let mut db = open_db(c)?;
-    let m = memory::get(&db, &v.id)?;
+    if let Some(p) = v.protect {
+        omoikane::protection::set(&db, p == "on")?;
+        return print_protection(c, p == "on");
+    }
+    let m = memory::get(&db, &v.id.unwrap_or_default())?;
     if v.unverify {
         let was_verified = omoikane::verified::unverify(&mut db, &m.id)?;
         if c.json {
@@ -3723,6 +3775,24 @@ fn verify_cli(c: &Common, v: VerifyArgs) -> Result<()> {
     }
     let who = m.verified.as_ref().map(|x| x.by.clone()).unwrap_or(by);
     println!("{}", tr!("verified {} by {who}", "verificada {} por {who}", short_id(&m.id)));
+    Ok(())
+}
+
+fn print_protection(c: &Common, on: bool) -> Result<()> {
+    if c.json {
+        return json(&serde_json::json!({ "protect": on }));
+    }
+    println!(
+        "{}",
+        if on {
+            tr!(
+                "verified memories are protected: what an agent wants to change in one waits for you in `omoi proposals`",
+                "las memorias verificadas están protegidas: lo que un agente quiera cambiar en una te espera en `omoi proposals`"
+            )
+        } else {
+            tr!("verified memories are not protected: `omoi verify --protect on` protects them from agents", "las memorias verificadas no están protegidas: `omoi verify --protect on` las protege de los agentes")
+        }
+    );
     Ok(())
 }
 
@@ -4716,6 +4786,7 @@ fn in_spanish(c: Command) -> Command {
             ("id", "Id de la memoria (basta con el principio)."),
             ("by", "Quién la verifica. Por defecto, tu nombre en la sincronización (OMOIKANE_AUTHOR o con el que te uniste), o el usuario del sistema."),
             ("unverify", "Quitarle la verificación."),
+            ("protect", "Proteger de los agentes tus memorias verificadas: on, off o status. Encendida, un agente no puede reescribir, olvidar, sustituir, mover ni ocultar una: un texto nuevo, u olvidarla, te espera como propuesta (`omoi proposals`). Viene apagada, y vale solo para esta base."),
             ("yes", "Sin preguntar (para un programa que llevas tú, después de aprobarlo ahí). Sin él, omoi pregunta en una terminal y se niega en cualquier otro sitio. Dentro de la shell de un agente se niega siempre."),
         ]),
         ("review", "Lo que conviene revisar: memorias que otra más nueva contradice, estados viejos, rutas rotas, sin uso y demasiado largas.", &[
@@ -5072,7 +5143,7 @@ fn restore_cli(c: &Common, id: Option<String>) -> Result<()> {
     // With the id given, like `forget` and `get`: whoever types it in their terminal already has it. What is
     // limited by folder is what is shown without asking (the list) and what is deleted in bulk.
     let before = omoikane::review::before(&db)?;
-    let m = memory::restore(&mut db, &id, model.as_ref())?;
+    let m = memory::restore_as(&mut db, &id, Actor::of_shell(), model.as_ref())?;
     let _ = omoikane::review::refresh_for(&db, &before, std::slice::from_ref(&m.id));
     omoikane::sync::schedule(&c.db.clone().unwrap_or_else(db::default_path));
     if c.json {

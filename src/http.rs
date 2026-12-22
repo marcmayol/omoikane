@@ -57,6 +57,7 @@
 //! same space; from the user's folder, any): it never widens anything (403).
 
 use crate::memory::{self, Scope};
+use crate::protection::Actor;
 use crate::{db, mcp, tr};
 use anyhow::{Result, anyhow};
 use std::path::PathBuf;
@@ -679,7 +680,7 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
                         Err(e) => return Ok(error(400, &format!("{e:#}"))),
                     };
                     let before = crate::review::before(&base)?;
-                    match crate::verdicts::resolve(&base, &a, &b, &keep, &field("reason"), crate::verdicts::USER) {
+                    match crate::verdicts::resolve(&base, &a, &b, &keep, &field("reason"), crate::verdicts::USER, Actor::Person) {
                         Ok(superseded) => {
                             crate::review::refresh_for(&base, &before, &[])?;
                             crate::sync::schedule(&db_path);
@@ -928,7 +929,7 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
                 // as over MCP (`search`, `get`, `update`, `forget`… don't leave the space).
                 (Method::Get, "/tools") => {
                     drop(base);
-                    let (text, _) = mcp::run_tool(db_path, m.dir, None, "", "http")?;
+                    let (text, _) = mcp::run_tool(db_path, m.dir, None, "", "http", Actor::Agent)?;
                     Ok(json(200, text))
                 }
                 (Method::Get, "/search") => {
@@ -938,14 +939,14 @@ pub fn serve(db: PathBuf, dir: Option<PathBuf>, port: u16, open: bool, to: Optio
                     if let Some(n) = param("limit").and_then(|n| n.parse::<u64>().ok()) {
                         args["limit"] = n.into();
                     }
-                    let out = mcp::run_tool_full(db_path, m.dir, Some("search"), &args.to_string(), "http")?;
+                    let out = mcp::run_tool_full(db_path, m.dir, Some("search"), &args.to_string(), "http", Actor::Agent)?;
                     Ok(with_counts(json(if out.is_error { 400 } else { 200 }, out.text), out.counts))
                 }
                 (Method::Post, r) if r.starts_with("/tools/") => {
                     drop(base);
                     let name = &r["/tools/".len()..];
                     let body = read_body(&mut request)?;
-                    match mcp::run_tool_full(db_path, m.dir, Some(name), &body, "http") {
+                    match mcp::run_tool_full(db_path, m.dir, Some(name), &body, "http", Actor::Agent) {
                         Ok(out) => Ok(with_counts(json(if out.is_error { 400 } else { 200 }, out.text), out.counts)),
                         Err(e) => Ok(error(400, &format!("{e:#}"))),
                     }

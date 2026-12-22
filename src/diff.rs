@@ -433,6 +433,22 @@ pub fn between(db: &Connection, scope: &Scope, w: &Window, limit: usize) -> Resu
 /// middle goes through a longest common subsequence when it is small, and is otherwise all removed
 /// and added.
 pub fn line_diff(a: &str, b: &str, max: usize) -> (Vec<String>, usize, usize) {
+    let (ops, removed, added) = line_ops(a, b);
+    let cut = |l: &str| {
+        let l = l.trim_end();
+        if l.chars().count() <= LINE_CHARS { l.to_string() } else { format!("{}…", l.chars().take(LINE_CHARS).collect::<String>()) }
+    };
+    let lines = ops.into_iter().filter(|(_, l)| !l.trim().is_empty()).take(max).map(|(c, l)| format!("{c} {}", cut(l))).collect();
+    (lines, removed, added)
+}
+
+/// [`line_diff`] whole, with every line as long as it is: for whoever decides on the change.
+pub fn whole_diff(a: &str, b: &str) -> String {
+    line_ops(a, b).0.into_iter().map(|(c, l)| format!("{c} {l}")).collect::<Vec<_>>().join("\n")
+}
+
+/// The changed lines (`-`, `+`) and how many of each.
+fn line_ops<'a>(a: &'a str, b: &'a str) -> (Vec<(char, &'a str)>, usize, usize) {
     let (x, y): (Vec<&str>, Vec<&str>) = (a.lines().collect(), b.lines().collect());
     let start = x.iter().zip(&y).take_while(|(p, q)| p == q).count();
     let end = x[start..].iter().rev().zip(y[start..].iter().rev()).take_while(|(p, q)| p == q).count();
@@ -465,12 +481,7 @@ pub fn line_diff(a: &str, b: &str, max: usize) -> (Vec<String>, usize, usize) {
     }
     let removed = ops.iter().filter(|(c, _)| *c == '-').count();
     let added = ops.len() - removed;
-    let cut = |l: &str| {
-        let l = l.trim_end();
-        if l.chars().count() <= LINE_CHARS { l.to_string() } else { format!("{}…", l.chars().take(LINE_CHARS).collect::<String>()) }
-    };
-    let lines = ops.into_iter().filter(|(_, l)| !l.trim().is_empty()).take(max).map(|(c, l)| format!("{c} {}", cut(l))).collect();
-    (lines, removed, added)
+    (ops, removed, added)
 }
 
 #[cfg(test)]

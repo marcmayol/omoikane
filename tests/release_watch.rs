@@ -39,7 +39,7 @@ impl Fixture {
     }
 
     fn ok(&self, name: &str, args: Value) -> Value {
-        let (t, error) = omoikane::mcp::run_tool(self.db.clone(), Some(self.project.clone()), Some(name), &args.to_string(), "test").unwrap();
+        let (t, error) = omoikane::mcp::run_tool(self.db.clone(), Some(self.project.clone()), Some(name), &args.to_string(), "test", omoikane::protection::Actor::Agent).unwrap();
         assert!(!error, "{name}: {t}");
         serde_json::from_str(&t).unwrap()
     }

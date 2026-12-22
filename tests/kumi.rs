@@ -166,7 +166,7 @@ fn cli_and_tool_give_the_same_json() {
     assert!(t.lines().next().unwrap().contains("BLOCKING"), "{t}");
 
     // The MCP tool: the same, and it doesn't leave the space either.
-    let call = |args: serde_json::Value| omoikane::mcp::run_tool(f.dir.join("o.db"), Some(PathBuf::from(&f.acme)), Some("decisions"), &args.to_string(), "test").unwrap();
+    let call = |args: serde_json::Value| omoikane::mcp::run_tool(f.dir.join("o.db"), Some(PathBuf::from(&f.acme)), Some("decisions"), &args.to_string(), "test", omoikane::protection::Actor::Agent).unwrap();
     let (t, error) = call(serde_json::json!({ "blocking": true }));
     assert!(!error, "{t}");
     let m: serde_json::Value = serde_json::from_str(&t).unwrap();
@@ -325,7 +325,7 @@ fn list_by_tag_with_data() {
     // `get` gives the data; the `recent` tool with `tags`, same as `list`.
     let g = json(omoi(&f.dir, root, &["get", &id, "--json"], None));
     assert_eq!(g["data"], profile);
-    let (t, error) = omoikane::mcp::run_tool(f.dir.join("o.db"), Some(PathBuf::from(&f.acme)), Some("recent"), r#"{"tags":["kumi-perfil"]}"#, "test").unwrap();
+    let (t, error) = omoikane::mcp::run_tool(f.dir.join("o.db"), Some(PathBuf::from(&f.acme)), Some("recent"), r#"{"tags":["kumi-perfil"]}"#, "test", omoikane::protection::Actor::Agent).unwrap();
     assert!(!error, "{t}");
     let r: serde_json::Value = serde_json::from_str(&t).unwrap();
     assert_eq!((r.as_array().unwrap().len(), &r[0]["data"]), (1, &profile), "{r}");
@@ -359,7 +359,7 @@ fn data_is_not_searched_and_changes_on_its_own() {
     assert!(json(omoi(&f.dir, root, &["history", &id, "--json"], None)).as_array().unwrap().is_empty());
     assert_ne!(hlc(&db::open(&f.dir.join("o.db")).unwrap()), before);
     // Through MCP: `data: null` removes it; without `data`, it's left alone.
-    let call = |args: serde_json::Value| omoikane::mcp::run_tool(f.dir.join("o.db"), Some(PathBuf::from(&f.acme)), Some("update"), &args.to_string(), "test").unwrap();
+    let call = |args: serde_json::Value| omoikane::mcp::run_tool(f.dir.join("o.db"), Some(PathBuf::from(&f.acme)), Some("update"), &args.to_string(), "test", omoikane::protection::Actor::Agent).unwrap();
     call(serde_json::json!({ "id": id, "title": "Perfil con datos, retitulado" }));
     assert_eq!(json(omoi(&f.dir, root, &["get", &id, "--json"], None))["data"]["fase"], "beta");
     call(serde_json::json!({ "id": id, "data": null }));
@@ -414,7 +414,7 @@ fn blocking_task_decision_then_resolved() {
     let o = omoi(&f.dir, root, &["decisions", "--resolve", &globex_id, "--answer", "sí"], None);
     assert!(!o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
     // Through MCP: the same, and it doesn't cross spaces either.
-    let call = |args: serde_json::Value| omoikane::mcp::run_tool(f.dir.join("o.db"), Some(PathBuf::from(&f.acme)), Some("decisions"), &args.to_string(), "test").unwrap();
+    let call = |args: serde_json::Value| omoikane::mcp::run_tool(f.dir.join("o.db"), Some(PathBuf::from(&f.acme)), Some("decisions"), &args.to_string(), "test", omoikane::protection::Actor::Agent).unwrap();
     let (t, error) = call(serde_json::json!({ "resolve": globex_id, "answer": "sí" }));
     assert!(error, "{t}");
     let other = json(omoi(&f.dir, root, &["decisions", "--blocking", "--tag", "tarea:t7", "--json"], None))[0]["id"].as_str().unwrap().to_string();

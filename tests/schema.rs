@@ -285,7 +285,7 @@ fn through_mcp_spaces_do_not_cross_either() {
     drop(db);
     let path = dir.join("o.db");
     let call = |from: &str, name: &str, args: serde_json::Value| -> (String, bool) {
-        omoikane::mcp::run_tool(path.clone(), Some(PathBuf::from(from)), Some(name), &args.to_string(), "test").unwrap()
+        omoikane::mcp::run_tool(path.clone(), Some(PathBuf::from(from)), Some(name), &args.to_string(), "test", omoikane::protection::Actor::Agent).unwrap()
     };
     let (t, error) = call(&a_web, "search", serde_json::json!({ "query": "zafiro", "all_projects": true }));
     assert!(!error && t.contains("Acme app") && !t.contains("Globex"), "{t}");
@@ -618,7 +618,7 @@ fn by_id_spaces_do_not_cross_either() {
     drop(db);
     let path = dir.join("o.db");
     let call = |from: &str, name: &str, args: serde_json::Value| -> (String, bool) {
-        omoikane::mcp::run_tool(path.clone(), Some(PathBuf::from(from)), Some(name), &args.to_string(), "test").unwrap()
+        omoikane::mcp::run_tool(path.clone(), Some(PathBuf::from(from)), Some(name), &args.to_string(), "test", omoikane::protection::Actor::Agent).unwrap()
     };
     for (name, args) in [
         ("get", serde_json::json!({ "id": globex })),
@@ -676,7 +676,7 @@ fn remember_neither_judges_nor_names_another_space() {
     drop(db);
     let path = dir.join("o.db");
     let call = |from: &str, args: serde_json::Value| -> (String, bool) {
-        omoikane::mcp::run_tool(path.clone(), Some(PathBuf::from(from)), Some("remember"), &args.to_string(), "test").unwrap()
+        omoikane::mcp::run_tool(path.clone(), Some(PathBuf::from(from)), Some("remember"), &args.to_string(), "test", omoikane::protection::Actor::Agent).unwrap()
     };
     let home = std::env::home_dir().unwrap().display().to_string();
     let cases = [
@@ -697,7 +697,7 @@ fn remember_neither_judges_nor_names_another_space() {
         assert_eq!(one(&db, "SELECT count(*) FROM verdict"), 0);
     }
     // From the user's folder, the `update` error across spaces doesn't state ids or names either.
-    let (t, error) = omoikane::mcp::run_tool(path.clone(), Some(PathBuf::from(&home)), Some("update"), &serde_json::json!({ "id": acme, "supersedes": [globex], "reason": "x" }).to_string(), "test").unwrap();
+    let (t, error) = omoikane::mcp::run_tool(path.clone(), Some(PathBuf::from(&home)), Some("update"), &serde_json::json!({ "id": acme, "supersedes": [globex], "reason": "x" }).to_string(), "test", omoikane::protection::Actor::Agent).unwrap();
     assert!(error && t.contains("different spaces") && !t.contains(&globex) && !t.contains(&acme) && !t.contains("globex") && !t.contains("acme"), "{t}");
     // Within its space, it does judge.
     let (t, error) = call(&a_web, serde_json::json!({ "title": "Puerto nuevo de Acme", "content": "Ahora el 8443.", "kind": "fact", "supersedes": [acme], "force": true }));

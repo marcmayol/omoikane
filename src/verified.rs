@@ -484,10 +484,17 @@ pub fn verify(db: &mut Connection, id: &str, by: &str) -> Result<Memory> {
 /// OKF `verified` when importing it; if not understood, now). If it already has that same seal and
 /// it holds, it doesn't put it again (doesn't change its timestamp): returns the memory and whether it put it.
 pub fn verify_at(db: &mut Connection, id: &str, by: &str, at: Option<&str>) -> Result<(Memory, bool)> {
+    let tx = crate::memory::write_tx(db)?;
+    let r = verify_in(&tx, id, by, at)?;
+    tx.commit()?;
+    Ok(r)
+}
+
+/// [`verify_at`] inside an already open transaction (the caller commits).
+pub(crate) fn verify_in(tx: &Transaction, id: &str, by: &str, at: Option<&str>) -> Result<(Memory, bool)> {
     let by = by.split_whitespace().collect::<Vec<_>>().join(" ");
     ensure!(!by.is_empty(), tr!("who verifies it? Give --by <name>", "¿quién la verifica? Di --by <nombre>"));
     ensure!(by.chars().count() <= 100, tr!("--by: up to 100 characters", "--by: hasta 100 caracteres"));
-    let tx = crate::memory::write_tx(db)?;
     let (kind, title, content): (String, String, String) =
         tx.query_row("SELECT kind, title, content FROM memory WHERE id = ?1", [id], |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?)))?;
     // The given date, in Omoikane's form (`…T…:…:….mmmZ`, in UTC); if not understood, now.
@@ -505,22 +512,20 @@ pub fn verify_at(db: &mut Connection, id: &str, by: &str, at: Option<&str>) -> R
         Some(a) => a,
         None => tx.query_row(&format!("SELECT {NOW}"), [], |f| f.get(0))?,
     };
-    let before = crate::memory::read(&tx, id)?;
+    let before = crate::memory::read(tx, id)?;
     if before.verified.as_ref().is_some_and(|v| v.by == by && v.at == at) {
         return Ok((before, false));
     }
     let mut seal = Seal { by, at, sha: fingerprint(&kind, &title, &content), mac: String::new() };
     // Signed with this person's seal key (see `SealKeys`): so it counts as theirs on their other
     // machines even if it arrives through a space's repository.
-    if let Some(k) = seal_keys(&tx, true)?.sign {
+    if let Some(k) = seal_keys(tx, true)?.sign {
         seal.mac = to_hex(&hmac(&k, mac_text(id, &seal).as_bytes()));
     }
-    set_seal(&tx, id, Some(serde_json::to_value(seal)?))?;
+    set_seal(tx, id, Some(serde_json::to_value(seal)?))?;
     // If it was marked as another person's (`FOREIGN_SEAL_PREFIX`), no longer: now it's theirs.
     tx.execute("DELETE FROM meta WHERE k = ?1", [format!("{FOREIGN_SEAL_PREFIX}{id}")])?;
-    let m = crate::memory::read(&tx, id)?;
-    tx.commit()?;
-    Ok((m, true))
+    Ok((crate::memory::read(tx, id)?, true))
 }
 
 /// Removes its verification and records when ([`UNVERIFIED_AT_KEY`]): reimporting a bundle exported

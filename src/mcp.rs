@@ -7,7 +7,8 @@
 use crate::search::{self, SearchOptions};
 use crate::embed::Model;
 use crate::memory::{self, Scope, Changes, Memory, NewMemory, Kind};
-use crate::{db, models, project, vectors, verdicts};
+use crate::protection::{self, Actor};
+use crate::{db, models, project, proposals, vectors, verdicts};
 use anyhow::Result;
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
@@ -45,6 +46,7 @@ Call `context` at the start of a session to get the user's preferences and pinne
 pub struct Server {
     db: PathBuf,
     dir: Option<PathBuf>,
+    actor: Actor,
     model: Arc<Mutex<Option<Arc<Model>>>>,
     tool_router: ToolRouter<Self>,
 }
@@ -401,15 +403,20 @@ fn review_reason_for(has_date: bool, reason: Option<&str>) -> Result<Option<Stri
 /// The verdicts the agent gives with `supersedes`, `contradicts` and `compatible` about `id`, with their
 /// reason (the `update`'s `reason`, or the new memory's title) and who signs them (`source`:
 /// the sync person or `agent:<client>`, see `verdicts::author`).
-fn judge(db: &Connection, id: &str, supersedes: Option<Vec<String>>, contradicts: Option<Vec<String>>, compatible: Option<Vec<String>>, reason: &str, source: &str) -> Result<usize> {
+#[allow(clippy::too_many_arguments)]
+fn judge(db: &Connection, id: &str, supersedes: Option<Vec<String>>, contradicts: Option<Vec<String>>, compatible: Option<Vec<String>>, reason: &str, source: &str, actor: Actor) -> Result<usize> {
     let author = verdicts::author(db, source, id);
     let mut n = 0;
     for old in supersedes.unwrap_or_default() {
+        protection::check_judged(db, actor, &memory::resolve_id(db, &old)?)?;
         verdicts::set(db, &old, id, verdicts::SUPERSEDED, reason, &author)?;
         n += 1;
     }
     for (list, relation) in [(contradicts, verdicts::CONTRADICTS), (compatible, verdicts::COMPATIBLE)] {
         for other in list.unwrap_or_default() {
+            if relation == verdicts::CONTRADICTS {
+                protection::check_judged(db, actor, &memory::resolve_id(db, &other)?)?;
+            }
             verdicts::set(db, id, &other, relation, reason, &author)?;
             n += 1;
         }
@@ -591,8 +598,9 @@ fn requested_space(db: &Connection, session_project: &str, p: Option<SpaceParam>
 // --- Server ----------------------------------------------------------------------------------------
 
 impl Server {
-    pub fn new(db: PathBuf, dir: Option<PathBuf>) -> Server {
-        Server { db, dir, model: Arc::new(Mutex::new(None)), tool_router: Self::tool_router() }
+    /// `actor`: who calls its tools. An agent, except from the web page.
+    pub fn new(db: PathBuf, dir: Option<PathBuf>, actor: Actor) -> Server {
+        Server { db, dir, actor, model: Arc::new(Mutex::new(None)), tool_router: Self::tool_router() }
     }
 
     fn model(&self) -> Result<Option<Arc<Model>>> {
@@ -623,7 +631,11 @@ impl Server {
             if let Err(e) = crate::trades::prepare(&db, &session_project) {
                 eprintln!("omoikane: trades: {e:#}");
             }
-            f(&mut db, model.as_deref(), &session_project)
+            // A protected memory in the way: which one, if it is seen from here.
+            f(&mut db, model.as_deref(), &session_project).map_err(|e| match Scope::from_project(&db, &session_project) {
+                Ok(here) => protection::explain(&db, &here, e),
+                Err(_) => e,
+            })
         })
         .await?
     }
@@ -631,6 +643,7 @@ impl Server {
     /// `remember`, with who saves it (`source`): `mcp:<client>` over MCP, whatever the caller says
     /// over `omoi tool` or HTTP.
     async fn save(&self, p: Remember, source: String) -> Result<CallToolResult, ErrorData> {
+        let actor = self.actor;
         let r = self
             .with_db(move |db, model, session_project| {
                 let kind = Some(p.kind.parse::<Kind>()?);
@@ -742,6 +755,7 @@ impl Server {
                     provenance,
                     // Trade ones, without evidence: its detail (a file, a quote) would be the project's.
                     evidence: evidence.clone(),
+                    actor,
                     ..Default::default()
                 };
                 let data = p.data.filter(|d| !d.is_null());
@@ -753,38 +767,45 @@ impl Server {
                 let before = crate::review::before(db)?;
                 // With a key: the one with that key in this scope, created or updated in the same transaction
                 // (with its data, if given).
+                let tx = memory::write_tx(db)?;
                 let (mut m, by_key, mut hidden) = match &key {
                     Some(k) => {
-                        let r = memory::save_by_key(db, k, new, data, model)?;
+                        let mut masked = Vec::new();
+                        let data = memory::ready_data(data, &mut masked)?;
+                        let r = memory::save_by_key_in(&tx, &memory::topic_key(k)?, new, data, masked, model)?;
                         (r.memory, Some((r.created, r.similar_keys)), r.redacted)
                     }
-                    None => (memory::save(db, new, model)?, None, Vec::new()),
+                    None => (memory::insert_in(&tx, &ulid::Ulid::generate().to_string(), new, None, model)?, None, Vec::new()),
                 };
-                // Once the memory is saved, what comes with it is written in its own steps (each in its
-                // transaction). If one fails, the agent is told the memory exists, with its id and what is
-                // missing, so it completes it with `update` instead of calling `remember` again and
-                // saving it twice.
+                // Once the memory is saved, what comes with it, in the same transaction. If something fails,
+                // the memory stays and the agent is told so, with its id and what is missing, so it completes
+                // it with `update` instead of calling `remember` again and saving it twice. If it is against a
+                // protected memory (someone may have verified it just now), nothing is saved.
                 let rest = (|| -> Result<usize> {
                     if let Some(d) = data_without_key {
-                        hidden = memory::set_data(db, &m.id, Some(d))?;
+                        hidden = memory::put_data_in(&tx, &m.id, Some(d))?;
                     }
                     // With a key it may have updated one that already existed: the evidence is added to it.
-                    if !evidence.is_empty() && memory::add_evidence(db, &m.id, &evidence)? {
-                        m = memory::get(db, &m.id)?;
+                    if !evidence.is_empty() && memory::add_evidence_in(&tx, &m.id, &evidence)? {
+                        m = memory::get(&tx, &m.id)?;
                     }
                     if let Some(x) = &review_reason
-                        && memory::set_review_reason(db, &m.id, x)?
+                        && memory::set_review_reason_in(&tx, &m.id, x)?
                     {
-                        m = memory::get(db, &m.id)?;
+                        m = memory::get(&tx, &m.id)?;
                     }
                     if let Some(v) = &valid
-                        && memory::set_validity(db, &m.id, Some(v.from.as_deref().unwrap_or("")), Some(v.until.as_deref().unwrap_or("")))?.1
+                        && memory::set_validity_in(&tx, &m.id, Some(v.from.as_deref().unwrap_or("")), Some(v.until.as_deref().unwrap_or("")), actor)?.1
                     {
-                        m = memory::get(db, &m.id)?;
+                        m = memory::get(&tx, &m.id)?;
                     }
                     // The reason for a verdict given when saving is the new memory itself: its title.
-                    judge(db, &m.id, Some(supersedes), Some(contradicts), None, &m.title, &source)
+                    judge(&tx, &m.id, Some(supersedes), Some(contradicts), None, &m.title, &source, actor)
                 })();
+                if rest.as_ref().is_err_and(protection::is_denied) {
+                    return Err(rest.unwrap_err());
+                }
+                tx.commit()?;
                 let judged = match rest {
                     Ok(n) => n,
                     Err(e) => {
@@ -898,12 +919,13 @@ impl Server {
 
     /// `update`, with who asks for it (`source`, as in `save`): signs the verdicts it carries.
     async fn change(&self, p: Update, source: String) -> Result<CallToolResult, ErrorData> {
+        let actor = self.actor;
         let r = self
             .with_db(move |db, model, session_project| {
                 let before = crate::review::before(db)?;
                 if p.restore.unwrap_or(false) {
                     let id = id_in_scope(db, session_project, &p.id, true)?;
-                    let m = memory::restore(db, &id, model)?;
+                    let m = memory::restore_as(db, &id, actor, model)?;
                     crate::review::refresh_for(db, &before, std::slice::from_ref(&m.id))?;
                     return Ok(serde_json::to_value(compact(m, false, None))?);
                 }
@@ -964,6 +986,7 @@ impl Server {
                     reason: p.reason,
                     replace: p.replace.unwrap_or_default().into_iter().map(|r| (r.find, r.with)).collect(),
                     append: p.append,
+                    actor,
                     ..Default::default()
                 };
                 let request = crate::trades::ChangeRequest {
@@ -986,6 +1009,22 @@ impl Server {
                 );
                 c.tags = plan.tags.clone();
                 let absorb = p.absorb.filter(|ids| !ids.is_empty());
+                // A protected memory: a new text waits for the person (`proposals`). Only the text: with
+                // anything else, nothing is done, rather than a part of it.
+                if current.verified.is_some()
+                    && !plan.create_new
+                    && protection::applies(db, actor)?
+                    && let Some((title, content, kind)) = proposals::new_text(&current, &c)?
+                {
+                    let judges = [&p.supersedes, &p.contradicts, &p.compatible].into_iter().flatten().any(|l| !l.is_empty());
+                    let evidence = crate::evidence::clean(p.evidence.clone().unwrap_or_default())?;
+                    let extras = memory::Extras { data: p.data.clone(), evidence, review_reason: review_reason.clone(), valid_from: p.valid_from.clone(), valid_until: p.valid_until.clone() };
+                    if judges || absorb.is_some() || plan.make_global || proposals::changes_more(db, &current, &c, &extras)? {
+                        return Err(protection::deny_mixed(&id));
+                    }
+                    let wanted = proposals::Wanted::Text { title, content, kind, leaks_allowed: p.allow_leaks.unwrap_or(false) };
+                    return Ok(proposals::answer(&current, "text", &proposals::add(db, &base, &current, wanted, &reason, &source)?));
+                }
                 // Absorbing takes the history, tags and paths of the absorbed ones: a client's things
                 // can't end up in a memory everyone sees (global or trade).
                 if let Some(ids) = &absorb {
@@ -1003,12 +1042,17 @@ impl Server {
                 if plan.create_new {
                     anyhow::ensure!(absorb.is_none(), "a client's memory becomes a new trade memory: promote it first, without `absorb`");
                     let tags = c.tags.clone().unwrap_or_else(|| current.tags.clone());
-                    let m = crate::trades::create_trade_memory(db, &current, &c, tags, &source, model)?;
-                    let hidden = match p.data {
-                        Some(d) => memory::set_data(db, &m.id, d)?,
-                        None => Vec::new(),
-                    };
-                    judge(db, &m.id, p.supersedes, p.contradicts, p.compatible, &reason, &source)?;
+                    let tx = memory::write_tx(db)?;
+                    let m = crate::trades::create_trade_memory_in(&tx, &current, &c, tags, &source, model)?;
+                    let rest = (|| -> Result<Vec<&'static str>> {
+                        let hidden = match p.data {
+                            Some(d) => memory::put_data_in(&tx, &m.id, d)?,
+                            None => Vec::new(),
+                        };
+                        judge(&tx, &m.id, p.supersedes, p.contradicts, p.compatible, &reason, &source, actor)?;
+                        Ok(hidden)
+                    })();
+                    let hidden = memory::commit_unless_denied(tx, rest)?;
                     crate::review::refresh_for(db, &before, std::slice::from_ref(&m.id))?;
                     let mut r = serde_json::to_value(compact(m.clone(), false, None))?;
                     with_redacted(&mut r, &m);
@@ -1052,30 +1096,23 @@ impl Server {
                 };
                 let data = p.data;
                 let evidence = crate::evidence::clean(p.evidence.unwrap_or_default())?;
+                // All in one transaction. If what comes with the change fails, the change stays, as always; if it
+                // is against a protected memory (someone may have verified it just now), nothing does.
+                let tx = memory::write_tx(db)?;
                 let (mut m, changed, absorbed) = if only_verdicts {
-                    (memory::get(db, &id)?, Vec::new(), Vec::new())
+                    (memory::get(&tx, &id)?, Vec::new(), Vec::new())
                 } else if let Some(ids) = absorb {
-                    memory::absorb(db, &id, &ids, c, model)?
+                    memory::absorb_in(&tx, &id, &ids, c, model)?
                 } else {
-                    let (m, changed) = memory::update_with_changes(db, &id, c, model)?;
+                    let (m, changed) = memory::update_in(&tx, &id, c, None, model)?;
                     (m, changed, Vec::new())
                 };
-                let hidden = match data {
-                    Some(d) => memory::set_data(db, &m.id, d)?,
-                    None => Vec::new(),
-                };
-                if !evidence.is_empty() && crate::trades::from_tags(&m.tags).is_empty() && memory::add_evidence(db, &m.id, &evidence)? {
-                    m = memory::get(db, &m.id)?;
-                }
-                if let Some(x) = &review_reason
-                    && memory::set_review_reason(db, &m.id, x)?
-                {
-                    m = memory::get(db, &m.id)?;
-                }
-                if (p.valid_from.is_some() || p.valid_until.is_some()) && memory::set_validity(db, &m.id, p.valid_from.as_deref(), p.valid_until.as_deref())?.1 {
-                    m = memory::get(db, &m.id)?;
-                }
-                judge(db, &m.id, p.supersedes, p.contradicts, p.compatible, &reason, &source)?;
+                let extras = memory::Extras { data, evidence, review_reason, valid_from: p.valid_from, valid_until: p.valid_until };
+                let rest = memory::add_extras_in(&tx, &mut m, extras, actor).and_then(|hidden| {
+                    judge(&tx, &m.id, p.supersedes, p.contradicts, p.compatible, &reason, &source, actor)?;
+                    Ok(hidden)
+                });
+                let hidden = memory::commit_unless_denied(tx, rest)?;
                 let touched: Vec<String> = std::iter::once(m.id.clone()).chain(absorbed.iter().cloned()).collect();
                 crate::review::refresh_for(db, &before, if only_verdicts { &[] } else { &touched })?;
                 let mut r = serde_json::to_value(compact(m.clone(), false, None))?;
@@ -1106,7 +1143,42 @@ impl Server {
                 Ok(r)
             })
             .await;
-        if r.is_ok() {
+        if r.as_ref().is_ok_and(|v| v.get("proposed").is_none()) {
+            crate::sync::schedule(&self.db);
+        }
+        Ok(r.map(|v| json(&v)).unwrap_or_else(failure))
+    }
+
+    /// `forget`, with who asks for it.
+    async fn discard(&self, p: Forget, source: String) -> Result<CallToolResult, ErrorData> {
+        let actor = self.actor;
+        let dry_run = p.dry_run.unwrap_or(false);
+        let r = self
+            .with_db(move |db, _, session_project| {
+                let id = id_in_scope(db, session_project, &p.id, false)?;
+                let consequences = crate::impact::of_forgetting(db, session_project, &id)?.to_json();
+                let mut r = if dry_run {
+                    let m = memory::get(db, &id)?;
+                    serde_json::json!({ "would_forget": m.id, "title": m.title })
+                } else if let Some(m) = Some(memory::get(db, &id)?).filter(|m| m.verified.is_some())
+                    && protection::applies(db, actor)?
+                {
+                    let here = Scope::from_project(db, session_project)?;
+                    proposals::answer(&m, "forget", &proposals::add(db, &here, &m, proposals::Wanted::Forget, "", &source)?)
+                } else {
+                    let before = crate::review::before(db)?;
+                    let m = memory::forget_as(db, &id, actor)?;
+                    crate::review::refresh_for(db, &before, std::slice::from_ref(&m.id))?;
+                    serde_json::json!({ "forgotten": m.id, "title": m.title })
+                };
+                if let Some(c) = consequences {
+                    r["consequences"] = c;
+                }
+                Ok(r)
+            })
+            .await;
+        // What is only proposed doesn't travel.
+        if r.as_ref().is_ok_and(|v| v.get("proposed").is_none()) && !dry_run {
             crate::sync::schedule(&self.db);
         }
         Ok(r.map(|v| json(&v)).unwrap_or_else(failure))
@@ -1183,31 +1255,8 @@ impl Server {
     }
 
     #[tool(description = "Forget a memory: it goes to the trash with its history for 30 days, and `update` with restore=true brings it back on every synced computer. Use it only when the memory is wrong or no longer applies; if it just changed, use `update`. The answer brings its `consequences`, if any: `[[links]]` left broken, memories that hold again or come off hold, skills left without their memory. With dry_run=true, only that.")]
-    async fn forget(&self, Parameters(p): Parameters<Forget>) -> Result<CallToolResult, ErrorData> {
-        let dry_run = p.dry_run.unwrap_or(false);
-        let r = self
-            .with_db(move |db, _, session_project| {
-                let id = id_in_scope(db, session_project, &p.id, false)?;
-                let consequences = crate::impact::of_forgetting(db, session_project, &id)?.to_json();
-                let mut r = if dry_run {
-                    let m = memory::get(db, &id)?;
-                    serde_json::json!({ "would_forget": m.id, "title": m.title })
-                } else {
-                    let before = crate::review::before(db)?;
-                    let m = memory::forget(db, &id)?;
-                    crate::review::refresh_for(db, &before, std::slice::from_ref(&m.id))?;
-                    serde_json::json!({ "forgotten": m.id, "title": m.title })
-                };
-                if let Some(c) = consequences {
-                    r["consequences"] = c;
-                }
-                Ok(r)
-            })
-            .await;
-        if r.is_ok() && !dry_run {
-            crate::sync::schedule(&self.db);
-        }
-        Ok(r.map(|v| json(&v)).unwrap_or_else(failure))
+    async fn forget(&self, peer: Peer<RoleServer>, Parameters(p): Parameters<Forget>) -> Result<CallToolResult, ErrorData> {
+        self.discard(p, source_of(&peer)).await
     }
 
     #[tool(description = "Turn a memory into a skill of this repository: writes `.agents/skills/<name>/SKILL.md` (Codex, Cursor, Gemini CLI, Copilot, OpenCode…) and `.claude/skills/<name>/SKILL.md` (Claude Code), with the memory's id, so every agent and teammate loads it once committed. `id` can also be a few words; several matches come back as an error listing them. With suggest=true, the project's memories that could be skills, with ids: offer them when the user asks what could be a skill. Without id, lists the repository's skills from Omoikane: up_to_date, outdated (the memory changed: refresh), edited (by hand: left alone) or orphan (its memory is gone). Refuses a memory that looks like it holds a secret. Tell the user to commit the files; never commit them yourself unless asked.")]
@@ -1338,6 +1387,7 @@ impl Server {
 
     #[tool(description = "The open decisions waiting for the user (kind decision, tag `open`) in this project, its space's and the global ones (or in `project`, `space` or every project of the space with all_projects): blocking first (priority `blocking`: work can't go on without the answer), then the ones for later (priority `later`), newest first within each. With blocking=true, only the blocking ones. With `resolve` and `answer`, closes one; with `contradiction` (two ids), `keep` and `answer`, settles two memories that contradict each other with what the user said.")]
     async fn decisions(&self, Parameters(p): Parameters<Decisions>) -> Result<CallToolResult, ErrorData> {
+        let actor = self.actor;
         let r = self
             .with_db(move |db, _, session_project| {
                 if let Some(ids) = p.contradiction {
@@ -1349,7 +1399,7 @@ impl Server {
                     anyhow::ensure!(!answer.trim().is_empty(), "`answer`: what the user said (their words); ask them which one holds");
                     let keep = verdicts::Keep::parse(db, p.keep.as_deref().unwrap_or_default())?;
                     let before = crate::review::before(db)?;
-                    let superseded = verdicts::resolve(db, &a, &b, &keep, &answer, verdicts::USER)?;
+                    let superseded = verdicts::resolve(db, &a, &b, &keep, &answer, verdicts::USER, actor)?;
                     crate::review::refresh_for(db, &before, &[])?;
                     return Ok(serde_json::json!({
                         "resolved": true,
@@ -1362,7 +1412,7 @@ impl Server {
                     let id = id_in_scope(db, session_project, &id, false)?;
                     let answer = p.answer.unwrap_or_default();
                     let before = crate::review::before(db)?;
-                    let m = match memory::resolve_decision(db, &id, &answer, p.reason, p.allow_leaks.unwrap_or(false))? {
+                    let m = match memory::resolve_decision(db, &id, &answer, p.reason, p.allow_leaks.unwrap_or(false), actor)? {
                         Ok(m) => m,
                         Err(leaks) => return Ok(serde_json::json!({ "resolved": false, "trade_leaks": leaks, "hint": crate::trades::LEAKS_NOTICE })),
                     };
@@ -1403,16 +1453,17 @@ pub struct ToolOutput {
 /// A tool without a server, for clients that don't speak MCP (the Claude Code plugin's mod):
 /// the same tools and the same responses. With no name, the list of tools with their schemas
 /// and the instructions. Returns the text and whether the tool answered with an error.
-/// `source` is the `source` of whatever `remember` saves and signs `update`'s verdicts.
+/// `source` is the `source` of whatever `remember` saves and signs `update`'s verdicts. `actor`: who calls, which
+/// the caller has to know (`protection`).
 /// Only the first text block: the JSON stays parseable (see `run_tool_full` for the rest).
-pub fn run_tool(db: PathBuf, dir: Option<PathBuf>, name: Option<&str>, args: &str, source: &str) -> Result<(String, bool)> {
-    let o = run_tool_full(db, dir, name, args, source)?;
+pub fn run_tool(db: PathBuf, dir: Option<PathBuf>, name: Option<&str>, args: &str, source: &str, actor: Actor) -> Result<(String, bool)> {
+    let o = run_tool_full(db, dir, name, args, source, actor)?;
     Ok((o.text, o.is_error))
 }
 
 /// `run_tool`, with the extra blocks and a search's numbers.
-pub fn run_tool_full(db: PathBuf, dir: Option<PathBuf>, name: Option<&str>, args: &str, source: &str) -> Result<ToolOutput> {
-    let s = Server::new(db, dir);
+pub fn run_tool_full(db: PathBuf, dir: Option<PathBuf>, name: Option<&str>, args: &str, source: &str, actor: Actor) -> Result<ToolOutput> {
+    let s = Server::new(db, dir, actor);
     let Some(name) = name else {
         let list = serde_json::json!({ "instructions": INSTRUCTIONS, "tools": s.tool_router.list_all() });
         return Ok(ToolOutput { text: serde_json::to_string(&list)?, ..Default::default() });
@@ -1425,7 +1476,7 @@ pub fn run_tool_full(db: PathBuf, dir: Option<PathBuf>, name: Option<&str>, args
             "search" => s.search(Parameters(serde_json::from_value(v)?)).await,
             "get" => s.get(Parameters(serde_json::from_value(v)?)).await,
             "update" => s.change(serde_json::from_value(v)?, source.to_string()).await,
-            "forget" => s.forget(Parameters(serde_json::from_value(v)?)).await,
+            "forget" => s.discard(serde_json::from_value(v)?, source.to_string()).await,
             "history" => s.history(Parameters(serde_json::from_value(v)?)).await,
             "context" => s.context().await,
             "recent" => s.recent(Parameters(serde_json::from_value(v)?)).await,
@@ -1445,7 +1496,7 @@ pub fn run_tool_full(db: PathBuf, dir: Option<PathBuf>, name: Option<&str>, args
 pub fn serve(db: PathBuf, dir: Option<PathBuf>) -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     rt.block_on(async move {
-        let service = Server::new(db, dir).serve(rmcp::transport::stdio()).await?;
+        let service = Server::new(db, dir, Actor::Agent).serve(rmcp::transport::stdio()).await?;
         service.waiting().await?;
         Ok(())
     })

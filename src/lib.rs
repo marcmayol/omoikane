@@ -30,6 +30,8 @@ pub mod okf;
 pub mod onboarding;
 pub mod owner_view;
 pub mod project;
+pub mod proposals;
+pub mod protection;
 pub mod provenance;
 pub mod recall;
 pub mod recipes;

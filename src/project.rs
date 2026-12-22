@@ -3,6 +3,7 @@
 //! symbolic link to the same folder are the same project.
 
 use crate::tr;
+use crate::protection::{self, Actor};
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -1207,9 +1208,40 @@ pub fn assign_space(db: &Connection, project: i64, space: Option<i64>) -> Result
     Ok(db.query_row("SELECT count(*) FROM memory WHERE project_id = ?1", [project], |f| f.get::<_, i64>(0))? as usize)
 }
 
+/// [`assign_space`], decided by whoever asks for it: also takes off the mark that it was made personal. All or
+/// nothing; an agent can't hide a protected memory this way (`protection`).
+pub fn put_in_space(db: &Connection, project: i64, space: i64, actor: Actor) -> Result<usize> {
+    in_a_transaction(db, || {
+        protection::keeping_verified(db, actor, &[(project, project)], true, || {
+            let n = assign_space(db, project, Some(space))?;
+            db.execute("DELETE FROM meta WHERE k = 'personal:' || ?1", [project])?;
+            Ok(n)
+        })
+    })
+}
+
+/// `omoi space unassign`: it leaves its space, on purpose (putting it in one again requires `--force`, even if a
+/// client's repository keeps proposing it). What came from other computers through the space's repository
+/// belongs to the client, not to this person: it stays in the space, as a space memory (it still goes only to its
+/// repository and is no longer seen from this project). What was written here leaves with the project. Returns
+/// how many stay in the space.
+pub fn take_out_of_space(db: &Connection, project: i64, actor: Actor) -> Result<usize> {
+    in_a_transaction(db, || {
+        protection::keeping_verified(db, actor, &[(project, project)], true, || {
+            let mut kept = 0;
+            if let Some(before) = space_of(db, project)? {
+                kept = db.execute("UPDATE memory SET project_id = 0, space_id = ?2 WHERE project_id = ?1 AND source LIKE 'sync:%'", params![project, before])?;
+            }
+            assign_space(db, project, None)?;
+            db.execute("INSERT OR REPLACE INTO meta(k, v) VALUES ('personal:' || ?1, '1')", [project])?;
+            Ok(kept)
+        })
+    })
+}
+
 /// `f` in a transaction: the caller's if there already is one (with a `SAVEPOINT`), or an `IMMEDIATE`
 /// one (a deferred one that reads and then writes can give `BUSY_SNAPSHOT` without waiting: see `db`).
-fn in_a_transaction<T>(db: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(crate) fn in_a_transaction<T>(db: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
     let (begin, commit, rollback) = if db.is_autocommit() {
         ("BEGIN IMMEDIATE", "COMMIT", "ROLLBACK")
     } else {
@@ -1558,12 +1590,20 @@ fn same_spaces(db: &Connection, from: i64, to: i64) -> Result<()> {
 /// is superseded by it. Between projects of different spaces, only with `force`. Returns how many
 /// memories were moved.
 pub fn merge(db: &mut Connection, from: i64, to: i64, force: bool) -> Result<usize> {
+    merge_as(db, from, to, force, Actor::Person)
+}
+
+/// [`merge`], saying who asks for it: an agent can't move protected memories, nor hide any from either project.
+pub fn merge_as(db: &Connection, from: i64, to: i64, force: bool, actor: Actor) -> Result<usize> {
+    in_a_transaction(db, || protection::keeping_verified(db, actor, &[(from, to), (to, to)], true, || merge_in(db, from, to, force)))
+}
+
+fn merge_in(tx: &Connection, from: i64, to: i64, force: bool) -> Result<usize> {
     anyhow::ensure!(from != 0 && to != 0, tr!("global memories are not a project", "las memorias globales no son un proyecto"));
     anyhow::ensure!(from != to, tr!("it's the same project", "es el mismo proyecto"));
     if !force {
-        same_spaces(db, from, to)?;
+        same_spaces(tx, from, to)?;
     }
-    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let status = |p: i64| -> Result<Option<String>> {
         Ok(tx
             .query_row(
@@ -1575,18 +1615,18 @@ pub fn merge(db: &mut Connection, from: i64, to: i64, force: bool) -> Result<usi
     };
     let (old_status, new_status) = (status(from)?, status(to)?);
     // `to` takes the space of `from` if it had none (with a new stamp: it travels in its `project` line).
-    if space_of(&tx, to)?.is_none()
-        && let Some(e) = space_of(&tx, from)?
+    if space_of(tx, to)?.is_none()
+        && let Some(e) = space_of(tx, from)?
     {
-        assign_space(&tx, to, Some(e))?;
+        assign_space(tx, to, Some(e))?;
     }
     // The memories of `from` now travel with the key of `to`: new stamp (those of `to` don't change).
     let moved: Vec<String> = {
         let mut q = tx.prepare("SELECT id FROM memory WHERE project_id = ?1")?;
         q.query_map([from], |f| f.get(0))?.collect::<rusqlite::Result<_>>()?
     };
-    let n = join(&tx, from, to)?;
-    restamp_these(&tx, &moved)?;
+    let n = join(tx, from, to)?;
+    restamp_these(tx, &moved)?;
     if let (Some(a), Some(b)) = (old_status, new_status) {
         let (older, newer): (String, String) = tx.query_row(
             "SELECT CASE WHEN a.updated_at <= b.updated_at THEN a.id ELSE b.id END, CASE WHEN a.updated_at <= b.updated_at THEN b.id ELSE a.id END
@@ -1594,9 +1634,8 @@ pub fn merge(db: &mut Connection, from: i64, to: i64, force: bool) -> Result<usi
             params![a, b],
             |f| Ok((f.get(0)?, f.get(1)?)),
         )?;
-        crate::verdicts::set(&tx, &older, &newer, crate::verdicts::SUPERSEDED, "projects merged: the newer status stays", "omoikane")?;
+        crate::verdicts::set(tx, &older, &newer, crate::verdicts::SUPERSEDED, "projects merged: the newer status stays", "omoikane")?;
     }
-    tx.commit()?;
     Ok(n)
 }
 
@@ -1604,9 +1643,35 @@ pub fn merge(db: &mut Connection, from: i64, to: i64, force: bool) -> Result<usi
 /// it) and adds the folder; if the folder was already another project, that one is merged into this
 /// one (if it is from another space, only with `force`).
 pub fn move_to(db: &mut Connection, project: i64, folder: &str, force: bool) -> Result<usize> {
+    move_as(db, project, Some(folder), None, force, Actor::Person)
+}
+
+/// [`move_to`] a folder, a space or both, all or nothing, saying who asks for it (like [`merge_as`]).
+pub fn move_as(db: &Connection, project: i64, folder: Option<&str>, space: Option<i64>, force: bool, actor: Actor) -> Result<usize> {
+    in_a_transaction(db, || {
+        let mut touched = vec![(project, project)];
+        if let Some((other, _)) = folder.map(|f| by_path(db, f)).transpose()?.flatten()
+            && other != project
+        {
+            touched.push((other, project));
+        }
+        protection::keeping_verified(db, actor, &touched, true, || {
+            let n = match folder {
+                Some(f) => move_in(db, project, f, force)?,
+                None => 0,
+            };
+            if let Some(s) = space {
+                put_in_space(db, project, s, actor)?;
+            }
+            Ok(n)
+        })
+    })
+}
+
+fn move_in(db: &Connection, project: i64, folder: &str, force: bool) -> Result<usize> {
     anyhow::ensure!(project != 0, tr!("global memories are not a project", "las memorias globales no son un proyecto"));
     let n = match by_path(db, folder)? {
-        Some((other, _)) if other != project => merge(db, other, project, force)?,
+        Some((other, _)) if other != project => merge_in(db, other, project, force)?,
         _ => 0,
     };
     db.execute(

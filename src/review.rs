@@ -20,6 +20,7 @@
 //! another, talking about different things.
 
 use crate::memory::{NOW, Scope, Memory};
+use crate::protection::{self, Actor};
 use crate::recall::RECALL_LEN;
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -143,6 +144,9 @@ pub fn cleanup(db: &mut Connection) -> Result<Cleanup> {
     use crate::memory::{self, OPEN, BLOCKING, STATUS, RESOLVED};
     let mut r = Cleanup::default();
     let now = db_now(db)?;
+    // Nobody asked for this: a verified memory, if they are protected, stays for the person to decide.
+    let protected = protection::is_on(db)?;
+    let keep = |m: &Memory| protected && m.verified.is_some();
 
     // Statuses: in each project the newest stays; the others, old and live, go to the trash.
     let statuses = memory::with_tag(db, &Scope::All, STATUS)?;
@@ -151,14 +155,14 @@ pub fn cleanup(db: &mut Connection) -> Result<Cleanup> {
         if m.project_id == 0 {
             continue;
         }
-        if !seen.insert((m.project_id, m.space.clone())) && days_between(&m.updated_at, &now) > STATUS_DAYS_TO_TRASH && !is_closed_status(m) && !m.pinned {
+        if !seen.insert((m.project_id, m.space.clone())) && days_between(&m.updated_at, &now) > STATUS_DAYS_TO_TRASH && !is_closed_status(m) && !m.pinned && !keep(m) {
             memory::forget(db, &m.id)?;
             r.statuses_trashed.push(m.id.clone());
         }
     }
 
     // Open decisions.
-    let open: Vec<Memory> = memory::with_tag(db, &Scope::All, OPEN)?.into_iter().filter(|m| m.kind == memory::Kind::Decision).collect();
+    let open: Vec<Memory> = memory::with_tag(db, &Scope::All, OPEN)?.into_iter().filter(|m| m.kind == memory::Kind::Decision && !keep(m)).collect();
     if open.is_empty() {
         return Ok(r);
     }
@@ -174,7 +178,7 @@ pub fn cleanup(db: &mut Connection) -> Result<Cleanup> {
             } else {
                 format!("Closed by itself: a later memory of the same task is already resolved ({short} «{title}»).")
             };
-            if let Ok(Ok(_)) = memory::resolve_decision(db, &d.id, &answer, Some("closed by Omoikane: same task resolved later".into()), false) {
+            if let Ok(Ok(_)) = memory::resolve_decision(db, &d.id, &answer, Some("closed by Omoikane: same task resolved later".into()), false, Actor::Person) {
                 r.decisions_closed.push(d.id.clone());
             }
             continue;
@@ -1113,6 +1117,14 @@ fn notices_with(db: &Connection, scope: &Scope, wait: bool) -> Result<Vec<Notice
             a.author = v.author;
             a.via = hops;
             r.push(a);
+        }
+    }
+    // The same key as a memory a person verified: the person decides (`memory::protected_key_clashes`).
+    for (other, verified, key) in crate::memory::protected_key_clashes(db)? {
+        if let (Some(m), Some(v)) = (by_id.get(other.as_str()), by_id.get(verified.as_str()))
+            && !excluded.contains(&(other.clone(), OUTDATED.to_string(), verified.clone()))
+        {
+            r.push(make_notice(m, OUTDATED, Some(v), format!("both have the key «{key}», and a person verified the other one")));
         }
     }
     // Comparing trade memories with each other takes time: here we only read what the background

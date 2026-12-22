@@ -2856,6 +2856,78 @@ fn the_same_key_created_on_two_machines() {
     assert_eq!(b.json_at(&b.dir, &["get", "--key", "ruta"])["id"], new_id.as_str());
 }
 
+/// 1.23: a memory with its key verified in one machine, and another with the same key written in the other. With
+/// verified memories protected (`verify --protect`), that machine leaves the pair to the person; whatever the
+/// other one does, one more sync changes nothing.
+#[test]
+fn a_repeated_key_with_a_verified_one_settles_down() {
+    for (name, on, compatible) in [("both", [true, true], false), ("one", [true, false], false), ("none", [false, false], false), ("judged", [true, true], true)] {
+        let p = Fixture::new(&format!("clave-verificada-{name}"));
+        let (a, b) = two_machines(&p, &[], &[]);
+        for (m, _) in [&a, &b].into_iter().zip(on).filter(|(_, on)| *on) {
+            m.ok(&["verify", "--protect", "on"]);
+        }
+        let verified = a.save(&a.dir, "fact", "Ruta de la factoría", "android, test", &["--global", "--key", "ruta"]);
+        a.ok(&["verify", &verified, "--by", "Ana", "--yes"]);
+        let newer = b.save(&b.dir, "fact", "Otra cosa", "Nada que ver con aquello", &["--global", "--key", "ruta"]);
+        if compatible {
+            a.sync();
+            let b_db = open_db(&b);
+            b_db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+            // Both hold, said by the person before the pair is ever looked at.
+            b_db.execute("UPDATE memory SET tags = '[]' WHERE id = ?1", [&newer]).unwrap();
+            b.sync();
+            b.tool_at(&b.dir, "update", &serde_json::json!({ "id": newer, "compatible": [verified] }).to_string());
+            b_db.execute("UPDATE memory SET tags = '[\"topic:ruta\"]' WHERE id = ?1", [&newer]).unwrap();
+        }
+        for _ in 0..3 {
+            a.sync();
+            b.sync();
+        }
+        let state = |m: &Machine| -> Vec<String> {
+            let db = open_db(m);
+            let mut v: Vec<String> = Vec::new();
+            for q in ["SELECT id || ' ' || hlc FROM memory ORDER BY id", "SELECT memory_id || ' ' || other_id || ' ' || relation || ' ' || hlc FROM verdict ORDER BY 1"] {
+                v.extend(db.prepare(q).unwrap().query_map([], |f| f.get::<_, String>(0)).unwrap().map(|x| x.unwrap()));
+            }
+            v
+        };
+        let before = (state(&a), state(&b));
+        for m in [&a, &b, &a, &b] {
+            let r = m.sync();
+            assert_eq!(r["duplicate_keys"], 0, "{name} {}: {r}", m.name);
+        }
+        assert_eq!((state(&a), state(&b)), before, "{name}");
+        let judged = before.0.iter().any(|x| x.contains("superseded"));
+        assert_eq!(judged, on != [true, true], "{name}: {before:?}");
+        let v = a.get(&verified).unwrap();
+        assert_eq!(v["verified"]["by"], "Ana", "{name}: {v}");
+    }
+}
+
+/// 1.23: what an agent proposed on a protected memory stays in its machine, and goes when another one forgets it.
+#[test]
+fn proposals_stay_and_go_with_a_forget_from_another_machine() {
+    let p = Fixture::new("propuestas");
+    let (a, b) = two_machines(&p, &[], &[]);
+    a.ok(&["verify", "--protect", "on"]);
+    let id = a.save(&a.dir, "fact", "Puerto", "El 80.", &["--global"]);
+    a.ok(&["verify", &id, "--by", "Ana", "--yes"]);
+    let r = a.tool_at(&a.dir, "update", &serde_json::json!({ "id": id, "content": "Propuesta inconfundible" }).to_string());
+    assert_eq!(r["proposed"], true, "{r}");
+    a.sync();
+    b.sync();
+    let lines = serde_json::to_string(&plain_lines(&p, &p.url(), &key_from_code(a.ok(&["sync", "code"]).trim()))).unwrap();
+    assert!(lines.contains("El 80.") && !lines.contains("inconfundible") && !lines.contains("propuesta"), "{lines}");
+    let waiting = |m: &Machine| -> i64 { open_db(m).query_row("SELECT count(*) FROM meta WHERE k LIKE 'propuesta:%'", [], |f| f.get(0)).unwrap() };
+    assert_eq!((waiting(&a), waiting(&b)), (1, 0));
+    b.ok(&["forget", &id, "--yes"]);
+    b.sync();
+    a.sync();
+    assert!(a.get(&id).is_none());
+    assert_eq!(waiting(&a), 0);
+}
+
 /// Ana and her two machines (A and A2), each with its general repository and the acme space's, and
 /// an acme memory. Returns the fixture, the machines, the codes (general, acme) and the id.
 fn ana_with_two_machines(name: &str) -> (Fixture, Machine, Machine, String, String, String) {
