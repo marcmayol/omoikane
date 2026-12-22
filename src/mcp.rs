@@ -1243,7 +1243,12 @@ impl Server {
                     (None, Some(k)) => memory::by_key(db, &Scope::from_project(db, session_project)?, k)?.ok_or_else(|| anyhow::anyhow!("no memory with key «{}» here", k.trim()))?,
                     (None, None) => anyhow::bail!("give id or key"),
                 };
-                Ok(memory::with_data(db, vec![m])?.remove(0))
+                let waiting = proposals::waiting(db, &Scope::from_project(db, session_project)?, Some(&m.id))?.len();
+                let mut r = memory::with_data(db, vec![m])?.remove(0);
+                if waiting > 0 {
+                    r["proposals"] = serde_json::json!(waiting);
+                }
+                Ok(r)
             })
             .await;
         Ok(r.map(|m| json(&m)).unwrap_or_else(failure))
@@ -1315,6 +1320,11 @@ impl Server {
                 };
                 let projects = project::list(db, None, filter, 50)?;
                 let mut r = serde_json::json!({ "project": current, "projects": projects, "memories": memories, "review": review });
+                let waiting = proposals::count(db, &scope)?;
+                if waiting > 0 {
+                    r["proposals_waiting"] = serde_json::json!(waiting);
+                    r["proposals_hint"] = serde_json::json!(proposals::HINT);
+                }
                 // Duplicated projects or ones in temporary folders: the agent proposes them with the command written out.
                 let proposals = crate::names::proposals(db, &scope)?;
                 if !proposals.is_empty() {

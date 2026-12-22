@@ -407,6 +407,11 @@ enum Commands {
     },
     /// Mark a memory as verified by you, a person (agents write the rest). Recall, search and get show it; editing its text removes it. Agents can't do this.
     Verify(VerifyArgs),
+    /// What agents want to change in the memories you verified, with `omoi verify --protect on`: without an action, the ones waiting, with their diff.
+    Proposals {
+        #[command(subcommand)]
+        action: Option<ProposalsAction>,
+    },
     /// The latest saved or changed memories.
     Recent {
         /// How many.
@@ -752,6 +757,32 @@ enum ProjectsAction {
 }
 
 #[derive(Subcommand)]
+enum ProposalsAction {
+    /// The ones waiting, with their diff (the default).
+    List,
+    /// Do what it says: the memory takes the proposed text, or is forgotten (to the trash).
+    Accept {
+        /// Memory id (its start is enough).
+        id: String,
+        /// The number of the proposal.
+        number: i64,
+        /// And verify the new text, in your name. Without it, the memory is left unverified, and no longer protected.
+        #[arg(long)]
+        verify: bool,
+    },
+    /// Leave the memory as it is. If an agent proposes the same again, it is told, with your reason.
+    Reject {
+        /// Memory id (its start is enough).
+        id: String,
+        /// The number of the proposal.
+        number: i64,
+        /// Why not: the agent reads it.
+        #[arg(long)]
+        reason: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum TradesAction {
     /// This project's trades and where they come from (the default); with --all, every project's.
     List {
@@ -1032,7 +1063,7 @@ fn main() -> Result<()> {
     if !matches!(cli.command, Commands::Upgrade { .. }) {
         omoikane::update::maybe_in_background();
     }
-    let writes = matches!(cli.command, Commands::Remember { .. } | Commands::Tags { merge: Some(_), .. } | Commands::Update(..) | Commands::Verify(..) | Commands::Forget { dry_run: false, .. } | Commands::Restore { .. } | Commands::Import { .. } | Commands::Tui { .. });
+    let writes = matches!(cli.command, Commands::Remember { .. } | Commands::Tags { merge: Some(_), .. } | Commands::Update(..) | Commands::Verify(..) | Commands::Proposals { action: Some(ProposalsAction::Accept { .. }) } | Commands::Forget { dry_run: false, .. } | Commands::Restore { .. } | Commands::Import { .. } | Commands::Tui { .. });
     // Remember, update, forget and restore know which memory they touch and bring the review up to date
     // with only that one (`review::refresh_for`); an import or whatever is done in the view, all of it.
     let whole_review = matches!(cli.command, Commands::Import { .. } | Commands::Tui { .. });
@@ -1899,6 +1930,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
         }
         Commands::Restore { id } => restore_cli(c, id),
         Commands::Verify(v) => verify_cli(c, v),
+        Commands::Proposals { action } => proposals_cli(c, action.unwrap_or(ProposalsAction::List)),
         Commands::Trash { empty, yes } => {
             let mut db = open_db(c)?;
             if !empty {
@@ -3778,6 +3810,82 @@ fn verify_cli(c: &Common, v: VerifyArgs) -> Result<()> {
     Ok(())
 }
 
+/// `omoi proposals`. Whoever types an id already has it, but only what was proposed from this space shows.
+fn proposals_cli(c: &Common, action: ProposalsAction) -> Result<()> {
+    use omoikane::proposals::{self, Op};
+    if !matches!(action, ProposalsAction::List)
+        && let Some(var) = omoikane::verified::agent_shell()
+    {
+        bail!(tr!(
+            "accepting or rejecting a proposal is for a person, and this looks like a coding agent's shell ({var} is set): do it in your own terminal, or in the web view (`omoi serve --open`)",
+            "aceptar o rechazar una propuesta es cosa de una persona, y esto parece la shell de un agente ({var} está puesta): hazlo en tu terminal, o en la vista web (`omoi serve --open`)"
+        ));
+    }
+    let (mut db, model) = open_with_model(c)?;
+    let here = Scope::from_project(&db, &project_of(c)?)?;
+    match action {
+        ProposalsAction::List => {
+            proposals::prune(&db)?;
+            let v = proposals::waiting(&db, &here, None)?;
+            if c.json {
+                return json(&v);
+            }
+            if v.is_empty() {
+                println!("{}", tr!("no proposals waiting", "no hay propuestas esperando"));
+            }
+            for x in &v {
+                let (id, p) = (short_id(&x.id), &x.proposal);
+                let title = one_line(&x.memory_title, usize::MAX);
+                println!("{}", if p.op == Op::Forget { tr!("{}  {id}  forget «{title}»", "{}  {id}  olvidar «{title}»", p.n) } else { format!("{}  {id}  «{title}»", p.n) });
+                println!("    {} · {}", p.at.get(..10).unwrap_or(&p.at), printable(&p.source));
+                if !p.reason.is_empty() {
+                    println!("    {}", tr!("why: {}", "por qué: {}", one_line(&p.reason, usize::MAX)));
+                }
+                for l in x.diff.lines() {
+                    println!("      {}", printable(l));
+                }
+                if x.stale {
+                    println!("    {}", tr!("out of date (the memory changed, or was moved, since): `omoi proposals reject {id} {}`", "caducada (la memoria cambió, o se movió, después): `omoi proposals reject {id} {}`", p.n));
+                } else {
+                    println!("    omoi proposals accept {id} {}{}", p.n, if p.op == Op::Text { " [--verify]" } else { "" });
+                    println!("    omoi proposals reject {id} {}", p.n);
+                }
+            }
+            Ok(())
+        }
+        ProposalsAction::Accept { id, number, verify } => {
+            let by = match (verify, memory::get(&db, &id)) {
+                (true, Ok(m)) => Some(omoikane::verified::default_verifier(&db, &m)?),
+                _ => None,
+            };
+            let before = omoikane::review::before(&db)?;
+            let r = memory::accept_proposal(&mut db, &here, &id, number, by.as_deref(), model.as_ref())?;
+            let _ = omoikane::review::refresh_for(&db, &before, std::slice::from_ref(&r.memory.id));
+            if c.json {
+                return json(&serde_json::json!({ "accepted": number, "op": r.op, "memory": r.memory }));
+            }
+            let id = short_id(&r.memory.id);
+            println!(
+                "{}",
+                match (r.op, &r.memory.verified) {
+                    (Op::Forget, _) => tr!("forgotten {id} (in the trash; `omoi restore {id}` brings it back)", "olvidada {id} (en la papelera; `omoi restore {id}` la devuelve)"),
+                    (Op::Text, Some(v)) => tr!("updated {id}, verified by {}", "actualizada {id}, verificada por {}", v.by),
+                    (Op::Text, None) => tr!("updated {id}. It is not verified now, so it is no longer protected: `omoi verify {id}`", "actualizada {id}. Ahora no está verificada, así que ya no está protegida: `omoi verify {id}`"),
+                }
+            );
+            Ok(())
+        }
+        ProposalsAction::Reject { id, number, reason } => {
+            proposals::reject(&mut db, &here, &id, number, reason.as_deref().unwrap_or_default())?;
+            if c.json {
+                return json(&serde_json::json!({ "rejected": number }));
+            }
+            println!("{}", tr!("rejected {number}: the memory stays as it was", "rechazada la {number}: la memoria se queda como estaba"));
+            Ok(())
+        }
+    }
+}
+
 fn print_protection(c: &Common, on: bool) -> Result<()> {
     if c.json {
         return json(&serde_json::json!({ "protect": on }));
@@ -4091,6 +4199,12 @@ fn doctor(c: &Common) -> Result<()> {
             }
             None if omoikane::backup::backups_to_keep() == 0 => println!("{}", tr!("backups    off (OMOIKANE_BACKUPS=0)", "copias     apagadas (OMOIKANE_BACKUPS=0)")),
             None => println!("{}", tr!("backups    none yet (the first one happens at the next session start)", "copias     todavía ninguna (la primera, al empezar la próxima sesión)")),
+        }
+        let waiting = omoikane::proposals::count(&base, &Scope::All)?;
+        if omoikane::protection::is_on(&base)? {
+            println!("{}", tr!("verified   protected from agents; {waiting} proposals waiting (`omoi proposals`)", "verificad. protegidas de los agentes; {waiting} propuestas esperando (`omoi proposals`)"));
+        } else if waiting > 0 {
+            println!("{}", tr!("verified   not protected; {waiting} proposals waiting (`omoi proposals`)", "verificad. sin proteger; {waiting} propuestas esperando (`omoi proposals`)"));
         }
         // In the text, or only in the history (earlier versions, change reasons, data): Redact cleans both.
         let in_history = omoikane::review::history_secrets(&base)?;
@@ -4789,6 +4903,7 @@ fn in_spanish(c: Command) -> Command {
             ("protect", "Proteger de los agentes tus memorias verificadas: on, off o status. Encendida, un agente no puede reescribir, olvidar, sustituir, mover ni ocultar una: un texto nuevo, u olvidarla, te espera como propuesta (`omoi proposals`). Viene apagada, y vale solo para esta base."),
             ("yes", "Sin preguntar (para un programa que llevas tú, después de aprobarlo ahí). Sin él, omoi pregunta en una terminal y se niega en cualquier otro sitio. Dentro de la shell de un agente se niega siempre."),
         ]),
+        ("proposals", "Lo que los agentes quieren cambiar en las memorias que verificaste, con `omoi verify --protect on`: sin acción, las que esperan, con su diff.", &[]),
         ("review", "Lo que conviene revisar: memorias que otra más nueva contradice, estados viejos, rutas rotas, sin uso y demasiado largas.", &[
             ("all", "De todos los proyectos."),
             ("dismiss", "«Está bien así»: deja de avisar de esta memoria (hasta que cambie). Su id."),
@@ -4974,6 +5089,22 @@ fn in_spanish(c: Command) -> Command {
             })
     });
     let project_help_es = |a: Arg| a.help("El proyecto: su carpeta, o su nombre o parte de él (por defecto, el de esta carpeta).").value_name("PROYECTO");
+    let c = c.mut_subcommand("proposals", |m| {
+        m.subcommand_help_heading("Acciones")
+            .mut_subcommand("list", |s| s.about("Las que esperan, con su diff (por defecto)."))
+            .mut_subcommand("accept", |s| {
+                s.about("Hacer lo que dice: la memoria pasa a tener el texto propuesto, o se olvida (a la papelera).")
+                    .mut_arg("id", |a| a.help("Id de la memoria (basta con el principio)."))
+                    .mut_arg("number", |a| a.help("El número de la propuesta.").value_name("NÚMERO"))
+                    .mut_arg("verify", |a| a.help("Y verificar el texto nuevo, a tu nombre. Sin él, la memoria se queda sin verificar, y ya no está protegida."))
+            })
+            .mut_subcommand("reject", |s| {
+                s.about("Dejar la memoria como está. Si un agente vuelve a proponer lo mismo, se le dice, con tu motivo.")
+                    .mut_arg("id", |a| a.help("Id de la memoria (basta con el principio)."))
+                    .mut_arg("number", |a| a.help("El número de la propuesta.").value_name("NÚMERO"))
+                    .mut_arg("reason", |a| a.help("Por qué no: lo lee el agente.").value_name("MOTIVO"))
+            })
+    });
     let c = c.mut_subcommand("trades", |m| {
         m.subcommand_help_heading("Acciones")
             .mut_subcommand("list", |s| s.about("Los oficios de este proyecto y de dónde salen (por defecto); con --all, los de todos.").mut_arg("all", |a| a.help("Todos los proyectos, y cuántas memorias de oficio tiene cada oficio.")))

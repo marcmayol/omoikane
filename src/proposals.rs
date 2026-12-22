@@ -21,6 +21,9 @@ pub const MAX_WAITING: usize = 20;
 pub const MAX_REJECTED: usize = 20;
 pub const MAX_BYTES: usize = 64 * 1024;
 
+/// What the agent is told when there are some waiting.
+pub const HINT: &str = "Changes to memories the user verified, proposed by agents and waiting for the user to accept or reject them (Review in `omoi serve`, or `omoi proposals`). Remind them at a natural moment; you can't accept them.";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Op {

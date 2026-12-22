@@ -995,6 +995,12 @@ pub fn on_session_start(db: &mut Connection, project: &str, e: &HookInput) -> Re
             s.push_str(&format!("…and {} more (`context` lists them under review).\n", pairs.len() - MAX_OPEN_DECISIONS));
         }
     }
+    // What agents proposed on memories the person verified (1.23). Optional like the decisions.
+    match crate::proposals::count(db, &scope) {
+        Ok(0) => {}
+        Ok(n) => s.push_str(&format!("Proposals waiting for the user: {n}. {}\n", crate::proposals::HINT)),
+        Err(x) => eprintln!("omoikane: proposals: {x:#}"),
+    }
     // The review dates that have arrived, with what to check (1.14): someone set it to
     // find out that day.
     let dates = crate::review::reached_review_dates(db, &scope).unwrap_or_else(|x| {
