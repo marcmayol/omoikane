@@ -313,7 +313,7 @@ pub fn on_file_open(db: &mut Connection, project: &str, e: &HookInput) -> Result
     let mut ids: Vec<String> = Vec::new();
     for (rel, ms) in &chosen {
         let notes = crate::review::notes(db, &Scope::from_project(db, project)?, &ms.iter().collect::<Vec<_>>())?;
-        s.push_str(&format!("Memories about `{rel}`, {what} (`get` an id for the whole memory):\n"));
+        s.push_str(&format!("Memories about `{}`, {what} (`get` an id for the whole memory):\n", field(rel)));
         for m in ms {
             s.push_str(&line(m, current, own.as_deref()));
             s.push_str(&note(&notes, m));
@@ -787,7 +787,7 @@ fn by(m: &Memory, own: Option<&str>) -> String {
 /// without control characters, and [`quoted`]. Synced and imported memories are normalized when stored,
 /// but older rows and every field (title, author, paths, the space's name…) go through here anyway:
 /// a line break would start a line that looks like Omoikane's, and a `</omoikane>` would close the block.
-fn field(t: &str) -> String {
+pub(crate) fn field(t: &str) -> String {
     quoted(&memory::single_line(t))
 }
 
@@ -896,11 +896,11 @@ pub fn on_session_start(db: &mut Connection, project: &str, e: &HookInput) -> Re
     let mut s = String::from("<omoikane>\n");
     // A paused project isn't synced until the person decides: don't let it be forgotten.
     if let Some(p) = crate::sync::agent_pause_notice(db) {
-        s.push_str(&p);
+        s.push_str(&quoted(&p));
         s.push('\n');
     }
     if let Some(old) = &moved {
-        s.push_str(&format!("This project used to be in {old}, which no longer exists: its memories follow this folder now (same git origin). Tell the user once.\n"));
+        s.push_str(&format!("This project used to be in {}, which no longer exists: its memories follow this folder now (same git origin). Tell the user once.\n", field(old)));
     }
     if crate::project::is_general(project) {
         s.push_str(&format!(
@@ -1066,7 +1066,7 @@ pub fn on_session_start(db: &mut Connection, project: &str, e: &HookInput) -> Re
     // The review, if it has piled up (once a day): the agent proposes, the user decides. It is
     // optional: if it fails (the database busy with a long sync), only the warning is lost, not the block.
     if let Some(a) = crate::review::start_notice(db, &scope, total as usize).ok().flatten() {
-        s.push_str(&a);
+        s.push_str(&quoted(&a));
         s.push('\n');
     }
     if let Some(a) = &update_notice {
@@ -1100,7 +1100,7 @@ fn after_compaction(db: &Connection, project: &str, e: &HookInput, always: bool)
         "Earlier parts of this conversation were compacted (or the session was closed and resumed), and the summary may have lost details. If something from before is worth knowing next time and is not saved yet (decisions and their reasons, traps, how the user wants things, where the work was left), save it now with `remember` or `update`, in the user's language.",
     );
     if !e.transcript_path.is_empty() {
-        s.push_str(&format!(" The whole conversation is still in {}: search it there for a detail you need, don't read it all.", e.transcript_path));
+        s.push_str(&format!(" The whole conversation is still in {}: search it there for a detail you need, don't read it all.", field(&e.transcript_path)));
     }
     s.push('\n');
     if !cs.is_empty() {
@@ -1124,17 +1124,24 @@ fn contradictions_in(db: &Connection, scope: &Scope) -> Result<Vec<(Memory, Memo
     Ok(out)
 }
 
+/// The tags nothing quoted can open or close: Omoikane's own block, and the one Claude Code puts around what
+/// a hook says. Only delimiters a supported agent uses: memories talk about HTML and XML.
+const RESERVED_TAGS: [&str; 2] = ["omoikane", "system-reminder"];
+
 /// Text not written by Omoikane (a documentation file, a memory) inside the
 /// `<omoikane>` block: its `<omoikane` and `</omoikane`, upper or lower case, become `‹omoikane`, so
-/// that they can't close the block or open another one.
+/// that they can't close the block or open another one. The same with the tag the agent gives the hooks' text
+/// in ([`RESERVED_TAGS`]). First without the characters nobody sees (`hidden`): one in the middle of a tag
+/// would hide it from here.
 pub fn quoted(t: &str) -> String {
+    let t = &*crate::hidden::clean(t);
     let mut s = String::with_capacity(t.len());
     let mut rest = t;
     while let Some(i) = rest.find('<') {
         s.push_str(&rest[..i]);
-        let after = &rest[i + 1..];
-        let after = after.strip_prefix('/').unwrap_or(after);
-        let is_tag = after.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("omoikane"));
+        // With `/`, spaces or a joiner in between too: a model reads the tag all the same.
+        let name = rest[i + 1..].chars().filter(|c| !matches!(c, '\u{200c}'..='\u{200f}' | '\u{61c}' | '\u{fe00}'..='\u{fe0f}')).skip_while(|c| *c == '/' || c.is_whitespace());
+        let is_tag = RESERVED_TAGS.iter().any(|tag| name.clone().take(tag.len()).map(|c| c.to_ascii_lowercase()).eq(tag.chars()));
         s.push(if is_tag { '‹' } else { '<' });
         rest = &rest[i + 1..];
     }

@@ -538,6 +538,13 @@ fn apply_edit(content: &mut String, c: &Changes) -> Result<Vec<AppliedChange>> {
         ensure!(!find.is_empty(), tr!("replace: `find` can't be empty", "replace: `find` no puede estar vacío"));
         let count = new_text.matches(find.as_str()).count();
         ensure!(
+            count > 0 || crate::hidden::count(&new_text).total() == 0,
+            tr!(
+                "replace: «{find}» isn't in the content, which holds characters nobody sees (`get` leaves them out) and one may be in the middle of it: use a shorter `find`, or save the whole text in `content`, without them; nothing changed",
+                "replace: «{find}» no está en el contenido, que lleva caracteres que nadie ve (`get` los quita) y puede haber uno en medio: usa un `find` más corto, o guarda el texto entero en `content`, sin ellos; no se ha cambiado nada"
+            )
+        );
+        ensure!(
             count == 1,
             tr!(
                 "replace: «{find}» appears {count} times in the content (it has to appear exactly once); nothing changed",

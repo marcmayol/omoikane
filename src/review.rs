@@ -44,6 +44,8 @@ pub const SECRET: &str = "secret";
 /// version (title, content or the reason of the change) or its data, review reason or evidence. Saved
 /// before 0.19.0 / 1.21.0 or with `OMOIKANE_REDACT=0`. «Redact» (`memory::redact`) cleans all of it.
 pub const HISTORY_SECRET: &str = "history_secret";
+/// Holds characters nobody sees that may be hiding text (`hidden`). The agent gets it without them.
+pub const HIDDEN_TEXT: &str = "hidden_text";
 /// The date someone set when saving it has arrived (`review:YYYY-MM-DD`): a token that expires,
 /// an offer, a plan with a day. Always warns at session start, like a secret.
 pub const REVIEW_DATE: &str = "review_date";
@@ -55,7 +57,7 @@ pub const CODE_DRIFT: &str = crate::drift::CODE_DRIFT;
 /// or saved with `force`): to be merged. Computed on read, with the stored vectors
 /// ([`trade_duplicates`]).
 pub const TRADE_DUPLICATE: &str = "trade_duplicate";
-const KINDS: [&str; 14] = [SECRET, HISTORY_SECRET, REVIEW_DATE, SUPERSEDED, CONTRADICTS, OUTDATED, TRADE_DUPLICATE, BROKEN_LINK, STALE_STATUS, CODE_DRIFT, DUE, BROKEN_PATH, UNUSED, TOO_LONG];
+const KINDS: [&str; 15] = [SECRET, HISTORY_SECRET, HIDDEN_TEXT, REVIEW_DATE, SUPERSEDED, CONTRADICTS, OUTDATED, TRADE_DUPLICATE, BROKEN_LINK, STALE_STATUS, CODE_DRIFT, DUE, BROKEN_PATH, UNUSED, TOO_LONG];
 
 /// Days untouched after which a `status` memory with later changes is flagged.
 pub const STATUS_DAYS: f64 = 7.0;
@@ -1275,6 +1277,10 @@ fn notices_with(db: &Connection, scope: &Scope, wait: bool) -> Result<Vec<Notice
                 r.push(make_notice(m, HISTORY_SECRET, None, history_detail(found)));
             }
         }
+        let hidden = crate::hidden::of_memory(m);
+        if hidden.suspicious() && !is_dismissed(HIDDEN_TEXT) {
+            r.push(make_notice(m, HIDDEN_TEXT, None, format!("holds characters nobody sees: {}; save its text again without them", hidden.summary())));
+        }
         let len = m.content.chars().count();
         if len > RECALL_LEN && !is_dismissed(TOO_LONG) {
             r.push(make_notice(m, TOO_LONG, None, if m.tags.iter().any(|t| t == crate::memory::STATUS) {
@@ -2119,9 +2125,9 @@ pub fn notice(db: &Connection, counts: &BTreeMap<&'static str, usize>, memories:
     // Possible secrets don't count in the total that is compared and saved: session start doesn't count
     // them, and `context` would warn again in the same session. But one always warns: it travels with
     // sync and backups.
-    let total: usize = counts.iter().filter(|(k, _)| **k != SECRET && **k != HISTORY_SECRET).map(|(_, n)| n).sum();
+    let total: usize = counts.iter().filter(|(k, _)| ![SECRET, HISTORY_SECRET, HIDDEN_TEXT].contains(*k)).map(|(_, n)| n).sum();
     // A review date that arrives also always warns: someone set it to find out that day.
-    let always = [SECRET, HISTORY_SECRET, REVIEW_DATE].iter().any(|k| counts.get(k).is_some_and(|n| *n > 0));
+    let always = [SECRET, HISTORY_SECRET, HIDDEN_TEXT, REVIEW_DATE].iter().any(|k| counts.get(k).is_some_and(|n| *n > 0));
     if total < notice_threshold(memories) && !always {
         return Ok(None);
     }
@@ -2141,6 +2147,7 @@ fn notice_name(kind: &str) -> &'static str {
     match kind {
         SECRET => "possible secrets",
         HISTORY_SECRET => "possible secrets in the history or data",
+        HIDDEN_TEXT => "with hidden characters",
         REVIEW_DATE => "review dates reached",
         SUPERSEDED => "superseded",
         CONTRADICTS => "contradictions",

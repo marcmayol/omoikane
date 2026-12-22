@@ -205,6 +205,14 @@ A memory based only on `inferred` ranks a little lower in search (×0.85) and co
 
 If a token, a private key or a password slips into a memory, it becomes `[redacted:<type>]` before it is saved, and the reply tells the agent. What was saved before shows in Review with a button to redact it, history included, and none of it leaves the computer when syncing. Since 1.22.0 Review also warns when the text is clean but the secret is still in an earlier version, the reason of a change, or the memory's data or evidence («Secrets in the history»); the same button cleans all of it. `OMOIKANE_REDACT=0` turns redaction off; `omoi doctor` says so while it is off.
 
+Since 1.23.0 it also knows the keys of DigitalOcean, Supabase, age, New Relic, Riot, Square, NuGet, Mailchimp, Dynatrace, Amazon MWS and Braintree, the webhooks of Discord, Teams and Zapier, and the signature (`sig=`) of Azure URLs. It doesn't know a hexadecimal token with no prefix (Twilio, Heroku), because it is the same as a hash: write its name before it (`API_KEY=…`) and it will be redacted.
+
+## Text nobody sees
+
+A text can carry characters nobody sees and the agent does read: Unicode tags, direction controls, runs of selectors, zero-width characters or terminal codes. With them, a memory from a shared space or copied from a web page can hide an order. Since 1.23.0 Omoikane leaves them out of what it gives the agent (the recall, the tools' answers, the project's documentation) and of what `omoi` prints, and a separate line says how many it left out. What languages and emoji need stays.
+
+The stored memory doesn't change. If it may be hiding something, it shows in Review under "With hidden text": look at it and ask the agent to save the text again, since it gets it clean. While the memory has them, `omoi skill` doesn't write a skill from it.
+
 ## History with reasons
 
 Changing a memory keeps the previous version and, if the agent says so, why it changed. `omoi history` shows them all.

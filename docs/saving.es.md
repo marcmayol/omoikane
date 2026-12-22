@@ -206,6 +206,14 @@ Una memoria que se basa solo en `inferred` sale un poco por detrás al buscar (�
 
 Si un token, una clave privada o una contraseña se cuela en una memoria, se cambia por `[redacted:<tipo>]` antes de guardarla, y la respuesta se lo dice al agente. Lo que se guardó antes sale en Revisar con un botón para redactarlo, historial incluido, y nada de eso sale del equipo al sincronizar. Desde la 1.22.0 Revisar avisa también cuando el texto está limpio pero el secreto sigue en una versión anterior, en el motivo de un cambio o en los datos o las evidencias de la memoria («Secretos en el historial»); el mismo botón lo limpia todo. `OMOIKANE_REDACT=0` apaga la redacción; mientras está apagada, `omoi doctor` lo dice.
 
+Desde la 1.23.0 reconoce también las claves de DigitalOcean, Supabase, age, New Relic, Riot, Square, NuGet, Mailchimp, Dynatrace, Amazon MWS y Braintree, los webhooks de Discord, Teams y Zapier y la firma (`sig=`) de las URL de Azure. Un token hexadecimal sin prefijo (Twilio, Heroku) no lo reconoce, porque es igual que un hash: guárdalo con su nombre delante (`API_KEY=…`) y lo tapará.
+
+## Texto que no se ve
+
+Un texto puede llevar caracteres que nadie ve y el agente sí lee: etiquetas Unicode, controles de dirección, ristras de selectores, caracteres de ancho cero o códigos de terminal. Con ellos, una memoria de un espacio compartido o copiada de una web puede esconder una orden. Desde la 1.23.0 Omoikane los quita de lo que le da al agente (el recall, las respuestas de las herramientas, la documentación del proyecto) y de lo que imprime `omoi`, y una línea aparte dice cuántos quitó. Lo que necesitan los idiomas y los emojis se queda.
+
+La memoria guardada no cambia. Si puede estar escondiendo algo, sale en Revisar en «Con texto oculto»: mírala y pídele al agente que guarde otra vez el texto, que él recibe ya limpio. Mientras los lleve, `omoi skill` no escribe una skill con ella.
+
 ## Historial con motivo
 
 Cambiar una memoria guarda la versión anterior y, si el agente lo dice, por qué cambió. `omoi history` las enseña todas.

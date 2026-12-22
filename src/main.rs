@@ -523,7 +523,7 @@ enum Commands {
         /// "It's fine as it is": stop warning about this memory (until it changes). Give its id.
         #[arg(long, value_name = "ID")]
         dismiss: Option<String>,
-        /// With --dismiss: which warning (outdated, trade_duplicate, stale_status, code_drift, broken_path, unused, too_long, secret, history_secret, due, review_date).
+        /// With --dismiss: which warning (outdated, trade_duplicate, stale_status, code_drift, broken_path, unused, too_long, secret, history_secret, hidden_text, due, review_date).
         #[arg(long, requires = "dismiss")]
         kind: Option<String>,
         /// With --dismiss on an outdated warning: the id of the newer memory.
@@ -3964,9 +3964,12 @@ fn short_id(id: &str) -> &str {
 /// in a title, a path or a content that came from a peer or an imported file) become `�`, so they
 /// can't move the cursor, clear the screen or change the title of the window. A `\r` only goes
 /// through as part of a `\r\n`.
+///
+/// The other characters nobody sees (`hidden`) are left out: agents read this too.
 fn printable(s: &str) -> String {
     let s = s.replace("\r\n", "\n");
-    s.chars().map(|c| if c.is_control() && c != '\n' && c != '\t' { char::REPLACEMENT_CHARACTER } else { c }).collect()
+    let s: String = s.chars().map(|c| if c.is_control() && c != '\n' && c != '\t' { char::REPLACEMENT_CHARACTER } else { c }).collect();
+    omoikane::hidden::clean(&s).into_owned()
 }
 
 fn one_line(s: &str, max: usize) -> String {
@@ -4910,7 +4913,7 @@ fn in_spanish(c: Command) -> Command {
         ("review", "Lo que conviene revisar: memorias que otra más nueva contradice, estados viejos, rutas rotas, sin uso y demasiado largas.", &[
             ("all", "De todos los proyectos."),
             ("dismiss", "«Está bien así»: deja de avisar de esta memoria (hasta que cambie). Su id."),
-            ("kind", "Con --dismiss: qué aviso (outdated, trade_duplicate, stale_status, code_drift, broken_path, unused, too_long, secret, history_secret, due, review_date)."),
+            ("kind", "Con --dismiss: qué aviso (outdated, trade_duplicate, stale_status, code_drift, broken_path, unused, too_long, secret, history_secret, hidden_text, due, review_date)."),
             ("other", "Con --dismiss en un aviso outdated: el id de la memoria más nueva."),
         ]),
         ("recent", "Las últimas memorias guardadas o cambiadas.", &[

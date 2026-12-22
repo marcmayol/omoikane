@@ -343,7 +343,7 @@ pub fn suggestions(db: &Connection, project: &str) -> Result<Vec<Suggestion>> {
         if m.kind != Kind::Procedure && applied < MIN_APPLIED {
             continue;
         }
-        if !crate::secrets::findings(&format!("{}\n{}", m.title, m.content)).is_empty() {
+        if !crate::secrets::findings(&format!("{}\n{}", m.title, m.content)).is_empty() || hidden_in(&m).suspicious() {
             continue;
         }
         r.push(Suggestion { id: m.id, title: m.title, kind: m.kind, applied_sessions: applied, recall_count: m.recall_count });
@@ -407,6 +407,41 @@ pub fn list(db: &Connection, project: &str) -> Result<Vec<Skill>> {
     Ok(r)
 }
 
+/// The characters nobody sees in what a skill is made from (`hidden`).
+fn hidden_in(m: &Memory) -> crate::hidden::Count {
+    let mut n = crate::hidden::of_memory(m);
+    n.add(crate::hidden::count(&m.paths.join("\n")));
+    n
+}
+
+/// Why no skill is written from a memory that may be hiding text: an agent would follow it in every session.
+/// `None` if there is nothing against it.
+fn hides_text(m: &Memory) -> Option<String> {
+    let n = hidden_in(m);
+    n.suspicious().then(|| {
+        crate::tr!(
+            "memory {} holds characters nobody sees: {}. No skill is written from it; save its text again without them (`get` gives it clean) and repeat",
+            "la memoria {} lleva caracteres que nadie ve: {}. No se escribe una skill con ella; guarda otra vez su texto sin ellos (`get` lo da limpio) y repite",
+            m.id.chars().take(12).collect::<String>(),
+            n.summary()
+        )
+        .to_string()
+    })
+}
+
+/// Why no skill is written from a memory with a secret: it would end up in a commit.
+fn holds_secret(m: &Memory) -> Option<String> {
+    let secrets = crate::secrets::kinds(&crate::secrets::findings(&format!("{}\n{}", m.title, m.content)));
+    (!secrets.is_empty()).then(|| {
+        crate::tr!(
+            "the memory looks like it holds a secret ({}): a skill ends up in a commit. Fix the memory, or pass force if it is a false alarm",
+            "la memoria parece llevar un secreto ({}): una skill acaba en un commit. Corrige la memoria, o pasa force si es una falsa alarma",
+            crate::secrets::summary(&secrets)
+        )
+        .to_string()
+    })
+}
+
 /// Writes (or brings up to date) the skill of memory `id` in `project`'s repository. With `dry_run`
 /// it touches nothing and says what it would do. Without `force` it doesn't overwrite a file edited by hand nor one that isn't
 /// Omoikane's, and doesn't write a memory that looks like it holds a secret.
@@ -415,13 +450,11 @@ pub fn write(db: &Connection, project: &str, id: &str, target: Target, force: bo
     let m = crate::memory::get(db, id)?;
     let scope = Scope::from_project(db, project)?;
     crate::memory::in_scope(db, &scope, &m.id)?;
-    let secrets = crate::secrets::kinds(&crate::secrets::findings(&format!("{}\n{}", m.title, m.content)));
-    if !secrets.is_empty() && !force {
-        bail!(crate::tr!(
-            "the memory looks like it holds a secret ({}): a skill ends up in a commit. Fix the memory, or pass force if it is a false alarm",
-            "la memoria parece llevar un secreto ({}): una skill acaba en un commit. Corrige la memoria, o pasa force si es una falsa alarma",
-            crate::secrets::summary(&secrets)
-        ));
+    if let Some(why) = hides_text(&m) {
+        bail!(why);
+    }
+    if let Some(why) = holds_secret(&m).filter(|_| !force) {
+        bail!(why);
     }
     let mut r = Vec::new();
     for folder in target.folders() {
@@ -475,6 +508,10 @@ pub fn refresh(db: &Connection, project: &str, dry_run: bool) -> Result<Vec<Writ
         for (p, c) in generated_in(&root, folder) {
             let (State::Outdated, Some(m)) = state_of(db, &scope, &c) else { continue };
             let n = p.parent().and_then(|d| d.file_name()).map(|d| d.to_string_lossy().into_owned()).unwrap_or_else(|| name(&m));
+            if let Some(why) = hides_text(&m).or_else(|| holds_secret(&m)) {
+                r.push(Written { path: relative(&root, &p), action: "skipped", reason: Some(why) });
+                continue;
+            }
             if !dry_run {
                 no_links(&root, &p)?;
                 std::fs::write(&p, generate(&m, &n))?;

@@ -4,7 +4,7 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
-## 1.23.0 (2026-12-22)
+## 1.23.0 (2026-12-23)
 
 ### Added
 - `forget` says what it leaves behind, in `consequences`: the memories whose `[[links]]` break, the ones that hold again or come off hold, and the skills left without their memory. With `dry_run: true` (`omoi forget --dry-run`) it only says it. `update` says it too when it removes a tag others link by, or absorbs a memory.
@@ -19,12 +19,16 @@ How it works is in [docs/](docs/).
 
 ### Security
 - The automatic cleanup closed an open decision when a later memory with the same `task:` tag was resolved, even in another client's space, and wrote that memory's title in the answer. It now looks only in the decision's own space and at the global memories.
+- Redaction missed keys and webhooks of a fixed shape: DigitalOcean, Supabase, age, New Relic, Riot, Square, NuGet, Mailchimp, Dynatrace, Amazon MWS, Braintree, the webhooks of Discord, Teams and Zapier, and the signature of Azure URLs. They are redacted when saving, also if an invisible character cuts them in two, and Review shows the ones saved before, history included.
+- What looks like a secret in a project's documentation (`omoi docs`) reached the agent as written. It is now redacted in what recall brings; the files don't change.
+- A memory could write `</system-reminder>` in what the hooks give the agent, and pass what follows for a message of the agent's own system. It is now neutralized like `</omoikane>`, also with spaces or invisible characters inside, and so are file names and folders.
+- Characters nobody sees (Unicode tags, direction controls, runs of selectors, zero-width ones) and terminal codes reached the agent, where they can hide an order. The recall, the tools' answers and errors, and what `omoi` prints leave them out; Review warns about the memories that hold them (`hidden_text`), and no skill is written from one. The stored text doesn't change. Found by running [garak](https://github.com/NVIDIA/garak) against Omoikane.
 
 ### Fixed
 - `update` with a new text for a verified memory, together with evidence, data or a review reason, says that it is no longer verified. Before, the notice (and the one about redacted secrets) was lost.
 
 ### Compatibility
-- Schema 10, unchanged. With the protection off, the tools answer what 1.22.2 answered, plus `consequences` when there are any.
+- Schema 10, unchanged. With the protection off, the tools answer what 1.22.2 answered, plus `consequences` when there are any and, when something was left out of an answer, one more text block and `_meta.hidden_text`.
 - An earlier version opens the same database and ignores the protection: with it, an agent changes a verified memory directly. The option and the proposals stay where they were; the ones on a memory whose text that version changed show as out of date.
 - The protection and the proposals are of each database and don't travel with sync. What was decided on another computer (a forget, a new text, a verdict) still applies here, verified or not.
 

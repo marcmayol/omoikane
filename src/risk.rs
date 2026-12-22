@@ -92,13 +92,14 @@ pub struct History {
 impl History {
     /// The line for the agent.
     pub fn line(&self) -> String {
-        let mut s = format!("History of `{}`: changed in {} sessions (last {})", self.file, self.sessions, self.last);
+        use crate::recall::field;
+        let mut s = format!("History of `{}`: changed in {} sessions (last {})", field(&self.file), self.sessions, self.last);
         if !self.together.is_empty() {
             let parts: Vec<String> = self
                 .together
                 .iter()
                 .enumerate()
-                .map(|(i, (f, n))| if i == 0 { format!("`{f}` ({n} of {})", self.sessions) } else { format!("`{f}` ({n})") })
+                .map(|(i, (f, n))| if i == 0 { format!("`{}` ({n} of {})", field(f), self.sessions) } else { format!("`{}` ({n})", field(f)) })
                 .collect();
             let list = match parts.as_slice() {
                 [a] => a.clone(),
