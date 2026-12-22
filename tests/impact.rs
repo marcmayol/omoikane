@@ -4,7 +4,7 @@
 mod common;
 
 use omoikane::impact::{self, Impact};
-use omoikane::memory::{self, Kind, NewMemory};
+use omoikane::memory::{self, Changes, Kind, NewMemory};
 use omoikane::verdicts::{self, COMPATIBLE, CONTRADICTS, SUPERSEDED};
 use omoikane::{db, links, project, skill};
 use rusqlite::Connection;
@@ -407,4 +407,90 @@ fn what_it_says_is_what_happens() {
     }
 }
 
+// --- update (tags and absorb) -----------------------------------------------------------------------
 
+#[test]
+fn a_tag_that_goes_says_which_links_it_breaks() {
+    let mut e = Env::new("retag");
+    let target = e.save("Destino", "Uno.", &["bueno", "malo"]);
+    let from = e.save("Enlaza", "Ver [[bueno]] y [[no-existe]].", &[]);
+    let v = e.tool("update", json!({ "id": target, "tags": ["bueno"] }));
+    assert!(v.get("consequences").is_none(), "{v}");
+    // The same name written another way still leads there.
+    let v = e.tool("update", json!({ "id": target, "tags": ["Bueno", "otra"] }));
+    assert!(v.get("consequences").is_none(), "{v}");
+    let v = e.tool("update", json!({ "id": target, "tags": ["otra"] }));
+    assert_eq!(v["consequences"], json!({ "broken_links": [{ "id": from, "title": "Enlaza", "link": "bueno" }] }));
+    // Already broken: changing it again says nothing.
+    let v = e.tool("update", json!({ "id": target, "tags": ["una mas"] }));
+    assert!(v.get("consequences").is_none(), "{v}");
+
+    // Another one keeps the tag.
+    memory::update(&mut e.db, &target, Changes { tags: Some(vec!["bueno".into()]), ..Default::default() }, None).unwrap();
+    let keeps = e.save("Otra", "Dos.", &["bueno"]);
+    let v = e.tool("update", json!({ "id": target, "tags": [] }));
+    assert!(v.get("consequences").is_none(), "{v}");
+
+    // From the CLI, too.
+    let (ok, out, err) = e.run(&["update", &keeps, "--no-tags"], "");
+    assert!(ok && out.contains("[[bueno]]"), "{out}{err}");
+    let (_, out, _) = e.run(&["update", &keeps, "--tag", "bueno", "--json"], "");
+    assert!(serde_json::from_str::<Value>(&out).unwrap().get("consequences").is_none(), "{out}");
+    let (_, out, _) = e.run(&["update", &keeps, "--no-tags", "--json"], "");
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["consequences"]["broken_links"][0]["id"], from.as_str(), "{out}");
+}
+
+#[test]
+fn its_own_links_as_they_end_up() {
+    let mut e = Env::new("own");
+    // A link to its own name isn't broken; without the tag, it is.
+    let id = e.save("Se nombra", "Soy [[yo-misma]].", &["yo_misma"]);
+    let v = e.tool("update", json!({ "id": id, "tags": [], "content": "Ya no me nombro." }));
+    assert!(v.get("consequences").is_none(), "{v}");
+    let v = e.tool("update", json!({ "id": id, "tags": ["yo-misma"], "content": "Soy [[yo-misma]]." }));
+    assert!(v.get("consequences").is_none(), "{v}");
+    let v = e.tool("update", json!({ "id": id, "tags": [] }));
+    assert_eq!(v["consequences"]["broken_links"][0]["link"], "yo-misma", "{v}");
+}
+
+#[test]
+fn absorbing_breaks_the_links_by_id_only() {
+    let mut e = Env::new("absorb");
+    let stays = e.save("Se queda", "Uno.", &[]);
+    let a = e.save("Absorbida A", "Dos.", &["nota-a"]);
+    let b = e.save("Absorbida B", &format!("Tres, ver [[{a}]]."), &["nota-b"]);
+    let from = e.save("Enlaza", &format!("Ver [[nota-a]], [[nota-b]], [[{a}]] y [[{b}]]."), &[]);
+    let v = e.tool("update", json!({ "id": stays, "content": "Todo junto.", "absorb": [a, b] }));
+    // The tags move to the one that stays; the ids go. The link from B to A goes with B.
+    assert_eq!(v["consequences"], json!({ "broken_links": [{ "id": from, "title": "Enlaza", "link": a }, { "id": from, "title": "Enlaza", "link": b }] }), "{v}");
+    let broken: BTreeSet<(String, String)> = links::recompute(&e.db).unwrap().into_iter().collect();
+    assert_eq!(broken, BTreeSet::from([(from.clone(), a), (from, b)]));
+}
+
+#[test]
+fn what_update_says_is_what_happens() {
+    let mut e = Env::new("retagsweep");
+    let all = generated(&mut e, 99);
+    let before = state(&e.db).0;
+    let mut found = 0;
+    for (i, id) in all.iter().enumerate() {
+        let copy = e.dir.join("copy.db");
+        let _ = std::fs::remove_file(&copy);
+        e.db.execute("VACUUM INTO ?1", [copy.to_string_lossy()]).unwrap();
+        let mut other = db::open(&copy).unwrap();
+        // Even ones lose their tags; odd ones absorb the next two.
+        let m = memory::get(&e.db, id).unwrap();
+        let (tags, absorbed): (Option<Vec<String>>, Vec<String>) = if i % 2 == 0 { (Some(vec![]), vec![]) } else { (None, vec![all[(i + 1) % 60].clone(), all[(i + 2) % 60].clone()]) };
+        let said = impact::of_updating(&e.db, &e.repo, id, tags.as_deref(), &absorbed, &m.content).unwrap();
+        let c = Changes { tags, content: Some(m.content.clone()), ..Default::default() };
+        if absorbed.is_empty() {
+            memory::update(&mut other, id, c, None).unwrap();
+        } else {
+            memory::absorb(&mut other, id, &absorbed, c, None).unwrap();
+        }
+        let after = state(&other).0;
+        assert_eq!(said.iter().map(|l| (l.id.clone(), l.link.clone())).collect::<BTreeSet<_>>(), new_ones(&after, &before), "{i}: {id}");
+        found += said.len();
+    }
+    assert!(found > 10, "{found}");
+}

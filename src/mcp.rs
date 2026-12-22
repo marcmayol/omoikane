@@ -185,7 +185,7 @@ pub struct Update {
     kind: Option<String>,
     /// Replaces the paths (an empty list removes them).
     paths: Option<Vec<String>>,
-    /// Replaces the tags (an empty list removes them).
+    /// Replaces the tags (an empty list removes them). If other memories' `[[links]]` led here by a tag that goes, the answer lists them (`consequences`).
     tags: Option<Vec<String>>,
     pinned: Option<bool>,
     /// Move it to the project of this folder ("" makes it global).
@@ -1044,6 +1044,12 @@ impl Server {
                     && c.append.is_none()
                     && absorb.is_none();
                 let text_changed = c.content.is_some() || c.append.is_some() || !c.replace.is_empty();
+                // The links it leaves broken, with the tags as they are now. A text that doesn't apply (a `find`
+                // that isn't there) gives its error when writing.
+                let left_broken = match memory::text_after(&current, &c) {
+                    Ok((_, text)) => crate::impact::of_updating(db, session_project, &id, c.tags.as_deref(), absorb.as_deref().unwrap_or_default(), &text)?,
+                    Err(_) => Vec::new(),
+                };
                 let data = p.data;
                 let evidence = crate::evidence::clean(p.evidence.unwrap_or_default())?;
                 let (mut m, changed, absorbed) = if only_verdicts {
@@ -1085,6 +1091,9 @@ impl Server {
                 }
                 if !absorbed.is_empty() {
                     r["absorbed"] = serde_json::json!(absorbed);
+                }
+                if let Some(x) = (crate::impact::Impact { broken_links: left_broken, ..Default::default() }).to_json() {
+                    r["consequences"] = x;
                 }
                 // The person verified the previous text: the agent says so, so they look at it again.
                 if let Some(u) = &m.unverified {

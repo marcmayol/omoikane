@@ -1786,6 +1786,14 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             if gives_validity {
                 omoikane::validity::changed(memory::get(&db, &id)?.valid.as_ref(), valid_from.as_deref(), valid_until.as_deref())?;
             }
+            let left_broken = {
+                let current = memory::get(&db, &id)?;
+                match memory::text_after(&current, &changes) {
+                    Ok((_, text)) => omoikane::impact::of_updating(&db, &project_of(c)?, &current.id, changes.tags.as_deref(), &[], &text)?,
+                    Err(_) => Vec::new(),
+                }
+            };
+            let impact = omoikane::impact::Impact { broken_links: left_broken, ..Default::default() };
             let data_only = (data.is_some() || !evidence.is_empty() || review_reason.is_some() || gives_validity) && no_changes(&changes);
             let (mut m, changed) = if data_only {
                 (memory::get(&db, &id)?, Vec::new())
@@ -1821,9 +1829,13 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 if let Some(u) = &m.unverified {
                     v["unverified"] = serde_json::json!(u);
                 }
+                if let Some(x) = impact.to_json() {
+                    v["consequences"] = x;
+                }
                 return json(&v);
             }
             println!("{}", tr!("updated {}", "actualizada {}", short_id(&m.id)));
+            print!("{}", impact_text(&impact));
             for change in &changed {
                 println!("  {}", tr!("changed:", "cambiado:"));
                 for line in change.context.lines() {
