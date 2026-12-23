@@ -196,14 +196,15 @@ impl Env {
     }
 }
 
-/// The tables (and the `meta` keys) that aren't the same.
+/// The tables (and the `meta` keys) that aren't the same. Not the trade duplicates: a separate process that
+/// the calls before launched writes them when it gets to it.
 pub fn changed(a: &Dump, b: &Dump) -> Vec<String> {
     let mut r = Vec::new();
     for (t, rows) in a {
         let other = &b[t];
         for x in rows.iter().filter(|x| !other.contains(x)).chain(other.iter().filter(|x| !rows.contains(x))) {
             let k = format!("{t}: {}", if t == "meta" { x.split('"').nth(1).unwrap_or_default() } else { x });
-            if !r.contains(&k) {
+            if !r.contains(&k) && k != "meta: revision_duplicadas_oficio" {
                 r.push(k);
             }
         }
