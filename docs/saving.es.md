@@ -206,7 +206,9 @@ Una memoria que se basa solo en `inferred` sale un poco por detrás al buscar (�
 
 Si un token, una clave privada o una contraseña se cuela en una memoria, se cambia por `[redacted:<tipo>]` antes de guardarla, y la respuesta se lo dice al agente. Lo que se guardó antes sale en Revisar con un botón para redactarlo, historial incluido, y nada de eso sale del equipo al sincronizar. Desde la 1.22.0 Revisar avisa también cuando el texto está limpio pero el secreto sigue en una versión anterior, en el motivo de un cambio o en los datos o las evidencias de la memoria («Secretos en el historial»); el mismo botón lo limpia todo. `OMOIKANE_REDACT=0` apaga la redacción; mientras está apagada, `omoi doctor` lo dice.
 
-Desde la 1.23.0 reconoce también las claves de DigitalOcean, Supabase, age, New Relic, Riot, Square, NuGet, Mailchimp, Dynatrace, Amazon MWS y Braintree, los webhooks de Discord, Teams y Zapier y la firma (`sig=`) de las URL de Azure. Un token hexadecimal sin prefijo (Twilio, Heroku) no lo reconoce, porque es igual que un hash: guárdalo con su nombre delante (`API_KEY=…`) y lo tapará.
+Desde la 1.23.0 reconoce también las claves de DigitalOcean, Supabase, age, New Relic, Riot, Square, NuGet, Mailchimp, Dynatrace, Amazon MWS y Braintree, los webhooks de Discord, Teams y Zapier y la firma (`sig=`) de las URL de Azure.
+
+Algunas claves no tienen forma propia: las de Twilio o Heroku son iguales que un hash o un id. Desde la 1.23.1 se tapan cuando lo dicen las palabras de alrededor («el token de Twilio es …», `Authorization: Bearer …`, `CLOUDFLARE_KEY=…` o el título de la memoria). Si hay más cerca una palabra que dice que es otra cosa («commit», «hash», «id»), se quedan. Una clave sin contexto puede pasar inadvertida, porque se parece a un hash o un id. Escribir su nombre junto al valor ayuda a detectarla, pero no garantiza que se tape.
 
 ## Texto que no se ve
 

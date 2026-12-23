@@ -1524,7 +1524,7 @@ fn export(db: &Connection, clone_dir: &Path, machine: &str, config: &Config, cip
             let redact = |t: &str| crate::secrets::redact(t).0;
             let versions = versions
                 .into_iter()
-                .map(|v| crate::memory::Version { title: redact(&v.title), content: redact(&v.content), reason: v.reason.as_deref().map(redact), ..v })
+                .map(|v| crate::memory::Version { title: redact(&v.title), content: crate::secrets::redact_content(&v.title, &v.content).0, reason: v.reason.as_deref().map(redact), ..v })
                 .collect();
             // `data`, `evidence` and `review_reason` travel in `extra` as stored.
             let mut extra = extra;
@@ -1553,7 +1553,7 @@ fn export(db: &Connection, clone_dir: &Path, machine: &str, config: &Config, cip
             }
             // 1.22.1: and whatever it holds under keys this version doesn't know.
             crate::memory::redact_unknown_extra(&mut extra);
-            let m = Memory { title: redact(&m.title), content: redact(&m.content), ..m };
+            let m = Memory { title: redact(&m.title), content: crate::secrets::redact_content(&m.title, &m.content).0, ..m };
             (m, versions, extra)
         } else {
             (m, versions, extra)

@@ -229,7 +229,8 @@ pub fn new_text(m: &Memory, c: &Changes) -> Result<Option<(String, String, Strin
     let mut hidden = Vec::new();
     // What it already said stays as it is, like in `memory::update`.
     let title = if title == m.title { title } else { crate::memory::strip_secrets(&title, &mut hidden) };
-    let content = if content == m.content { content } else { crate::memory::strip_secrets(&content, &mut hidden) };
+    let uncovered = crate::secrets::title_uncovers(&m.title, &title, &content);
+    let content = if content == m.content && !uncovered { content } else { crate::memory::strip_content_secrets(&title, &content, &mut hidden) };
     let kind = c.kind.map(|k| k.as_str()).unwrap_or(m.kind_str()).to_string();
     Ok(((&title, &content, kind.as_str()) != (&m.title, &m.content, m.kind_str())).then_some((title, content, kind)))
 }

@@ -4,6 +4,16 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.23.1 (2026-12-23)
+
+### Security
+- A key made only of lowercase letters and digits (Twilio, Datadog, Cloudflare's global one, Heroku, Algolia…) was saved as written unless a known name and a `:` or `=` came right before it. «El token de Twilio: …», `Authorization: Bearer …`, `curl -u ACCOUNT:…`, `CLOUDFLARE_KEY=…` or a table row let it through. The detector now also uses nearby words, the preceding line and the memory's title to identify these keys. What 1.23.0 said (that only the ones with no name before them stayed) was wrong.
+- When a closer word says it is something else («the commit», «hash», «id», «public key»), it is left: it is not a key. One with nothing around that names it is also left, since it is the same as a hash.
+- Improved redaction of base64 keys containing `/` or `+` that were previously only partially redacted.
+
+### Compatibility
+- Schema 10, unchanged. Review looks again at every memory once after updating, history included, and shows the ones that hold one of these keys. Nothing saved is changed on its own.
+
 ## 1.23.0 (2026-12-23)
 
 ### Added

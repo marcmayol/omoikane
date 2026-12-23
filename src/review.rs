@@ -1667,19 +1667,19 @@ pub fn history_secrets(db: &Connection) -> Result<BTreeMap<String, Vec<HistoryFi
             }
         }
     }
-    // The texts to look in: (id, place, text).
-    let mut texts: Vec<(String, &'static str, String)> = Vec::with_capacity(versions.len() * 2);
+    // The texts to look in: (id, place, title of a content, text).
+    let mut texts: Vec<(String, &'static str, Option<String>, String)> = Vec::with_capacity(versions.len() * 2);
     for (id, title, content, reason) in versions {
-        texts.push((id.clone(), IN_VERSIONS, title));
+        texts.push((id.clone(), IN_VERSIONS, None, title.clone()));
         if let Some(r) = reason {
-            texts.push((id.clone(), IN_REASONS, r));
+            texts.push((id.clone(), IN_REASONS, None, r));
         }
-        texts.push((id, IN_VERSIONS, content));
+        texts.push((id, IN_VERSIONS, Some(title), content));
     }
     // Looking for secrets is what costs (the first time, the whole history): across the cores, like `notices`.
-    let look = |part: &[(String, &'static str, String)]| -> Vec<(String, HistoryFinding)> {
+    let look = |part: &[(String, &'static str, Option<String>, String)]| -> Vec<(String, HistoryFinding)> {
         part.iter()
-            .flat_map(|(id, place, t)| crate::secrets::findings(t).into_iter().map(move |h| (id.clone(), (place.to_string(), h.kind.to_string()))))
+            .flat_map(|(id, place, title, t)| title.as_ref().map_or_else(|| crate::secrets::findings(t), |title| crate::secrets::content_findings(title, t)).into_iter().map(move |h| (id.clone(), (place.to_string(), h.kind.to_string()))))
             .collect()
     };
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAX_THREADS);
@@ -1736,7 +1736,7 @@ fn history_detail(found: &[HistoryFinding]) -> String {
 /// The kinds of what looks like a secret in a memory's title and content, one per finding.
 pub fn secrets_of(m: &Memory) -> Vec<&'static str> {
     let mut v: Vec<&'static str> = crate::secrets::findings(&m.title).iter().map(|h| h.kind).collect();
-    v.extend(crate::secrets::findings(&m.content).iter().map(|h| h.kind));
+    v.extend(crate::secrets::content_findings(&m.title, &m.content).iter().map(|h| h.kind));
     v
 }
 

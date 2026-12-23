@@ -762,7 +762,7 @@ pub fn search(db: &Connection, project: &str, prompt: &str, seen: &BTreeSet<Stri
         let e = DocHit {
             path: shown(&display_path(project, &folder, &path)),
             title: shown(&title),
-            excerpt: excerpt(&shown(&body), anchor.as_deref(), EXCERPT_CHARS),
+            excerpt: excerpt(&if crate::secrets::enabled() { crate::secrets::redact_content(&title, &body).0 } else { body.clone() }, anchor.as_deref(), EXCERPT_CHARS),
             coverage,
             key,
         };

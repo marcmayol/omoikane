@@ -5,7 +5,7 @@
 //! the value after a key that names a secret (`aws_secret_access_key = …`, `api_key: …`), URLs with
 //! `user:password@`, anything marked `<private>…</private>` (like engram, for those coming from there),
 //! passwords typed by hand («password: hunter2», «la contraseña del wifi es Xy7#k2») and long
-//! strings that look random. Each finding is replaced by `[redacted:<type>]`.
+//! strings that look random, or that the words around them name as a secret. Each finding is replaced by `[redacted:<type>]`.
 //!
 //! No regular expressions and no model: hand-written shapes, like `candidates`. What matters most is
 //! no false positives: a ULID (26 uppercase letters and digits, no lowercase), a git hash (hex, no
@@ -50,7 +50,10 @@ pub fn enabled() -> bool {
 /// The text with each finding replaced by `[redacted:<type>]`, and the findings (positions in the
 /// original text). Without findings it returns the same text. Running it again changes nothing.
 pub fn redact(text: &str) -> (String, Vec<Finding>) {
-    let found = findings(text);
+    replace(text, findings(text))
+}
+
+fn replace(text: &str, found: Vec<Finding>) -> (String, Vec<Finding>) {
     if found.is_empty() {
         return (text.to_string(), found);
     }
@@ -65,6 +68,27 @@ pub fn redact(text: &str) -> (String, Vec<Finding>) {
     }
     s.push_str(&text[i..]);
     (s, found)
+}
+
+/// What looks like a secret in `text` knowing what comes right before it (`before`, whose own findings don't count).
+fn findings_after(before: &str, text: &str) -> Vec<Finding> {
+    let n = before.len();
+    findings(&format!("{before}{text}")).into_iter().filter(|h| h.end > n).map(|h| finding(h.kind, h.start.max(n) - n, h.end - n)).collect()
+}
+
+/// Whether a new title names as a secret something of the content that the one it had didn't.
+pub fn title_uncovers(before: &str, after: &str, content: &str) -> bool {
+    before != after && content_findings(before, content) != content_findings(after, content)
+}
+
+/// The findings in a memory's content, which its title may name («API key de Twilio» and, below, the key).
+pub fn content_findings(title: &str, content: &str) -> Vec<Finding> {
+    findings_after(&format!("{}\n", title.replace(['\r', '\n'], " ")), content)
+}
+
+/// [`redact`] for a memory's content, with its title in view.
+pub fn redact_content(title: &str, content: &str) -> (String, Vec<Finding>) {
+    replace(content, content_findings(title, content))
 }
 
 /// The distinct types of a list of findings, in the order they appear.
@@ -128,6 +152,7 @@ fn detect(text: &str, v: &mut Vec<Finding>) {
     words(text, v);
     // After `words`: with the same span, the known prefix (`ghp_…` after `GITHUB_TOKEN=`) gives the kind.
     key_values(text, v);
+    named_values(text, v);
 }
 
 fn finding(kind: &'static str, start: usize, end: usize) -> Finding {
@@ -745,14 +770,28 @@ fn key_values(t: &str, v: &mut Vec<Finding>) {
     }
 }
 
+/// The end of a key, which is what says what it names: read whole, an array of N values under a key of N
+/// characters would cost N².
+pub fn key_end(key: &str) -> &str {
+    &key[char_floor(key, key.len().saturating_sub(BYTES_BACK))..]
+}
+
 /// A value stored under a key (`data` of a memory: `{"db": {"password": "…"}}`): redacted like any
 /// text and, when the key names a password or a secret ([`key_kind`]), masked whole, since the name
 /// that says what it is was in the key and not in the text. A placeholder (`$DB_PASSWORD`, `<yours>`,
 /// `****`) or an empty value is left as it is; under `pass` or `pwd` (which are other things too:
 /// «tests pass») only a value that looks like a password.
 pub fn redact_keyed(key: &str, value: &str) -> (String, Vec<Finding>) {
+    let key = key_end(key);
     let (s, found) = redact(value);
-    let Some(kind) = key_kind(key) else { return (s, found) };
+    let Some(kind) = key_kind(key) else {
+        // `{"cloudflare_key": "…"}`: the word that names it is in the key.
+        let before = format!("{key}: ");
+        if key.contains('\n') || !named_before(&before, false) {
+            return (s, found);
+        }
+        return replace(value, findings_after(&before, value));
+    };
     let w = value.trim();
     let b = w.as_bytes();
     let placeholder = b.is_empty() || matches!(b[0], b'$' | b'%' | b'<' | b'{') || w.starts_with("[redacted:") || b.iter().all(|&c| c == b'*') || w.chars().all(|c| c == '•');
@@ -824,6 +863,269 @@ fn words(t: &str, v: &mut Vec<Finding>) {
             v.push(finding("token", chunk_start, end));
         }
         i = end;
+    }
+}
+
+// --- Keys that only the words around them give away (1.23.1) ----------------------------------------
+//
+// A Twilio, Datadog, Heroku or Algolia key is lowercase letters and digits: on its own, the same as a hash
+// or an id, and those stay. With «token», «clave», `Bearer`… right before it, it is a key.
+
+/// Words that name a secret, in lowercase; also what an identifier ends in (`TWILIO_AUTH`, `authToken`).
+const SECRET_WORDS: &[&str] = &[
+    "token", "tokens", "key", "keys", "apikey", "apikeys", "secret", "secrets", "bearer", "auth", "authorization", "credential", "credentials", "creds", "password", "passwords", "passwd", "pwd", "passphrase", "pat", "clave",
+    "claves", "llave", "llaves", "secreto", "secretos", "secreta", "credencial", "credenciales", "contraseña", "contraseñas", "contrasena",
+];
+/// Words that say that what follows is something else. The closest one to the value decides.
+const OTHER_WORDS: &[&str] = &[
+    "commit", "commits", "hash", "hashes", "sha", "sha1", "sha256", "sha384", "sha512", "md5", "blake3", "checksum", "digest", "integrity", "etag", "rev", "revision", "revisión", "blob", "id", "ids", "uuid", "guid", "ulid", "sid", "fingerprint", "huella",
+    "public", "pubkey", "pública", "publica", "públicas", "publicas", "primaria", "foránea", "caché", "cache",
+];
+/// Before the word, they make it something else: «public key», `cache_key`.
+const NOT_SECRET_KEYS: &[&str] = &["public", "pub", "primary", "foreign", "cache", "partition", "sort", "idempotency", "hash"];
+/// After a word, what it is of: «el hash de la clave», «the id of the API key».
+const OF: &[&str] = &["de", "del", "of", "for", "from", "para"];
+/// How far back the word may be: a phrase («el token de la cuenta de pruebas de Twilio es …»).
+const WORDS_BACK: usize = 10;
+const BYTES_BACK: usize = 120;
+
+#[derive(PartialEq)]
+enum Names {
+    Secret,
+    Other,
+    Nothing,
+}
+
+/// What a word names, whole or by its last part when it is camelCase (`authToken`).
+fn names(word: &str) -> Names {
+    let lower = word.to_lowercase();
+    // Only in ASCII: in lowercase, other letters may take more bytes («İ»).
+    let last = word.rfind(|c: char| c.is_ascii_uppercase()).filter(|_| word.is_ascii()).map_or(lower.as_str(), |i| &lower[i..]);
+    let is = |l: &[&str]| l.contains(&lower.as_str()) || l.contains(&last);
+    if is(OTHER_WORDS) {
+        Names::Other
+    } else if is(SECRET_WORDS) || ["token", "apikey", "secret"].iter().any(|e| lower.ends_with(e)) {
+        Names::Secret
+    } else {
+        Names::Nothing
+    }
+}
+
+/// The words of `t` (letters and digits; `_` and `-` separate), with where each one starts and ends.
+fn words_of(t: &str) -> Vec<(usize, usize)> {
+    let mut v = Vec::new();
+    let mut start = None;
+    for (i, c) in t.char_indices() {
+        match (c.is_alphanumeric(), start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                v.push((s, i));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    v.extend(start.map(|s| (s, t.len())));
+    v
+}
+
+fn is_uuid(w: &str) -> bool {
+    has_shape(w.to_ascii_lowercase().as_bytes(), UUID.as_bytes())
+}
+
+/// Whether `w` could be a key made of anything, knowing that something names it: 20 or more with letters and digits
+/// that alternate more than in a name. With `-` or `_` inside, only a few of them and the three classes.
+/// A ULID (the id of a memory) is not.
+fn looks_opaque(w: &str) -> bool {
+    let b = w.as_bytes();
+    let separators = b.iter().filter(|c| matches!(c, b'-' | b'_')).count();
+    if b.len() < 20 || (b.len() == 26 && b[0] <= b'7' && b.iter().all(|c| is_upper_or_digit(*c))) {
+        return false;
+    }
+    let (mut lower, mut upper, mut digits, mut chunks, mut previous) = (false, false, false, 0, 0);
+    for &c in b {
+        let class = match c {
+            b'a'..=b'z' => 1,
+            b'A'..=b'Z' => 2,
+            b'0'..=b'9' => 3,
+            _ => continue,
+        };
+        lower |= class == 1;
+        upper |= class == 2;
+        digits |= class == 3;
+        if class != previous && !(previous == 2 && class == 1) {
+            chunks += 1;
+        }
+        previous = class;
+    }
+    if !digits || !(lower || upper) || (separators > 0 && !(lower && upper && b.len() >= 30 && separators * 10 <= b.len())) {
+        return false;
+    }
+    if b.iter().all(u8::is_ascii_hexdigit) {
+        return chunks >= 3; // no name is that long with only those letters
+    }
+    let longest_word = b.split(|c| !c.is_ascii_alphabetic()).map(<[u8]>::len).max().unwrap_or(0);
+    chunks * 4 >= b.len() || (chunks * 6 >= b.len() && longest_word <= 8)
+}
+
+/// Where the sentence or the line above ends in `t`, if it does: what is before is another matter.
+fn last_break(t: &str) -> usize {
+    let b = t.as_bytes();
+    (0..b.len()).rev().find(|&i| b[i] == b'\n' || (matches!(b[i], b'.' | b'?' | b'!') && b.get(i + 1).is_some_and(u8::is_ascii_whitespace))).map_or(0, |i| i + 1)
+}
+
+/// Whether what comes right before a value (`before`) names it as a secret. `strict`, for a UUID, which is nearly
+/// always an id: in the same phrase, without a comma or a parenthesis in between.
+fn named_before(before: &str, strict: bool) -> bool {
+    // `curl -u ACCOUNT:value`.
+    if let Some(user) = before.strip_suffix(':') {
+        let user = user.trim_end_matches(|c: char| !c.is_whitespace() && c != '=');
+        if [" -u ", " --user ", " --user="].iter().any(|o| user.ends_with(o)) {
+            return true;
+        }
+    }
+    let ws = words_of(before);
+    // A line above, or a sentence, only for what is alone or with one word («Tokens:\n- Twilio: …»).
+    let own = last_break(before);
+    let from = if ws.iter().filter(|w| w.0 >= own).count() <= 1 { last_break(before[..own].trim_end_matches(|c: char| !c.is_alphanumeric())) } else { own };
+    for (n, &(start, end)) in ws.iter().enumerate().rev().take(WORDS_BACK) {
+        if start < from {
+            return false;
+        }
+        match names(&before[start..end]) {
+            Names::Nothing => {}
+            Names::Other => return false,
+            Names::Secret => {
+                let word = |i: usize| before[ws[i].0..ws[i].1].to_lowercase();
+                // «public key», and «el hash de la clave», «the id of the token».
+                let kind = n > 0 && NOT_SECRET_KEYS.contains(&word(n - 1).as_str());
+                let of = (n.saturating_sub(6)..n.saturating_sub(1)).any(|i| {
+                    names(&before[ws[i].0..ws[i].1]) == Names::Other
+                        && OF.contains(&word(i + 1).as_str())
+                        && before[ws[i].1..start].chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '_'))
+                        && !(i + 1..n).any(|j| ["y", "e", "and", "con", "with"].contains(&word(j).as_str()))
+                });
+                // «API key (producción): …»: what a parenthesis adds doesn't separate them.
+                let mut gap = before[end..].to_string();
+                while let Some((open, close)) = gap.find('(').and_then(|o| gap[o..].find(')').map(|c| (o, o + c))) {
+                    gap.replace_range(open..=close, "");
+                }
+                return !kind && !of && !(strict && (gap.contains([',', ';', '(', ')']) || (gap.contains('\n') && ws.last().is_some_and(|w| w.0 >= own)) || ws.len() - n > 8));
+            }
+        }
+    }
+    false
+}
+
+/// Whether what comes right after a value says it is a secret: «… es el token de Twilio», «… (token de Twilio)».
+fn named_after(after: &str) -> bool {
+    let after = after.trim_start_matches(['"', '\'', '`', '»', '”', ' ']);
+    let ws = words_of(&after[..after.find('\n').unwrap_or(after.len())]);
+    let word = |n: usize| ws.get(n).map(|&(s, e)| &after[s..e]);
+    let (from, to) = if after.starts_with('(') {
+        (0, 2)
+    } else if word(0).is_some_and(|w| ws[0].0 == 0 && PASSWORD_VERBS.contains(&w.to_lowercase().as_str())) {
+        (1, 5)
+    } else {
+        return false;
+    };
+    (from..to).filter_map(word).map(names).find(|n| *n != Names::Nothing) == Some(Names::Secret)
+}
+
+/// `at`, or the start of the character it falls in.
+fn char_floor(t: &str, mut at: usize) -> usize {
+    while !t.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// The values with no shape of their own that the text around them names as a secret. It goes last: what the
+/// others found, or what is already redacted, cuts the phrase, and the next value of a list («…, … y …»)
+/// is as secret as the one before.
+fn named_values(t: &str, v: &mut Vec<Finding>) {
+    let b = t.as_bytes();
+    let mut all: Vec<(usize, usize)> = v.iter().map(|h| (h.start, h.end)).collect();
+    all.extend(t.match_indices("[redacted:").filter_map(|(i, _)| b[i..].iter().take(60).position(|c| *c == b']').map(|e| (i, i + e + 1))));
+    all.sort_unstable();
+    let mut found: Vec<(usize, usize)> = Vec::with_capacity(all.len());
+    for (s, e) in all {
+        match found.last_mut() {
+            Some(u) if s < u.1 => u.1 = u.1.max(e),
+            _ => found.push((s, e)),
+        }
+    }
+    let mut next = 0;
+    let mut cut = 0; // where the last secret before the value ends
+    let in_run = |c: u8| is_word_byte(c) || matches!(c, b'+' | b'/');
+    let mut i = 0;
+    while i < b.len() {
+        if !in_run(b[i]) {
+            i += 1;
+            continue;
+        }
+        let run = (i, run_end(b, i, in_run));
+        i = run.1;
+        if run.1 - run.0 < 20 {
+            continue;
+        }
+        // In base64 with its marks (`+`, a final `=`) the `/` are part of it; otherwise they separate a path.
+        let padded = run_end(b, run.1, |c| c == b'=');
+        let text = &t[run.0..run.1];
+        // Without them, a path of names doesn't look like a key, and one of a URL or a file has something else around.
+        let slashes = text.matches('/').count();
+        let whole = slashes > 0 && slashes * 10 <= text.len() && !text.contains(['-', '_']) && !text.starts_with('/') && !text.ends_with('/')
+            && (run.0 == 0 || !matches!(b[run.0 - 1], b'.' | b':' | b'~' | b'\\' | b'@')) && !(b.get(run.1) == Some(&b'.') && b.get(run.1 + 1).is_some_and(|c| is_word_byte(*c)))
+            && [u8::is_ascii_lowercase, u8::is_ascii_uppercase, u8::is_ascii_digit].iter().all(|class| text.bytes().any(|c| class(&c)));
+        let base64 = whole || text.contains('+') || (padded > run.1 && b.get(padded).is_none_or(|c| !in_run(*c) && *c != b'['));
+        let mut parts: Vec<(usize, usize)> = Vec::new();
+        if base64 && looks_opaque(&text.replace(['+', '/'], "")) {
+            parts.push((run.0, padded));
+        } else {
+            let mut start = run.0;
+            for piece in t[run.0..run.1].split(['/', '+']) {
+                let (s, e) = (start, start + piece.len());
+                start = e + 1;
+                if s > 0 && matches!(b[s - 1], b'/' | b'\\') {
+                    continue; // a path segment is a name
+                }
+                if is_uuid(piece) || looks_opaque(piece) {
+                    parts.push((s, e));
+                } else {
+                    let mut start = s;
+                    for w in piece.split(['-', '_']) {
+                        if looks_opaque(w) {
+                            parts.push((start, start + w.len()));
+                        }
+                        start += w.len() + 1;
+                    }
+                }
+            }
+        }
+        for (start, end) in parts {
+            while next < found.len() && found[next].1 <= start {
+                cut = cut.max(found[next].1);
+                next += 1;
+            }
+            let value = &t[start..end];
+            let covered = found.get(next).is_some_and(|f| f.0 <= start && f.1 >= end);
+            // Half of it was found by another detector: the rest is of the same key.
+            let half = found.get(next).is_some_and(|f| f.0 < end);
+            if covered || value.starts_with("ACoAA") || value.starts_with("ACwAA") || t[..start].ends_with("rcm=") {
+                continue;
+            }
+            let before = &t[char_floor(t, start.saturating_sub(BYTES_BACK)).max(cut)..start];
+            let uuid = is_uuid(value);
+            let of_a_list = cut > 0 && !uuid && before.len() < BYTES_BACK / 2 && {
+                let ws = words_of(before);
+                ws.len() <= 1 && !before.contains(". ") && before.matches('\n').count() <= 1 && ws.iter().all(|&(s, e)| names(&before[s..e]) != Names::Other)
+            };
+            let after = found.get(next).map_or(t.len(), |f| f.0.max(end)).min(end + BYTES_BACK);
+            if half || of_a_list || named_before(before, uuid) || named_after(&t[end..char_floor(t, after)]) {
+                v.push(finding("token", start, end));
+                cut = end;
+            }
+        }
     }
 }
 

@@ -205,7 +205,9 @@ A memory based only on `inferred` ranks a little lower in search (×0.85) and co
 
 If a token, a private key or a password slips into a memory, it becomes `[redacted:<type>]` before it is saved, and the reply tells the agent. What was saved before shows in Review with a button to redact it, history included, and none of it leaves the computer when syncing. Since 1.22.0 Review also warns when the text is clean but the secret is still in an earlier version, the reason of a change, or the memory's data or evidence («Secrets in the history»); the same button cleans all of it. `OMOIKANE_REDACT=0` turns redaction off; `omoi doctor` says so while it is off.
 
-Since 1.23.0 it also knows the keys of DigitalOcean, Supabase, age, New Relic, Riot, Square, NuGet, Mailchimp, Dynatrace, Amazon MWS and Braintree, the webhooks of Discord, Teams and Zapier, and the signature (`sig=`) of Azure URLs. It doesn't know a hexadecimal token with no prefix (Twilio, Heroku), because it is the same as a hash: write its name before it (`API_KEY=…`) and it will be redacted.
+Since 1.23.0 it also knows the keys of DigitalOcean, Supabase, age, New Relic, Riot, Square, NuGet, Mailchimp, Dynatrace, Amazon MWS and Braintree, the webhooks of Discord, Teams and Zapier, and the signature (`sig=`) of Azure URLs.
+
+Some keys have no shape of their own: Twilio's or Heroku's are the same as a hash or an id. Since 1.23.1 they are redacted when the words around them say what they are («the Twilio token is …», `Authorization: Bearer …`, `CLOUDFLARE_KEY=…`, or the memory's title). If a closer word says it is something else («commit», «hash», «id»), they stay. A key without context may go undetected, because it resembles a hash or an id. Writing its name next to the value helps, but does not guarantee it is redacted.
 
 ## Text nobody sees
 

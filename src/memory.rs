@@ -474,6 +474,16 @@ pub(crate) fn strip_secrets(text: &str, found: &mut Vec<&'static str>) -> String
     s
 }
 
+/// The same for a memory's content, which its title may name as a secret.
+pub(crate) fn strip_content_secrets(title: &str, content: &str, found: &mut Vec<&'static str>) -> String {
+    if !crate::secrets::enabled() {
+        return content.to_string();
+    }
+    let (s, hs) = crate::secrets::redact_content(title, content);
+    found.extend(hs.iter().map(|h| h.kind));
+    s
+}
+
 /// A reason written here (for a change, for a verdict) without its secrets, unless `OMOIKANE_REDACT=0`.
 /// It travels with the memory's history and in sync, like the text.
 pub(crate) fn redacted_reason(r: &str) -> String {
@@ -491,7 +501,7 @@ fn clean_content(c: &str) -> Result<String> {
 /// Obsidian, `obsidian::import`). What gets masked goes to `redacted_kinds`.
 pub(crate) fn as_stored(title: &str, content: &str, paths: &[String], tags: &[String], redacted_kinds: &mut Vec<&'static str>) -> Result<(String, String, Vec<String>, Vec<String>)> {
     let t = clean_title(&strip_secrets(title, redacted_kinds))?;
-    let c = clean_content(&strip_secrets(&clean_content(content)?, redacted_kinds))?;
+    let c = clean_content(&strip_content_secrets(title, &clean_content(content)?, redacted_kinds))?;
     Ok((t, c, norm_paths(paths), norm_tags(tags)))
 }
 
@@ -1057,7 +1067,7 @@ pub(crate) fn insert_in(tx: &Transaction, id: &str, new: NewMemory, origin: Opti
     // Redacted before validating: what counts for the title's 200 characters is what is stored.
     let mut redacted = Vec::new();
     let (title, content) = match origin {
-        None => (clean_title(&strip_secrets(&new.title, &mut redacted))?, clean_content(&strip_secrets(&new.content, &mut redacted))?),
+        None => (clean_title(&strip_secrets(&new.title, &mut redacted))?, clean_content(&strip_content_secrets(&new.title, &new.content, &mut redacted))?),
         Some(_) => (clean_title(&new.title)?, clean_content(&new.content)?),
     };
     let (paths, tags) = (norm_paths(&new.paths), norm_tags(&new.tags));
@@ -1254,20 +1264,22 @@ pub(crate) fn update_in(tx: &Transaction, id: &str, c: Changes, origin: Option<&
     }
     // Only what the change brings, and only if it is written here: what was already there is flagged by Review.
     let mut redacted = Vec::new();
-    let mut clean = |t: &str| if origin.is_none() { strip_secrets(t, &mut redacted) } else { t.to_string() };
     // The new content, and on top of it the partial edit (`replace`, `append`).
     let mut content = match &c.content {
         Some(t) => clean_content(t)?,
         None => before.content.clone(),
     };
     let changed = apply_edit(&mut content, &c)?;
-    // What is new (the whole content, or what the edit brought) goes through redaction.
-    if c.content.is_some() || !changed.is_empty() {
-        content = clean(&content);
+    // What is new (the whole content, or what the edit brought) goes through redaction, and what was there if
+    // the new title says it is a key.
+    let uncovered = origin.is_none() && crate::secrets::enabled() && c.title.as_deref().is_some_and(|t| crate::secrets::title_uncovers(&before.title, t, &content));
+    if origin.is_none() && (c.content.is_some() || !changed.is_empty() || uncovered) {
+        content = strip_content_secrets(c.title.as_deref().unwrap_or(&before.title), &content, &mut redacted);
     }
     let after = Memory {
         title: match &c.title {
-            Some(t) => clean_title(&clean(t))?,
+            Some(t) if origin.is_none() => clean_title(&strip_secrets(t, &mut redacted))?,
+            Some(t) => clean_title(t)?,
             None => before.title.clone(),
         },
         content: clean_content(&content)?,
@@ -1510,7 +1522,7 @@ pub fn redact(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<Me
     let tx = write_tx(db)?;
     let m = read(&tx, &id)?;
     let (title, ht) = crate::secrets::redact(&m.title);
-    let (content, hc) = crate::secrets::redact(&m.content);
+    let (content, hc) = crate::secrets::redact_content(&m.title, &m.content);
     let mut found: Vec<&'static str> = ht.iter().chain(&hc).map(|h| h.kind).collect();
     let r = if found.is_empty() {
         m
@@ -1535,7 +1547,7 @@ pub fn redact(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<Me
     let mut history_changed = false;
     for (version, v_title, v_content, v_reason) in versions {
         let (t, ft) = crate::secrets::redact(&v_title);
-        let (c, fc) = crate::secrets::redact(&v_content);
+        let (c, fc) = crate::secrets::redact_content(&v_title, &v_content);
         let (reason, fr) = match &v_reason {
             Some(x) => {
                 let (x, f) = crate::secrets::redact(x);
@@ -2002,8 +2014,7 @@ pub(crate) fn adopt_redaction(db: &Connection, id: &str, live: (&str, &str), inc
         q.query_map([id], |f| Ok((f.get(0)?, f.get(1)?, f.get(2)?)))?.collect::<rusqlite::Result<_>>()?
     };
     // The text that replaces `mine`: the first candidate that is its redaction.
-    let pick = |mine: &str, candidates: &[&str]| -> Option<String> {
-        let redacted = crate::secrets::redact(mine).0;
+    let pick = |mine: &str, redacted: String, candidates: &[&str]| -> Option<String> {
         candidates.iter().find(|c| carries(c) && **c != mine && **c == redacted).map(|c| c.to_string())
     };
     let mut n = 0;
@@ -2011,7 +2022,7 @@ pub(crate) fn adopt_redaction(db: &Connection, id: &str, live: (&str, &str), inc
         let same = incoming.iter().find(|v| v.version == version);
         let titles: Vec<&str> = same.map(|v| v.title.as_str()).into_iter().chain([live.0]).collect();
         let contents: Vec<&str> = same.map(|v| v.content.as_str()).into_iter().chain([live.1]).collect();
-        let (t, c) = (pick(&title, &titles), pick(&content, &contents));
+        let (t, c) = (pick(&title, crate::secrets::redact(&title).0, &titles), pick(&content, crate::secrets::redact_content(&title, &content).0, &contents));
         if t.is_some() || c.is_some() {
             db.execute(
                 "UPDATE memory_version SET title = ?3, content = ?4 WHERE memory_id = ?1 AND version = ?2",
@@ -2681,6 +2692,7 @@ pub(crate) fn redact_extra(extra: &mut serde_json::Map<String, serde_json::Value
 /// array's items keep their key: `{"tokens": […]}` no, `{"token": [...]}` yes.
 fn redact_json_under(v: serde_json::Value, key: Option<&str>, on: bool, redacted_kinds: &mut Vec<&'static str>) -> serde_json::Value {
     use serde_json::Value;
+    let key = key.map(crate::secrets::key_end);
     let keyed = |s: &str, found: &mut Vec<&'static str>| -> String {
         if !on {
             return s.to_string();
@@ -2778,6 +2790,23 @@ mod tests {
 
     /// Reading them all in one pass, in parallel chunks or inside a transaction gives the same result, in
     /// the same order, as reading them one by one through the index.
+    /// A long key over an array, of numbers or of texts, is read by its end: 8 times both, about 8 times the time.
+    #[test]
+    fn the_cost_of_an_array_under_a_long_key() {
+        for value in [serde_json::json!(12345678), serde_json::json!("a")] {
+            let cost = |n: usize| {
+                (0..3).map(|_| {
+                    let mut extra = serde_json::Map::from_iter([("a".repeat(n * 40), serde_json::Value::Array(vec![value.clone(); n]))]);
+                    let t0 = std::time::Instant::now();
+                    assert!(redact_unknown_extra(&mut extra).is_empty());
+                    t0.elapsed().as_secs_f64()
+                }).fold(f64::MAX, f64::min)
+            };
+            let (small, large) = (cost(500), cost(4_000));
+            assert!(large < small * 24.0, "{value}: {small} s, {large} s");
+        }
+    }
+
     #[test]
     fn all_same_as_through_the_index() {
         let dir = crate::common::TempDir::new("all-parallel");

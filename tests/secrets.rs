@@ -236,6 +236,167 @@ fn what_only_resembles_them_is_left() {
     }
 }
 
+/// 1.23.1: Twilio, Datadog, Cloudflare, Heroku, Algolia… keys, with no shape of their own: what gives them away is
+/// what is next to them. Before, only a name followed by `:` or `=` did.
+#[test]
+fn keys_that_the_words_around_them_name() {
+    let uuid = format!("{}-{}-{}-{}-{}", made_up(HEX, 8), made_up(HEX, 4), made_up(HEX, 4), made_up(HEX, 4), made_up(HEX, 12));
+    let values = [made_up(HEX, 32), made_up(HEX, 37), made_up(HEX, 40), made_up(HEX, 64), made_up(LOWER, 32), made_up(UPPER, 32), uuid, "aB3cD4eF5gH6iJ7-kL8mN9oP0qR1sT2uVwX_z4Kq".into()];
+    for value in &values {
+        for t in [
+            "El auth token de Twilio es {}",
+            "El token de Twilio: {}",
+            "la api key de Cloudflare es {} (producción)",
+            "El token de la cuenta de pruebas es {}.",
+            "La clave es «{}», no la cambies",
+            "Heroku API key (producción): {}",
+            "my API key is {}",
+            "token {}",
+            "Authorization: Bearer {}",
+            "curl -u ACCOUNT:{} https://api.example.com",
+            "curl --user 'ACCOUNT:{}' https://api.example.com",
+            "curl -H 'X-Api-Key: {}' https://x.io",
+            "https://api.example.com/v1?api_key={}&q=1",
+            "| Auth Token | {} |",
+            "TWILIO_AUTH={}",
+            "export CLOUDFLARE_KEY=\"{}\"",
+            "const authToken = '{}'",
+            "secreto de Twilio → {}",
+            "client id 1234, client secret {}",
+            "credenciales: usuario ana, clave {}",
+            "{} es el token de Twilio",
+            "usa {} (token de Twilio)",
+        ] {
+            let t = t.replace("{}", value);
+            let clean = redact(&t).0;
+            assert!(!clean.contains(&value[..12]) && !clean.contains(&value[value.len() - 12..]), "{t} → {clean}");
+            assert_eq!(redact(&clean).0, clean, "again it changes nothing");
+        }
+        let (v, _) = secrets::redact_keyed("cloudflare_key", value);
+        assert!(!v.contains(&value[..12]), "{v}");
+        assert_eq!(secrets::redact_keyed("build", value).0, *value);
+    }
+    let (a, b) = (made_up(HEX, 32), made_up(LOWER, 40));
+    // One under the other, the word above.
+    for t in [format!("Tokens:\n- Twilio: {a}\n- Datadog: {b}"), format!("Token de Twilio:\n```\n{a}\n```"), format!("Las claves son {a}, {b}"), format!("Ya tengo el token. Es {a}")] {
+        let clean = redact(&t).0;
+        assert!(!clean.contains(&a) && !clean.contains(&b), "{clean}");
+        assert_eq!(redact(&clean).0, clean);
+    }
+    // «id» of something else doesn't save the key after it.
+    for t in [format!("id de cliente 5, clave {a}"), format!("el hash del commit y el token {a}"), format!("İA token {a}"), format!("Bearer {}", "abcdefab12345678".repeat(2)), format!("Heroku API key:\n{}", values[6])] {
+        assert_eq!(kinds_of(&t), vec!["token"], "{t}");
+    }
+    assert!(findings(&format!("İA {a}")).is_empty());
+    // In base64, whole, with its marks and without them.
+    for t in ["Authorization: Basic aB3cD4eF5gH6iJ7kL8mN9oP0/abcdefg", "el secreto de AWS es wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY0"] {
+        assert!(redact(t).0.ends_with(" [redacted:token]"), "{}", redact(t).0);
+        assert!(redact(&format!("{t}.")).0.ends_with(" [redacted:token]."), "{}", redact(&format!("{t}.")).0);
+    }
+    let t = format!("Authorization: Basic {}+{}/{}==", made_up(MIXED, 22), made_up(MIXED, 9), made_up(MIXED, 11));
+    assert_eq!(redact(&t).0, "Authorization: Basic [redacted:token]");
+}
+
+/// The same values when what is next to them says something else, or nothing.
+#[test]
+fn hashes_and_ids_next_to_those_words_are_left() {
+    let (h, h64) = (made_up(HEX, 40), made_up(HEX, 64));
+    let uuid = format!("{}-{}-{}-{}-{}", &h[..8], &h[..4], &h[..4], &h[..4], &h[..12]);
+    for t in [
+        format!("El despliegue usa {h} desde hoy."),
+        format!("el token se arregló en el commit {h}"),
+        format!("el hash de la clave es {h64}"),
+        format!("the API key sha256: {h64}"),
+        format!("clave pública: {h64} y public key {h64}"),
+        format!("cache_key={h}"),
+        format!("El hash de la API key es {h}"),
+        format!("The hash of the Twilio API key is {h}"),
+        format!("el id del token es {uuid}"),
+        format!("límite de tokens de entrada (por minuto), caso {uuid}"),
+        format!("Se cambió el token de la CI. La rama de producción quedó en {h}"),
+        format!("Se cambió el token.\n\nImagen de la web en producción {h}"),
+        format!("{h} es el commit que arregla el token"),
+        "la clave de la memoria es 01MAHTZCHGAXMV1BVKB10ETTFZ".into(),
+        "tokens por segundo con Qwen3-VL-8B-Instruct-Q4-K-M y potion-multilingual-128M-int8".into(),
+        "el token está en src/auth/token_refresh_middleware_v2.rs y claude-haiku-4-5-20251001".into(),
+        "la clave del diseño: https://claude.ai/artifact/4jDjbrNkj3ra1V9PqHx5eD".into(),
+        "token: <tu token> o $TWILIO_AUTH_TOKEN".into(),
+    ] {
+        assert_clean(&t);
+    }
+    // After a key, what is not the next of a list.
+    for t in [format!("Token: {TOKEN}\n\nImagen {h}"), format!("Token: {TOKEN}\nCommit: {h}")] {
+        assert!(redact(&t).0.ends_with(&h), "{}", redact(&t).0);
+    }
+}
+
+/// Whatever is put together, redacting again finds nothing more (Review would ask for ever) and nothing panics.
+/// Without passwords: over 128 bytes they are not one, and a key redacted inside makes it shorter.
+#[test]
+fn redacting_twice_is_redacting_once() {
+    let (hex, lower) = (made_up(HEX, 32), made_up(LOWER, 40));
+    let long = format!("{}/{}+{}=", made_up(MIXED, 20), made_up(LOWER, 25), made_up(UPPER, 21));
+    let token = format!(" {TOKEN} ");
+    let pieces = [
+        &hex, &lower, &long, &token, "3a18f6d4-3a18-3a18-3a18-3a18f6d4b290", "token", "clave", "secreto", "commit", "hash de la", "id", "Bearer", "public", "key", "authToken", "Año", "es", "y", "Twilio", "de", "https://u:p@x.io/", "hooks.slack.com/services/a/b/",
+        "[redacted:token]", "[redacted:", "<private>", "</private>", "curl -u a:", "«", "»", "(", ")", ":", "=", ",", ". ", "\n", "\n- ", " ", " ", " ", " ", "|", "_", "-", "\u{200b}", "ñ", "…",
+    ];
+    let mut seed = 7u64;
+    let mut next = |n: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % n
+    };
+    for _ in 0..15_000 {
+        let t: String = (0..2 + next(14)).map(|_| pieces[next(pieces.len())]).collect();
+        let once = secrets::redact(&t).0;
+        assert_eq!(secrets::redact(&once).0, once, "«{t}»");
+        let once = secrets::redact_content("La clave de Twilio", &t).0;
+        assert_eq!(secrets::redact_content("La clave de Twilio", &once).0, once, "«{t}»");
+    }
+}
+
+/// The title of a memory names what its content starts with, when saving, in Review and when redacting.
+#[test]
+fn the_title_names_the_content() {
+    let a = made_up(HEX, 32);
+    assert_eq!(secrets::redact_content("API key de Twilio", &a).0, "[redacted:token]");
+    assert_eq!(secrets::redact_content("Imagen de la web", &a).0, a);
+    let uuid = "3a18f6d4-3a18-4a18-8a18-3a18f6d4b290";
+    assert_eq!(secrets::redact_content("Heroku API key", uuid).0, "[redacted:token]");
+    assert_eq!(secrets::redact_content("Heroku API key (staging)", uuid).0, "[redacted:token]");
+    assert_eq!(secrets::redact_content("Heroku API key", &format!("La app {uuid}")).0, format!("La app {uuid}"));
+    // Nothing of the title counts, nor moves what is found.
+    assert!(secrets::content_findings("password: hunter2", "nada").is_empty());
+    assert_eq!(secrets::redact_content(&unmark("gh~p_abcdefghijklmnopqrstuvwxyz0123456789"), "año: password: hunter2").0, "año: password: [redacted:password]");
+
+    let e = TestEnv::new("titulo");
+    let save = |env: &[(&str, &str)]| -> String {
+        let o = e.omoi(&["--json", "remember", "-k", "fact", "--force", "-t", "API key de Twilio", &a], None, env);
+        serde_json::from_slice::<serde_json::Value>(&o.stdout).unwrap()["id"].as_str().unwrap().to_string()
+    };
+    assert_eq!(e.content(&save(&[])), "[redacted:token]");
+    let id = save(&[("OMOIKANE_REDACT", "0")]);
+    assert_eq!(e.content(&id), a);
+    assert_eq!(e.secret_warnings().len(), 1);
+    e.omoi(&["update", &id, "--title", "Twilio, la api key", "--reason", "x"], None, &[]);
+    {
+        let mut db = omoikane::db::open(&e.db_path()).unwrap();
+        assert_eq!(omoikane::memory::redact(&mut db, &id, None).unwrap().content, "[redacted:token]");
+    }
+    assert!(e.json(&["history", &id], &[]).as_array().unwrap().iter().all(|v| !v.to_string().contains(&a)));
+    // A new title alone, over a content that said nothing: the content goes too.
+    let o = e.omoi(&["--json", "remember", "-k", "fact", "--force", "-t", "Configuración", &a], None, &[]);
+    let plain = serde_json::from_slice::<serde_json::Value>(&o.stdout).unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(e.content(&plain), a);
+    e.omoi(&["update", &plain, "--title", "Configuración web", "--reason", "x"], None, &[]);
+    assert_eq!(e.content(&plain), a);
+    e.omoi(&["update", &plain, "--title", "API key de Twilio", "--reason", "x"], None, &[]);
+    assert_eq!(e.content(&plain), "[redacted:token]");
+    // An edit of the content alone counts the title it has.
+    e.omoi(&["update", &id, "--content", &a, "--reason", "x"], None, &[]);
+    assert_eq!(e.content(&id), "[redacted:token]");
+}
+
 /// Two that overlap halfway: up to the end of the one that ends later.
 #[test]
 fn no_end_of_an_overlapping_key_is_left() {
@@ -904,4 +1065,38 @@ fn review_and_redact_cover_keys_of_extra_this_version_does_not_know() {
     let stored: serde_json::Value = serde_json::from_str(&stored).unwrap();
     assert_eq!(stored, serde_json::json!({ "future_notes": "deploy with [redacted:github-token]", "later": { "password": "[redacted:password]" } }));
     assert!(history_warnings(&db).is_empty());
+}
+
+/// 1.23.1: the detector that reads the words around a value looks back a bounded stretch, whatever the text.
+#[test]
+fn the_cost_of_reading_the_context_grows_with_the_text() {
+    for piece in [format!("{} ", made_up(HEX, 32)), "[redacted:".into(), "token ".into(), format!("{}/", made_up(LOWER, 24)), "a-b_".into(), "\n".into()] {
+        let cost = |n: usize| {
+            let t = piece.repeat(n);
+            (0..3).map(|_| {
+                let t0 = std::time::Instant::now();
+                std::hint::black_box(findings(&t));
+                t0.elapsed().as_secs_f64()
+            }).fold(f64::MAX, f64::min)
+        };
+        let (small, large) = (cost(1_500), cost(12_000));
+        assert!(large < small * 24.0 + 0.005, "«{piece}», 8 times the text: {small} s, {large} s");
+    }
+}
+
+/// Many values under one long key: the key is read once per value, but only its end.
+#[test]
+fn the_cost_of_an_array_under_a_long_key() {
+    let cost = |n: usize| {
+        let key = "a".repeat(n * 40);
+        (0..3).map(|_| {
+            let t0 = std::time::Instant::now();
+            for _ in 0..n {
+                std::hint::black_box(secrets::redact_keyed(&key, "a"));
+            }
+            t0.elapsed().as_secs_f64()
+        }).fold(f64::MAX, f64::min)
+    };
+    let (small, large) = (cost(500), cost(4_000));
+    assert!(large < small * 24.0, "8 times: {small} s, {large} s");
 }
