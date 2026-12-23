@@ -80,8 +80,10 @@ impl Script {
                 for (id, name) in &self.ids {
                     s = s.replace(id, &format!("<{name}>")).replace(&id[..12], &format!("<{name}:12>"));
                 }
-                for d in [self.dir.join("repo"), self.dir.clone()] {
-                    let d = d.to_string_lossy().to_string();
+                // By its real name too: a CI's temporary folder has another (`/private/var`, not `RUNNER~1`).
+                let real = self.dir.canonicalize().unwrap();
+                for d in [real.join("repo"), real, self.dir.join("repo"), self.dir.clone()] {
+                    let d = d.to_string_lossy().trim_start_matches(r"\\?\").to_string();
                     s = s.replace(&d, "<dir>").replace(&d.replace('\\', "/"), "<dir>");
                 }
                 // Without a name for the person, the key of a folder carries one at random.

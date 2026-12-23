@@ -175,15 +175,15 @@ fn broken_links(db: &Connection, scope: &Scope, gone: &BTreeSet<String>, retagge
             carry(&mut after, new);
         }
     }
-    let first_by_id = |link: &str, without: &BTreeSet<String>| -> Result<Option<String>> {
+    let first_by_id = |link: &str, from: &str, without: &BTreeSet<String>| -> Result<Option<String>> {
         let Some(s) = as_id(link) else { return Ok(None) };
         let mut q = db.prepare_cached("SELECT id FROM memory WHERE id GLOB ?1 ORDER BY updated_at DESC, id DESC")?;
         let ids: Vec<String> = q.query_map([format!("{s}*")], |f| f.get(0))?.collect::<rusqlite::Result<_>>()?;
-        Ok(ids.into_iter().find(|i| !without.contains(i)))
+        Ok(ids.into_iter().find(|i| i != from && !without.contains(i)))
     };
     let broken = |l: &LinkRef, own: &[String], tagged: &HashMap<String, Vec<String>>, without: &BTreeSet<String>| -> Result<bool> {
         let name = link_name(&l.link);
-        let targets = resolve_name(&l.id, tagged.get(&name).cloned().unwrap_or_default(), || first_by_id(&l.link, without))?;
+        let targets = resolve_name(&l.id, tagged.get(&name).cloned().unwrap_or_default(), || first_by_id(&l.link, &l.id, without))?;
         Ok(targets.is_empty() && !own.iter().any(|t| link_name(t) == name))
     };
     let mut r = Vec::new();

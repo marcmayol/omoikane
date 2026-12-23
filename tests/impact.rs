@@ -369,7 +369,11 @@ fn generated(e: &mut Env, seed: u64) -> Vec<String> {
             }
         }
         let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
-        all.push(e.save(&format!("Memoria {i}"), &text, &tags));
+        let id = e.save(&format!("Memoria {i}"), &text, &tags);
+        // In threes with the same start, as when they are saved in the same millisecond.
+        let same = format!("{}{}", &all.get(i / 3 * 3).unwrap_or(&id)[..10], &id[10..]);
+        e.db.execute("UPDATE memory SET id = ?2 WHERE id = ?1", [&id, &same]).unwrap();
+        all.push(same);
     }
     for _ in 0..50 {
         let (a, b) = (d.roll(60), d.roll(60));

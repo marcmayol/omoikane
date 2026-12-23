@@ -33,7 +33,8 @@ pub fn links_in(text: &str) -> Vec<String> {
 }
 
 /// Where a `[[name]]` written in the memory `from` leads: to the ones that carry it as a tag (`tagged`) and,
-/// only if none does, to the memory whose id starts like that (`first_by_id`). Never to itself.
+/// only if none does, to the memory whose id starts like that (`first_by_id`, which leaves `from` out: with
+/// several, being the first one doesn't break its link to another). Never to itself.
 pub(crate) fn resolve_name<T: AsRef<str>>(from: &str, tagged: Vec<T>, first_by_id: impl FnOnce() -> Result<Option<T>>) -> Result<Vec<T>> {
     let targets = if tagged.is_empty() { first_by_id()?.into_iter().collect() } else { tagged };
     Ok(targets.into_iter().filter(|d| d.as_ref() != from).collect())
@@ -48,13 +49,13 @@ pub fn recompute(db: &Connection) -> Result<Vec<(String, String)>> {
             by_name.entry(link_name(t)).or_default().insert(m.id.as_str());
         }
     }
-    let by_id = |s: &str| -> Option<&str> { as_id(s).and_then(|s| all.iter().find(|m| m.id.starts_with(&s)).map(|m| m.id.as_str())) };
+    let by_id = |s: &str, from: &str| -> Option<&str> { as_id(s).and_then(|s| all.iter().find(|m| m.id != from && m.id.starts_with(&s)).map(|m| m.id.as_str())) };
     let mut links: BTreeSet<(String, String)> = BTreeSet::new();
     let mut broken = Vec::new();
     for m in &all {
         for e in links_in(&m.content) {
             let tagged = by_name.get(&link_name(&e)).map(|v| v.iter().copied().collect()).unwrap_or_default();
-            let targets: Vec<&str> = resolve_name(&m.id, tagged, || Ok(by_id(&e)))?;
+            let targets: Vec<&str> = resolve_name(&m.id, tagged, || Ok(by_id(&e, &m.id)))?;
             if targets.is_empty() {
                 // A link to a tag that only the memory itself carries is not broken: it is its own name.
                 if !m.tags.iter().any(|t| link_name(t) == link_name(&e)) {
@@ -121,7 +122,7 @@ pub fn recompute_for(db: &Connection, ids: &BTreeSet<String>) -> Result<bool> {
             let targets: Vec<String> = resolve_name(&m.id, with_tag, || match as_id(&e) {
                 // The first one in `memory::recent` order, as in the full recomputation.
                 Some(s) => Ok(db
-                    .query_row("SELECT id FROM memory WHERE id GLOB ?1 ORDER BY updated_at DESC, id DESC LIMIT 1", [format!("{s}*")], |f| f.get(0))
+                    .query_row("SELECT id FROM memory WHERE id GLOB ?1 AND id <> ?2 ORDER BY updated_at DESC, id DESC LIMIT 1", params![format!("{s}*"), m.id], |f| f.get(0))
                     .optional()?),
                 None => Ok(None),
             })?;
