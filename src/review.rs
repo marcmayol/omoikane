@@ -2210,6 +2210,7 @@ mod tests {
         let there = save("/b", "Another thing", &[]);
         let x = save("", "The linker is lld", &["resolved", "task:1", "trade:cobol"]);
         db.execute("UPDATE memory SET updated_at = '2099-01-01T00:00:00.000Z' WHERE id = ?1", [&x.id]).unwrap();
+        let x = crate::memory::get(&db, &x.id).unwrap();
         crate::trades::add(&db, d.project_id, &["cobol".to_string()]).unwrap();
         assert!(closes(&db, &x, &d).unwrap(), "as it was listed");
         db.execute("UPDATE memory SET project_id = ?1 WHERE id = ?2", params![there.project_id, d.id]).unwrap();
