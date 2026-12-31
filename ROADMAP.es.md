@@ -25,6 +25,7 @@ Huecos conocidos, sin orden fijo:
 ## Más adelante, quizá
 
 - Una imagen de Docker, solo si Omoikane llega a tener una parte de servidor. Hoy no hay servidor: la sincronización va por tu propio repositorio git, y los hooks y el MCP corren junto al agente, así que un contenedor no aporta nada. Antes podría llegar un Dockerfile para reproducir [omoikane-bench](https://github.com/marcmayol/omoikane-bench).
+- Reconocer un nombre de proyecto con dos letras vecinas intercambiadas («Omokiane» por Omoikane). Hoy Omoikane acepta una letra cambiada, de más o de menos, y el intercambio cuenta como dos. En una base real de 526 memorias no apareció ninguno. Falta contarlos en mensajes reales, y solo entra si los hay.
 
 ## Descartado
 
