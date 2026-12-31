@@ -25,6 +25,7 @@ Known gaps, in no fixed order:
 ## Later, maybe
 
 - A Docker image, only if Omoikane ever gets a server side. Today there is no server: sync goes through your own git repository, and the hooks and MCP run next to the agent, so a container adds nothing. A Dockerfile to reproduce [omoikane-bench](https://github.com/marcmayol/omoikane-bench) could come earlier.
+- Recognizing a project name with two neighbouring letters swapped (“Omokiane” for Omoikane). Today Omoikane accepts one letter changed, added or missing, and a swap counts as two. In a real database of 526 memories there wasn't a single case. Real prompts are still to be counted, and it only goes in if it shows up there.
 
 ## Not planned
 
