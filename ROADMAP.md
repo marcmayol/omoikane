@@ -11,9 +11,9 @@ Where Omoikane is going, what it won't do and why. There are no dates: a version
 - Recall runs on every prompt, so it has a budget (around 30 ms). Anything that would cost more there goes elsewhere: the review, a background job, or an explicit command.
 - Want something? Open an issue saying what you tried and what was missing. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to test a change.
 
-## Now: your second brain
+## Now: verified memories that agents can't change
 
-Done in **1.18.0**: `omoi brain` opens your brain in the browser, with no Obsidian or other tool to install. You move around the graph, read a memory beside it, follow its `[[links]]` and edit its title and text from the panel (with preview, drafts that aren't lost and the change in its history). The graph has a local view of 1 to 3 hops, keeps where each node was left and has force sliders. Details in the [CHANGELOG](CHANGELOG.md#1180-2026-12-03).
+Done in **1.23.0**, off by default: with `omoi verify --protect on`, what an agent wants to change in a memory you verified waits as a proposal you accept or reject. The next step is using it for a few weeks on a real database and deciding whether it should be on for everyone. If you turn it on, [an issue](https://github.com/marcmayol/omoikane/issues) saying what got in your way helps decide. Details in [docs/saving.md](docs/saving.md#protecting-them-from-agents).
 
 ## Next
 
@@ -21,11 +21,17 @@ Known gaps, in no fixed order:
 
 - A folder without a git remote that was already synced through the general repository before going into a client's space keeps its old key, so two folders with the same name at two clients still pause each other in that case (`omoi projects keep` settles it). Folders that go into a space before leaving the computer carry the space in their key since 1.9.0.
 - While a computer is still on a version before 1.9.0, the same client folder can show up as two projects (`omoi projects merge` joins them).
+- A check before an export you are going to share: say which memories hold what looks like a secret or hidden text. Today Review warns about both, but the export doesn't.
+- Whether Grok Build passes Omoikane's environment variables on to its MCP server. It isn't documented and hasn't been tested.
 
 ## Later, maybe
 
 - A Docker image, only if Omoikane ever gets a server side. Today there is no server: sync goes through your own git repository, and the hooks and MCP run next to the agent, so a container adds nothing. A Dockerfile to reproduce [omoikane-bench](https://github.com/marcmayol/omoikane-bench) could come earlier.
 - Recognizing a project name with two neighbouring letters swapped (“Omokiane” for Omoikane). Today Omoikane accepts one letter changed, added or missing, and a swap counts as two. In a real database of 526 memories there wasn't a single case. Real prompts are still to be counted, and it only goes in if it shows up there.
+- Finding a trap by its error message, even when the pasted one has other numbers, paths or addresses.
+- Knowing that the function a memory names no longer exists. Today Omoikane looks at whether the file changed, not at what is inside.
+- Leaving out of the automatic recall what an agent only inferred. Today it ranks lower and comes marked. To be measured on real prompts: it may take out more good memories than bad ones.
+- Packs of trade memories to share (Android, Rust, WordPress…), with their version and SHA-256 pinned. Only if someone asks for them.
 
 ## Not planned
 
@@ -44,7 +50,8 @@ Decided against, with the reason:
 
 | Version | Date | What it brought |
 |---|---|---|
-| 1.23.0 | 2026-12-22 | `forget` says what it leaves behind (broken links, memories that hold again, skills), before or after doing it; `omoi verify --protect on` keeps agents from changing the memories you verified: what they want to change waits as a proposal you accept or reject |
+| 1.23.1 | 2026-12-23 | Keys with no shape of their own (Twilio, Datadog, Cloudflare, Heroku, Algolia) are redacted when the sentence, the line before or the title names them |
+| 1.23.0 | 2026-12-23 | `forget` says what it leaves behind (broken links, memories that hold again, skills), before or after doing it; `omoi verify --protect on` keeps agents from changing the memories you verified: what they want to change waits as a proposal you accept or reject |
 | 1.22.2 | 2026-12-21 | Evidence is understood in the shapes agents really send (`type` for `kind`, plain text…), and an error says what is missing; a `status` kept by adding entries shows the latest one instead of the oldest, and one that is too long asks to be rewritten |
 | 1.22.1 | 2026-12-07 | Review and «Redact» also look at what a memory keeps under fields this version doesn't know, and sync no longer sends them with the secret; the plugin's tests also run on Windows |
 | 1.22.0 | 2026-12-06 | Codex brings the memories of the files a patch touches; Copilot and Gemini pass Omoikane's variables to the MCP server; Review and doctor find secrets left only in the history; the plugin's tests run in CI |

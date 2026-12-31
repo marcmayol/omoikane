@@ -11,9 +11,9 @@ Hacia dónde va Omoikane, qué no va a hacer y por qué. No hay fechas: una vers
 - El recall corre en cada mensaje, así que tiene un presupuesto (unos 30 ms). Lo que costaría más ahí va a otro sitio: la revisión, un proceso de fondo o una orden explícita.
 - ¿Quieres algo? Abre una issue con lo que probaste y lo que te faltó. [CONTRIBUTING.es.md](CONTRIBUTING.es.md) explica cómo probar un cambio.
 
-## Ahora: tu segundo cerebro
+## Ahora: memorias verificadas que los agentes no pueden cambiar
 
-Hecho en la **1.18.0**: `omoi brain` abre tu cerebro en el navegador, sin Obsidian ni otra herramienta que instalar. Te mueves por el grafo, lees una memoria a su lado, sigues sus `[[enlaces]]` y editas su título y su texto desde el panel (con vista previa, borradores que no se pierden y el cambio en su historial). El grafo tiene una vista local de 1 a 3 saltos, recuerda dónde quedó cada nodo y tiene controles de fuerzas. El detalle, en el [CHANGELOG](CHANGELOG.md#1180-2026-12-03).
+Hecho en la **1.23.0**, apagado de fábrica: con `omoi verify --protect on`, lo que un agente quiera cambiar en una memoria que verificaste espera como propuesta hasta que la aceptas o la rechazas. El siguiente paso es usarlo unas semanas en una base real y decidir si va encendido para todos. Si lo enciendes, [una issue](https://github.com/marcmayol/omoikane/issues) contando qué te estorbó ayuda a decidirlo. El detalle, en [docs/saving.es.md](docs/saving.es.md).
 
 ## Lo siguiente
 
@@ -21,11 +21,17 @@ Huecos conocidos, sin orden fijo:
 
 - Una carpeta sin remoto de git que ya se sincronizó por el repositorio general antes de entrar en el espacio de un cliente conserva su clave de siempre, así que dos carpetas con el mismo nombre en dos clientes siguen pausándose la una a la otra en ese caso (se resuelve con `omoi projects keep`). Las que entran en un espacio antes de salir del equipo ya llevan el espacio en la clave desde la 1.9.0.
 - Mientras un equipo siga en una versión anterior a la 1.9.0, la misma carpeta de un cliente puede quedar como dos proyectos (`omoi projects merge` los junta).
+- Una comprobación antes de exportar algo para compartirlo: decir qué memorias llevan lo que parece un secreto o texto oculto. Hoy Revisar avisa de las dos cosas, pero la exportación no.
+- Saber si Grok Build pasa las variables de entorno de Omoikane a su servidor MCP. No está documentado ni probado.
 
 ## Más adelante, quizá
 
 - Una imagen de Docker, solo si Omoikane llega a tener una parte de servidor. Hoy no hay servidor: la sincronización va por tu propio repositorio git, y los hooks y el MCP corren junto al agente, así que un contenedor no aporta nada. Antes podría llegar un Dockerfile para reproducir [omoikane-bench](https://github.com/marcmayol/omoikane-bench).
 - Reconocer un nombre de proyecto con dos letras vecinas intercambiadas («Omokiane» por Omoikane). Hoy Omoikane acepta una letra cambiada, de más o de menos, y el intercambio cuenta como dos. En una base real de 526 memorias no apareció ninguno. Falta contarlos en mensajes reales, y solo entra si los hay.
+- Encontrar una trampa por su mensaje de error, aunque el que pegas lleve otros números, rutas o direcciones.
+- Saber que la función que nombra una memoria ya no existe. Hoy Omoikane mira si cambió el fichero, no lo que hay dentro.
+- Dejar fuera del recall automático lo que un agente solo dedujo. Hoy pesa menos y llega marcado. Hay que medirlo con mensajes reales: puede quitar más memorias buenas que malas.
+- Paquetes de memorias de oficio para compartir (Android, Rust, WordPress…), con la versión y el SHA-256 fijados. Solo si alguien los pide.
 
 ## Descartado
 
@@ -44,7 +50,8 @@ Decidido que no, con el motivo:
 
 | Versión | Fecha | Qué trajo |
 |---|---|---|
-| 1.23.0 | 2026-12-22 | `forget` dice qué deja atrás (enlaces rotos, memorias que vuelven a valer, skills), antes o después de hacerlo; `omoi verify --protect on` impide que los agentes cambien las memorias que verificaste: lo que quieren cambiar espera como propuesta hasta que la aceptas o la rechazas |
+| 1.23.1 | 2026-12-23 | Las claves sin forma propia (Twilio, Datadog, Cloudflare, Heroku, Algolia) se tapan cuando la frase, la línea de antes o el título las nombra |
+| 1.23.0 | 2026-12-23 | `forget` dice qué deja atrás (enlaces rotos, memorias que vuelven a valer, skills), antes o después de hacerlo; `omoi verify --protect on` impide que los agentes cambien las memorias que verificaste: lo que quieren cambiar espera como propuesta hasta que la aceptas o la rechazas |
 | 1.22.2 | 2026-12-21 | Omoikane entiende la evidencia aunque el agente la mande con otra forma (`type` por `kind`, texto suelto…) y, si no puede, dice qué falta; un `status` al que se le van añadiendo entradas enseña la última y no la más vieja, y uno demasiado largo pide que lo reescriban |
 | 1.22.1 | 2026-12-07 | Revisar y «Redactar» también miran lo que una memoria guarda bajo campos que esta versión no conoce, y la sincronización ya no los envía con el secreto; los tests del plugin corren también en Windows |
 | 1.22.0 | 2026-12-06 | Codex trae las memorias de los ficheros que toca un parche; Copilot y Gemini pasan las variables de Omoikane al servidor MCP; Revisar y doctor encuentran secretos que solo quedan en el historial; los tests del plugin corren en la CI |
