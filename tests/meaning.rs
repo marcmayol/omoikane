@@ -10,7 +10,6 @@ mod common;
 
 use omoikane::gemma::TextKind;
 use omoikane::meaning as s;
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -31,7 +30,7 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
 
 #[test]
 fn semantic_service() {
-    let model = std::env::var_os("OMOIKANE_SEMANTIC_MODEL").filter(|m| !m.is_empty()).map(PathBuf::from);
+    let model = common::semantic_model();
     let dir = common::TempDir::new("significado");
     // SAFETY: it is the only test in this file (a separate process) and nobody else reads the environment at the same time.
     unsafe {
@@ -132,6 +131,10 @@ fn semantic_service() {
     assert!(wait_until(Duration::from_secs(60), || s::alive(Duration::from_millis(200)).is_some()));
     assert!(wait_until(Duration::from_secs(15), || child.try_wait().unwrap().is_some()), "it did not close when idle");
     assert!(s::registry().is_none());
+    if !omoikane::gemma::is_sentence_transformers(&model) {
+        eprintln!("meaning: {} is already the compact format; skipping its comparison with Google's original", model.display());
+        return;
+    }
     // The compact format (the one that gets installed) gives the same vector as the sentence-transformers one.
     let compact = dir.join("compacto");
     omoikane::gemma::compact(&model, &compact).unwrap();

@@ -1,0 +1,7 @@
+# Read by `cargo audit` (.github/workflows/audit.yml). Each exception says why it doesn't reach Omoikane.
+[advisories]
+ignore = [
+    # rmcp: its Streamable HTTP client buffers the whole answer. Omoikane only uses stdio.
+    # Goes away with rmcp 3.9.0.
+    "RUSTSEC-2026-0462",
+]

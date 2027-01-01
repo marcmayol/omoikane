@@ -4,6 +4,26 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.24.0 (2027-01-01)
+
+### Added
+- `omoi export` says, when it ends, which of the memories it wrote hold what looks like a secret or characters nobody sees, in its three formats (JSONL, `--obsidian`, `--okf`). It looks at every field of a memory each format writes: also the data, the evidence, the tags, the paths and, in the JSONL, the history, the verdicts and the trash. It never shows the secret. The export goes on, ends with code 0 and its file doesn't change. With `--json`, `--obsidian` and `--okf` give it in `warnings`. With `--encrypt` it says nothing. Details in [docs/memory-care.md](docs/memory-care.md#before-sharing-a-copy).
+
+### Fixed
+- In Review, saying that what looks like a secret in a memory's text is fine also silenced the warning about its history. They are now separate: the history shows up afterwards, and can be dismissed too.
+- Saying in Review that the history and data of a memory are fine no longer covers data added later: the warning comes back when the memory changes.
+- `Cargo.toml` asked for Rust 1.88, but two dependencies need a newer one (`candle-core`, 1.94), so building with an older Rust failed with an error that didn't say why. It now says 1.94.
+
+### Security
+- Updated `tiny_http` (RUSTSEC-2026-0729, RUSTSEC-2026-0730), `serde_json` (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659) and `ctutils` (RUSTSEC-2026-0385). We found no way to reach any of them through Omoikane; `ctutils` comes in with sync's encryption and goes up as a precaution.
+- The CI checks the dependencies for known vulnerabilities every day, and that the oldest Rust in `Cargo.toml` builds it.
+
+### Tests
+- The CI now runs the two tests of the meaning model with the model `omoi` installs, on the three systems. Until now they were skipped and showed as passed.
+
+### Compatibility
+- Schema 10, unchanged. The export and sync formats don't change.
+
 ## 1.23.1 (2026-12-23)
 
 ### Security

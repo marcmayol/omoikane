@@ -1266,14 +1266,14 @@ fn notices_with(db: &Connection, scope: &Scope, wait: bool) -> Result<Vec<Notice
         }
         // Checked on read, like `unused`: a few µs per memory, and that way it also covers what arrives via
         // sync or a backup. It never shows the secret, only what it looks like.
-        if !is_dismissed(SECRET) {
-            let hs = secrets_of(m);
+        {
+            let hs = if is_dismissed(SECRET) { Vec::new() } else { secrets_of(m) };
             if !hs.is_empty() {
                 r.push(make_notice(m, SECRET, None, format!("looks like a secret: {}; redact it", crate::secrets::summary(&hs))));
             } else if let Some(found) = in_history.get(&m.id)
                 && !is_dismissed(HISTORY_SECRET)
             {
-                // Only when the text is clean: «Redact» on a live secret already cleans the history too.
+                // Only when the text is clean or was said to be fine: «Redact» on a live secret already cleans the history too.
                 r.push(make_notice(m, HISTORY_SECRET, None, history_detail(found)));
             }
         }

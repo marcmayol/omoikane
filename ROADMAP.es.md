@@ -21,7 +21,6 @@ Huecos conocidos, sin orden fijo:
 
 - Una carpeta sin remoto de git que ya se sincronizó por el repositorio general antes de entrar en el espacio de un cliente conserva su clave de siempre, así que dos carpetas con el mismo nombre en dos clientes siguen pausándose la una a la otra en ese caso (se resuelve con `omoi projects keep`). Las que entran en un espacio antes de salir del equipo ya llevan el espacio en la clave desde la 1.9.0.
 - Mientras un equipo siga en una versión anterior a la 1.9.0, la misma carpeta de un cliente puede quedar como dos proyectos (`omoi projects merge` los junta).
-- Una comprobación antes de exportar algo para compartirlo: decir qué memorias llevan lo que parece un secreto o texto oculto. Hoy Revisar avisa de las dos cosas, pero la exportación no.
 - Saber si Grok Build pasa las variables de entorno de Omoikane a su servidor MCP. No está documentado ni probado.
 
 ## Más adelante, quizá
@@ -50,6 +49,7 @@ Decidido que no, con el motivo:
 
 | Versión | Fecha | Qué trajo |
 |---|---|---|
+| 1.24.0 | 2027-01-01 | `omoi export` dice qué memorias llevan lo que parece un secreto o texto oculto antes de que compartas la copia; el modelo de significado se prueba en la CI en los tres sistemas; las dependencias se revisan cada día por si tienen fallos de seguridad conocidos |
 | 1.23.1 | 2026-12-23 | Las claves sin forma propia (Twilio, Datadog, Cloudflare, Heroku, Algolia) se tapan cuando la frase, la línea de antes o el título las nombra |
 | 1.23.0 | 2026-12-23 | `forget` dice qué deja atrás (enlaces rotos, memorias que vuelven a valer, skills), antes o después de hacerlo; `omoi verify --protect on` impide que los agentes cambien las memorias que verificaste: lo que quieren cambiar espera como propuesta hasta que la aceptas o la rechazas |
 | 1.22.2 | 2026-12-21 | Omoikane entiende la evidencia aunque el agente la mande con otra forma (`type` por `kind`, texto suelto…) y, si no puede, dice qué falta; un `status` al que se le van añadiendo entradas enseña la última y no la más vieja, y uno demasiado largo pide que lo reescriban |

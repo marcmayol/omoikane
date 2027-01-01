@@ -56,6 +56,9 @@ pub struct Counts {
     pub projects: usize,
     /// Lines of a type this version doesn't know (from a newer omoi): they are skipped.
     pub unknown: usize,
+    /// When exporting without encryption: what to look at before sharing the copy.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<crate::sharing::Warning>,
     /// Memories with the verified-by-a-person stamp that come in without it (importing from an agent's
     /// shell). Doesn't count in `total`: they are memories of `memories` or `forgotten`.
     #[serde(skip_serializing_if = "is_zero")]
@@ -236,6 +239,8 @@ pub fn export(db: &Connection, db_path: &Path, scope: &Scope, encrypt: bool, out
     out.write_all(b"\n")?;
     let mut hash = Sha256::new();
     let mut count = Counts::default();
+    // Encrypted, only who has the key reads it: nothing to look at before sharing.
+    let mut checker = if encrypt { None } else { Some(crate::sharing::Checker::new(db)?) };
     // Each line, with the keys of the space `space` (see `Encryption::for_space`).
     let mut write = |l: &Line, space: Option<&str>, out: &mut dyn Write| -> Result<()> {
         let text = serde_json::to_string(l)?;
@@ -243,6 +248,9 @@ pub fn export(db: &Connection, db_path: &Path, scope: &Scope, encrypt: bool, out
         hash.update(b"\n");
         out.write_all(encryption.encrypt(space, &text)?.as_bytes())?;
         out.write_all(b"\n")?;
+        if let Some(c) = &mut checker {
+            c.line(serde_json::to_value(l)?, text.len());
+        }
         Ok(())
     };
     // Without `--all` (a project or a space), of the trash, the forget marks and the verdicts only what
@@ -343,6 +351,7 @@ pub fn export(db: &Connection, db_path: &Path, scope: &Scope, encrypt: bool, out
     let end = serde_json::to_string(&Line::End { count: count.total(), sha256, sig })?;
     out.write_all(encryption.encrypt(None, &end)?.as_bytes())?;
     out.write_all(b"\n")?;
+    count.warnings = checker.map(crate::sharing::Checker::finish).unwrap_or_default();
     Ok(count)
 }
 

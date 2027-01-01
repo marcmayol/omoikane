@@ -75,6 +75,9 @@ pub struct ExportCount {
     pub deleted: usize,
     /// The overview concepts, one per group.
     pub hubs: usize,
+    /// What to look at before sharing it (1.24).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<crate::sharing::Warning>,
 }
 
 /// "3 memories", "1 memory".
@@ -187,6 +190,7 @@ pub fn export(db: &Connection, dir: &Path, what: ExportScope) -> Result<ExportCo
 
     let title_of: HashMap<&str, &str> = all_memories.iter().map(|m| (m.id.as_str(), m.title.as_str())).collect();
     let mut c = ExportCount { memories: all_memories.len(), ..ExportCount::default() };
+    let mut checker = crate::sharing::Checker::new(db)?;
     let mut written: BTreeSet<PathBuf> = BTreeSet::new();
     // What goes in each index: folder → its subfolders and its concepts.
     let mut folders: BTreeMap<String, FolderIndex> = BTreeMap::new();
@@ -208,6 +212,7 @@ pub fn export(db: &Connection, dir: &Path, what: ExportScope) -> Result<ExportCo
         let text = render_concept(m, r, &group_of(m).title, data.get(&m.id), &rel, &description, &footer, key.as_deref());
         let file = dir.join(format!("{r}.md"));
         write_if_changed(dir, &file, &text, Some(&mut c))?;
+        checker.okf(m, data.get(&m.id))?;
         written.insert(file);
         // Into its folder's index, and each folder into the one above.
         let (parent, name) = r.rsplit_once('/').unwrap_or(("", r));
@@ -304,6 +309,7 @@ pub fn export(db: &Connection, dir: &Path, what: ExportScope) -> Result<ExportCo
     written.insert(p);
 
     c.deleted = prune(dir, &written)?;
+    c.warnings = checker.finish();
     Ok(c)
 }
 

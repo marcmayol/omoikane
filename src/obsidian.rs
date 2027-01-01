@@ -45,6 +45,9 @@ pub struct ExportCount {
     pub hubs: usize,
     /// Notes edited in Obsidian not yet imported: they are neither overwritten nor deleted.
     pub kept: usize,
+    /// What to look at before sharing it (1.24).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<crate::sharing::Warning>,
 }
 
 /// What gets exported: the personal and global ones, or a space without the global ones.
@@ -88,7 +91,10 @@ fn export_with(db: &Connection, vault: &Path, what: ExportScope, overwrite: &BTr
 
     let mut written: BTreeSet<PathBuf> = BTreeSet::new();
     let mut c = ExportCount { memories: p.notes.len(), kept: kept.len(), ..ExportCount::default() };
+    let mut checker = crate::sharing::Checker::new(db)?;
     for n in &p.notes {
+        // Also the ones left as they are: what was in the memory is most likely in the note.
+        checker.obsidian(&n.m, &n.project, &tags_of(&n.m));
         let path = root.join(&n.rel);
         if !kept.contains(&path) {
             write_if_changed(vault, &path, &signed(&n.text, &n.rel, &n.m, &scope, &sign_key), &mut c)?;
@@ -104,6 +110,7 @@ fn export_with(db: &Connection, vault: &Path, what: ExportScope, overwrite: &BTr
     written.extend(kept);
     c.deleted = clean_up(&root, &written)?;
     configure_graph(vault)?;
+    c.warnings = checker.finish();
     Ok(c)
 }
 
@@ -112,6 +119,8 @@ struct Render {
     m: Memory,
     /// Its path inside `<vault>/omoikane/`.
     rel: PathBuf,
+    /// The name of its project, as written in the note.
+    project: String,
     text: String,
 }
 
@@ -218,7 +227,7 @@ fn prepare(db: &Connection, what: ExportScope) -> Result<Prepared> {
         let g = group(m);
         let rel = Path::new(&g.folder).join(format!("{}.md", note_names[&m.id]));
         let text = render_note(m, &g, &note_names, &targets, &file_notes, &superseded_by, &supersedes, &contradicts);
-        notes.push(Render { m: m.clone(), rel, text });
+        notes.push(Render { m: m.clone(), rel, project: g.title.clone(), text });
         groups.entry(g.folder.to_lowercase()).or_insert(g);
     }
     let mut hubs = Vec::new();
@@ -336,13 +345,7 @@ fn render_note(
 ) -> String {
     let q = |s: &str| serde_json::to_string(s).unwrap_or_default();
     let list = |v: &[String]| format!("[{}]", v.iter().map(|s| q(s)).collect::<Vec<_>>().join(", "));
-    let mut tags = vec![m.kind.as_str().to_string()];
-    for t in &m.tags {
-        let e = tag(t);
-        if !e.is_empty() && !tags.contains(&e) {
-            tags.push(e);
-        }
-    }
+    let tags = tags_of(m);
     let mut s = String::from("---\n");
     s += &format!("omoikane: {}\n", q(&m.id));
     s += &format!("kind: {}\n", m.kind.as_str());
@@ -413,6 +416,18 @@ fn render_note(
         )
     );
     s
+}
+
+/// The tags of its note: its kind and its own, as Obsidian takes them.
+fn tags_of(m: &Memory) -> Vec<String> {
+    let mut tags = vec![m.kind.as_str().to_string()];
+    for t in &m.tags {
+        let e = tag(t);
+        if !e.is_empty() && !tags.contains(&e) {
+            tags.push(e);
+        }
+    }
+    tags
 }
 
 /// An Obsidian tag: no spaces or symbols (only letters, digits, `_`, `-` and `/`), and not digits only.

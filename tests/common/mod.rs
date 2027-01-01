@@ -43,6 +43,18 @@ impl AsRef<std::ffi::OsStr> for TempDir {
     }
 }
 
+/// The EmbeddingGemma folder (`OMOIKANE_SEMANTIC_MODEL`), or `None` to skip. With
+/// `OMOIKANE_REQUIRE_MODEL=1`, as in CI, missing it is a failure: a test that skips looks the same as one
+/// that passes.
+#[allow(dead_code)]
+pub fn semantic_model() -> Option<PathBuf> {
+    let model = std::env::var_os("OMOIKANE_SEMANTIC_MODEL").filter(|m| !m.is_empty()).map(PathBuf::from);
+    if std::env::var("OMOIKANE_REQUIRE_MODEL").as_deref() == Ok("1") {
+        assert!(model.as_ref().is_some_and(|m| m.is_dir()), "OMOIKANE_REQUIRE_MODEL=1 and OMOIKANE_SEMANTIC_MODEL is not a folder: {model:?}");
+    }
+    model
+}
+
 /// A free 127.0.0.1 port for a test's `omoi serve`: the one the system gives when asked for 0. A
 /// fixed one per pid (`7600 + pid % 300`) clashed with another `cargo test` running at the same time, like those of other
 /// branches in parallel (on Windows pids are multiples of 4: `pid % 300` only gives 75 ports): the test

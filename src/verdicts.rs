@@ -141,7 +141,7 @@ pub fn set(db: &Connection, memory_id: &str, other_id: &str, relation: &str, rea
     for h in pair_stamps.iter().filter(|h| crate::clock::is_from_future(h)) {
         db.execute("DELETE FROM verdict WHERE hlc = ?1 AND ((memory_id = ?2 AND other_id = ?3) OR (memory_id = ?3 AND other_id = ?2))", params![h, id, other])?;
     }
-    let last: String = db.query_row("SELECT COALESCE(max(content_hlc), '') FROM memory WHERE id IN (?1, ?2)", params![id, other], |row| row.get(0))?;
+    let last: String = db.query_row("SELECT COALESCE(max(CASE ?3 WHEN 'ok:history_secret' THEN hlc ELSE content_hlc END), '') FROM memory WHERE id IN (?1, ?2)", params![id, other, relation], |row| row.get(0))?;
     let last = match newest_of_pair(db, &id, &other)? {
         Some(v) if crate::clock::is_after(&v, &last) => v,
         _ => last,
@@ -275,11 +275,12 @@ pub fn last_in_chain(db: &Connection, id: &str) -> Result<Option<(String, usize)
 }
 
 /// The single-memory `ok:<warning>`s: (memory, warning) → when. With `current_only`, only those that
-/// still hold (the memory hasn't changed since).
+/// still hold (the memory hasn't changed since: its text or, for what is said of its history and data,
+/// anything, since new data doesn't move the stamp of the text).
 pub fn oks(db: &Connection, current_only: bool) -> Result<HashMap<(String, String), String>> {
     let mut q = db.prepare(
         "SELECT v.memory_id, substr(v.relation, 4), v.at FROM verdict v JOIN memory m ON m.id = v.memory_id
-         WHERE v.other_id = '' AND v.relation LIKE 'ok:%' AND (?1 = 0 OR m.content_hlc <= v.hlc)",
+         WHERE v.other_id = '' AND v.relation LIKE 'ok:%' AND (?1 = 0 OR CASE v.relation WHEN 'ok:history_secret' THEN m.hlc ELSE m.content_hlc END <= v.hlc)",
     )?;
     let rows: Vec<(String, String, String)> = q.query_map([current_only], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
     Ok(rows.into_iter().map(|(id, warning, at)| ((id, warning), at)).collect())

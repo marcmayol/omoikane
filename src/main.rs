@@ -1109,6 +1109,13 @@ fn content_of(content: Option<String>, title: &str, has_data: bool) -> Result<St
     text_or_stdin(content)
 }
 
+/// What an export carries that should be looked at before sharing it.
+fn say_before_sharing(warnings: &[omoikane::sharing::Warning]) {
+    if let Some(s) = omoikane::sharing::message(warnings) {
+        eprintln!("{s}");
+    }
+}
+
 /// `omoi export --okf`: apart from `run` so as not to enlarge its stack frame.
 fn export_okf(c: &Common, folder: &Path, space: Option<String>) -> Result<()> {
     let db = open_db(c)?;
@@ -1120,6 +1127,7 @@ fn export_okf(c: &Common, folder: &Path, space: Option<String>) -> Result<()> {
     if c.json {
         return json(&n);
     }
+    say_before_sharing(&n.warnings);
     eprintln!(
         "{}",
         tr!(
@@ -2239,7 +2247,9 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                 None => omoikane::obsidian::ExportScope::Personal,
             };
             let json_output = c.json;
-            let report = |n: &omoikane::obsidian::ExportCount| {
+            // With --watch, only when it changes.
+            let mut said = Vec::new();
+            let mut report = |n: &omoikane::obsidian::ExportCount| {
                 if json_output {
                     println!("{}", serde_json::to_string(n).unwrap_or_default());
                 } else {
@@ -2268,6 +2278,10 @@ fn run(c: &Common, command: Commands) -> Result<()> {
                             )
                         );
                     }
+                    if n.warnings != said {
+                        say_before_sharing(&n.warnings);
+                        said = n.warnings.clone();
+                    }
                 }
             };
             if watch {
@@ -2292,6 +2306,7 @@ fn run(c: &Common, command: Commands) -> Result<()> {
             let n = omoikane::backup::export(&db, &path, &scope, encrypt, &mut output)?;
             output.flush()?;
             eprintln!("{}", tr!("{} memories exported (with {} forget marks, {} verdicts and {} in the trash)", "{} memorias exportadas (con {} marcas de olvido, {} veredictos y {} en la papelera)", n.memories, n.tombstones, n.verdicts, n.forgotten));
+            say_before_sharing(&n.warnings);
             Ok(())
         }
         Commands::Backup { list } => {

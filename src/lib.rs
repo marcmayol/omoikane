@@ -42,6 +42,7 @@ pub mod risk;
 pub mod search;
 pub mod secrets;
 pub mod setup;
+pub mod sharing;
 pub mod skill;
 pub mod sync;
 pub mod tags;

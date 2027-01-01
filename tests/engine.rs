@@ -17,7 +17,7 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
 
 /// The compact-format folder (converted into a temporary one if what is there is sentence-transformers).
 fn compact(dir: &std::path::Path) -> Option<PathBuf> {
-    let model = PathBuf::from(std::env::var_os("OMOIKANE_SEMANTIC_MODEL").filter(|m| !m.is_empty())?);
+    let model = common::semantic_model()?;
     std::fs::create_dir_all(dir).unwrap();
     let dest = dir.join("compacto");
     if omoikane::gemma::is_compact(&model) {

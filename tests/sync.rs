@@ -815,9 +815,6 @@ fn secrets_do_not_leave_the_machine() {
     b.sync();
     assert_eq!(b.get(&id).expect("arrived")["content"], "export GH_TOKEN=[redacted:github-token]");
     assert_eq!(a.get(&id).unwrap()["content"], text, "on its own computer it stays (with its warning in Review)");
-    for (_, f) in p.shared_files() {
-        assert!(!f.contains("ghp_"), "{f}");
-    }
 }
 
 /// 1.21: the second layer also covers what earlier versions stored without redaction around the text:

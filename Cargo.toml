@@ -1,8 +1,8 @@
 [package]
 name = "omoikane"
-version = "1.23.1"
+version = "1.24.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.94"
 license = "MIT"
 description = "Eternal memory, alive and lightning fast, for AI coding agents. One Rust binary, one SQLite file, automatic recall."
 repository = "https://github.com/marcmayol/omoikane"

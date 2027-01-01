@@ -2720,6 +2720,13 @@ fn redact_json_under(v: serde_json::Value, key: Option<&str>, on: bool, redacted
     }
 }
 
+/// The kinds of what looks like a secret in `v`, which is under `key`. Nothing is changed.
+pub(crate) fn secrets_in_json(key: &str, v: &serde_json::Value) -> Vec<&'static str> {
+    let mut found = Vec::new();
+    redact_json_under(v.clone(), Some(key), true, &mut found);
+    found
+}
+
 /// A memory in JSON for programs, with its data (`data`) if it has any.
 pub fn with_data(db: &Connection, ms: Vec<Memory>) -> Result<Vec<serde_json::Value>> {
     let data = data_of(db, &ms.iter().map(|m| m.id.as_str()).collect::<Vec<_>>())?;

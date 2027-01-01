@@ -21,7 +21,6 @@ Known gaps, in no fixed order:
 
 - A folder without a git remote that was already synced through the general repository before going into a client's space keeps its old key, so two folders with the same name at two clients still pause each other in that case (`omoi projects keep` settles it). Folders that go into a space before leaving the computer carry the space in their key since 1.9.0.
 - While a computer is still on a version before 1.9.0, the same client folder can show up as two projects (`omoi projects merge` joins them).
-- A check before an export you are going to share: say which memories hold what looks like a secret or hidden text. Today Review warns about both, but the export doesn't.
 - Whether Grok Build passes Omoikane's environment variables on to its MCP server. It isn't documented and hasn't been tested.
 
 ## Later, maybe
@@ -50,6 +49,7 @@ Decided against, with the reason:
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.24.0 | 2027-01-01 | `omoi export` says which memories hold what looks like a secret or hidden text before you share the copy; the meaning model is tested in CI on the three systems; dependencies checked for known vulnerabilities every day |
 | 1.23.1 | 2026-12-23 | Keys with no shape of their own (Twilio, Datadog, Cloudflare, Heroku, Algolia) are redacted when the sentence, the line before or the title names them |
 | 1.23.0 | 2026-12-23 | `forget` says what it leaves behind (broken links, memories that hold again, skills), before or after doing it; `omoi verify --protect on` keeps agents from changing the memories you verified: what they want to change waits as a proposal you accept or reject |
 | 1.22.2 | 2026-12-21 | Evidence is understood in the shapes agents really send (`type` for `kind`, plain text…), and an error says what is missing; a `status` kept by adding entries shows the latest one instead of the oldest, and one that is too long asks to be rewritten |

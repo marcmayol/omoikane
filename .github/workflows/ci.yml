@@ -62,6 +62,15 @@ jobs:
       - run: cargo build --release --locked --all-targets
       - run: cargo clippy --release --locked --all-targets -- -D warnings
       - run: cargo test --release --locked -- --nocapture
+      # The meaning model (448 MB) as `omoi` installs it. Without it these two tests skip their part with
+      # the model; OMOIKANE_REQUIRE_MODEL makes that a failure. Not cached: the Rust caches already fill
+      # the 10 GB GitHub gives.
+      - name: Test with the meaning model
+        run: |
+          export OMOIKANE_DB="$RUNNER_TEMP/meaning.db" OMOIKANE_MODELS="$RUNNER_TEMP/meaning-models"
+          ./target/release/omoi model install --semantic
+          OMOIKANE_REQUIRE_MODEL=1 OMOIKANE_SEMANTIC_MODEL="$OMOIKANE_MODELS/embeddinggemma-300m" \
+            cargo test --release --locked --test engine --test meaning -- --nocapture
       - name: Smoke-test the binary
         run: |
           export OMOIKANE_DB="$RUNNER_TEMP/smoke.db"
