@@ -49,6 +49,7 @@ Decidido que no, con el motivo:
 
 | Versión | Fecha | Qué trajo |
 |---|---|---|
+| 1.24.1 | 2027-01-02 | Una memoria olvidada con datos muy anidados ya no falta en la copia de `omoi export` y se puede restaurar; menos ejecuciones repetidas y fallidas en la CI |
 | 1.24.0 | 2027-01-01 | `omoi export` dice qué memorias llevan lo que parece un secreto o texto oculto antes de que compartas la copia; el modelo de significado se prueba en la CI en los tres sistemas; las dependencias se revisan cada día por si tienen fallos de seguridad conocidos |
 | 1.23.1 | 2026-12-23 | Las claves sin forma propia (Twilio, Datadog, Cloudflare, Heroku, Algolia) se tapan cuando la frase, la línea de antes o el título las nombra |
 | 1.23.0 | 2026-12-23 | `forget` dice qué deja atrás (enlaces rotos, memorias que vuelven a valer, skills), antes o después de hacerlo; `omoi verify --protect on` impide que los agentes cambien las memorias que verificaste: lo que quieren cambiar espera como propuesta hasta que la aceptas o la rechazas |

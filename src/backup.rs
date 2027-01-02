@@ -263,6 +263,9 @@ pub fn export(db: &Connection, db_path: &Path, scope: &Scope, encrypt: bool, out
         let mut rows = q.query([])?;
         while let Some(row) = rows.next()? {
             let (id, text): (String, String) = (row.get(0)?, row.get(1)?);
+            // One that can't be read stops the export, like its history below: leaving it out would lose it
+            // without saying so.
+            ensure!(sync::from_trash_json(&text).is_some(), tr!("{id} can't be read from the trash, so the copy would be incomplete", "{id} no se entiende en la papelera, así que la copia quedaría incompleta"));
             if everything || trash_in_scope(db, scope, &text)? {
                 in_trash.insert(id.clone());
             }
@@ -455,7 +458,7 @@ fn read(db_path: &Path, path: &Path, mut f: impl FnMut(Line) -> Result<()>) -> R
             count.unknown += 1;
             continue;
         }
-        let x: Line = serde_json::from_str(&plain).with_context(|| tr!("line {} can't be read", "la línea {} no se entiende", i + 2))?;
+        let x: Line = sync::from_stored(&plain).with_context(|| tr!("line {} can't be read", "la línea {} no se entiende", i + 2))?;
         if let Line::End { count, sha256, sig } = x {
             end = Some((count, sha256, sig));
             break;

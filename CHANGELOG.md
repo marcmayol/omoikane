@@ -4,6 +4,21 @@ What changes in each version of Omoikane. The release workflow publishes the sec
 
 How it works is in [docs/](docs/).
 
+## 1.24.1 (2027-01-02)
+
+### Fixed
+- A memory with data nested 126 levels deep, once forgotten, was missing from the `omoi export` copy without a word, and `omoi restore` refused to bring it back. With 127 levels its data stopped being read while still live. Both are now read, exported and restored whole.
+- If something in the trash can't be read, `omoi export` stops and says which memory it is, instead of leaving it out of the copy silently.
+
+### Changed
+- A memory's data can have up to 100 levels of nesting; deeper is refused when saving. Until now 127 were accepted, more than could be read back.
+
+### Tests
+- The CI no longer runs the same commit two or three times (branch, pull request and tag), nor when only text changes. Macs are used for `master`, releases and pull requests from forks, and a run that failed only because GitHub had no free Mac is run again by itself.
+
+### Compatibility
+- Schema 10, unchanged. The export and sync formats don't change. Only a copy, or a sync line, that carries data of 126 or 127 levels needs 1.24.1 to be read whole: an earlier version refuses that copy and skips that line.
+
 ## 1.24.0 (2027-01-01)
 
 ### Added

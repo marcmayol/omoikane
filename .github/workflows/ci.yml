@@ -2,7 +2,11 @@ name: ci
 
 on:
   push:
+    branches: ["**"]
+    # Only text changed: nothing here to build or test.
+    paths-ignore: ["*.md", "docs/**"]
   pull_request:
+    paths-ignore: ["*.md", "docs/**"]
 
 # Read-only token: these jobs only read the repository and public Releases.
 permissions:
@@ -10,10 +14,14 @@ permissions:
 
 jobs:
   test:
+    # A branch of this repository already runs on its push: the pull request would repeat it.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # GitHub has few Macs and a job that gets none fails: other branches go without it. master, what
+        # gets published and pull requests from forks always have it.
+        os: ${{ fromJSON((github.ref == 'refs/heads/master' || github.ref_type == 'tag' || github.event_name == 'pull_request') && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -86,6 +94,8 @@ jobs:
   # Neither needs a login, so the job carries no secrets. The CLI version is pinned:
   # bump it on purpose, after the tests pass with the new one locally.
   plugin:
+    # A branch of this repository already runs on its push: the pull request would repeat it.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     # Windows too: the plugin downloads and runs omoi there with its own paths and tools.
     strategy:
       fail-fast: false

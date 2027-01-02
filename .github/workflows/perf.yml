@@ -8,7 +8,10 @@ name: perf
 on:
   push:
     branches: ["**"]
+    # Only text changed: nothing here to build or test.
+    paths-ignore: ["*.md", "docs/**"]
   pull_request:
+    paths-ignore: ["*.md", "docs/**"]
   workflow_call:
 
 # Read-only token: these jobs only read the repository and public Releases.
@@ -17,6 +20,8 @@ permissions:
 
 jobs:
   perf:
+    # A branch of this repository already runs on its push: the pull request would repeat it.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     # A single one: it compares two binaries on the same machine, and Linux is the least noisy runner.
     runs-on: ubuntu-latest
     env:
@@ -37,5 +42,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # The version, through gh (with the job's token; without it the API has a shared per-IP limit).
-          v=$(gh release view --repo marcmayol/omoikane --json tagName --jq .tagName)
+          for i in 1 2 3; do
+            v=$(gh release view --repo marcmayol/omoikane --json tagName --jq .tagName) && break
+            [ "$i" = 3 ] && exit 1
+            sleep 20
+          done
           cargo run --release --locked --example performance -- --against "${v#v}"

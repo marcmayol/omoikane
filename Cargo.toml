@@ -1,6 +1,6 @@
 [package]
 name = "omoikane"
-version = "1.24.0"
+version = "1.24.1"
 edition = "2024"
 rust-version = "1.94"
 license = "MIT"
@@ -38,7 +38,7 @@ safetensors = "0.5.3"
 rusqlite = { version = "0.41.0", features = ["bundled"] }
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_json = { version = "1.0.154", features = ["preserve_order", "unbounded_depth"] }
 sqlite-vec = "0.1.9"
 tokenizers = { version = "0.21.4", default-features = false, features = ["fancy-regex"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "io-std"] }

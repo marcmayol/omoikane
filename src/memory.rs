@@ -1409,7 +1409,7 @@ fn trim_provenance(tx: &Transaction, id: &str) -> Result<()> {
     if !extra.contains(crate::provenance::KEY) {
         return Ok(());
     }
-    let mut o: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&extra).unwrap_or_default();
+    let mut o: serde_json::Map<String, serde_json::Value> = crate::sync::from_stored(&extra).unwrap_or_default();
     let tags: Vec<String> = serde_json::from_str(&tags).unwrap_or_default();
     if crate::provenance::trim_extra(&mut o, project_id, &tags) {
         tx.execute("UPDATE memory SET extra = ?2 WHERE id = ?1", params![id, serde_json::to_string(&o)?])?;
@@ -1567,7 +1567,7 @@ pub fn redact(db: &mut Connection, id: &str, model: Option<&Model>) -> Result<Me
     // Its data, review reason and evidence (`extra`), which no version keeps: cleaned in place, with a
     // new stamp so sync carries the clean copy (like `set_data`).
     let extra: String = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [&id], |f| f.get(0))?;
-    if let Ok(serde_json::Value::Object(mut o)) = serde_json::from_str::<serde_json::Value>(&extra) {
+    if let Ok(serde_json::Value::Object(mut o)) = crate::sync::from_stored::<serde_json::Value>(&extra) {
         let fe = redact_extra(&mut o);
         if !fe.is_empty() {
             let hlc = crate::clock::stamp_after(&tx, &hlc_of(&tx, &id)?)?;
@@ -1699,7 +1699,7 @@ pub fn trash(db: &Connection) -> Result<Vec<Forgotten>> {
     let v = q
         .query_map([], |f| {
             let m: String = f.get(1)?;
-            let m: Memory = serde_json::from_str(&m).unwrap_or_default();
+            let m: Memory = crate::sync::from_stored(&m).unwrap_or_default();
             Ok(Forgotten { id: f.get(0)?, title: m.title, kind: m.kind, project: m.project, space: m.space, by: f.get(2)?, deleted_at: f.get(3)? })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -2446,6 +2446,9 @@ pub fn with_tags(db: &Connection, scope: &Scope, wanted_tags: &[String], kind: O
 pub const DATA: &str = "data";
 /// Maximum size of the data, in JSON.
 pub const DATA_MAX: usize = 64 * 1024;
+/// Maximum nesting of the data. serde_json reads up to 127 levels, and the data travels inside others
+/// (the memory, the trash, the line): deeper, what was written could not be read back.
+pub const DATA_DEPTH_MAX: usize = 100;
 
 /// The data of some memories (those that have any).
 pub fn data_of(db: &Connection, ids: &[&str]) -> Result<std::collections::HashMap<String, serde_json::Value>> {
@@ -2453,7 +2456,7 @@ pub fn data_of(db: &Connection, ids: &[&str]) -> Result<std::collections::HashMa
     let mut q = db.prepare("SELECT extra FROM memory WHERE id = ?1")?;
     for id in ids {
         if let Some(t) = q.query_row([id], |f| f.get::<_, String>(0)).optional()?
-            && let Ok(serde_json::Value::Object(mut o)) = serde_json::from_str::<serde_json::Value>(&t)
+            && let Ok(serde_json::Value::Object(mut o)) = crate::sync::from_stored::<serde_json::Value>(&t)
             && let Some(d) = o.remove(DATA)
         {
             r.insert(id.to_string(), d);
@@ -2462,10 +2465,14 @@ pub fn data_of(db: &Connection, ids: &[&str]) -> Result<std::collections::HashMa
     Ok(r)
 }
 
-/// Reads data that comes as text (`--data '{…}'`): valid JSON and at most [`DATA_MAX`].
+/// Reads data that comes as text (`--data '{…}'`): valid JSON and at most [`DATA_MAX`] and
+/// [`DATA_DEPTH_MAX`].
 pub fn data_from_text(t: &str) -> Result<serde_json::Value> {
     ensure!(t.len() <= DATA_MAX, tr!("data over {DATA_MAX} bytes", "datos de más de {DATA_MAX} bytes"));
-    serde_json::from_str(t).map_err(|e| anyhow!(tr!("data is not valid JSON: {e}", "los datos no son JSON válido: {e}")))
+    let d = serde_json::from_str(t).map_err(|e| anyhow!(tr!("data is not valid JSON: {e}", "los datos no son JSON válido: {e}")))?;
+    // Here, before the memory it goes to is created.
+    check_data(&d)?;
+    Ok(d)
 }
 
 /// Sets (or removes, with `None` or `null`) a memory's data. Changes its stamp and its date, so
@@ -2488,13 +2495,25 @@ pub(crate) fn put_data_in(tx: &Transaction, id: &str, data: Option<serde_json::V
 }
 
 /// The data as stored: without `null`, with whatever looks like a secret masked (records the kinds
-/// in `redacted_kinds`) and at most [`DATA_MAX`].
+/// in `redacted_kinds`) and at most [`DATA_MAX`] and [`DATA_DEPTH_MAX`].
 pub(crate) fn ready_data(data: Option<serde_json::Value>, redacted_kinds: &mut Vec<&'static str>) -> Result<Option<serde_json::Value>> {
+    if let Some(d) = &data {
+        ensure!(depth(d) <= DATA_DEPTH_MAX, tr!("data nested over {DATA_DEPTH_MAX} levels", "datos anidados a más de {DATA_DEPTH_MAX} niveles"));
+    }
     let data = data.filter(|d| !d.is_null()).map(|d| redact_json(d, redacted_kinds));
     if let Some(d) = &data {
         ensure!(serde_json::to_string(d)?.len() <= DATA_MAX, tr!("data over {DATA_MAX} bytes", "datos de más de {DATA_MAX} bytes"));
     }
     Ok(data)
+}
+
+/// How many arrays and objects there are one inside another.
+fn depth(v: &serde_json::Value) -> usize {
+    match v {
+        serde_json::Value::Array(a) => 1 + a.iter().map(depth).max().unwrap_or(0),
+        serde_json::Value::Object(o) => 1 + o.values().map(depth).max().unwrap_or(0),
+        _ => 0,
+    }
 }
 
 /// Whether [`set_data`] would accept this data (after masking whatever looks like a secret), without writing:
@@ -2507,7 +2526,7 @@ pub(crate) fn check_data(data: &serde_json::Value) -> Result<()> {
 /// had that same data (and then it touches nothing).
 fn set_data_in(tx: &Transaction, id: &str, data: Option<serde_json::Value>) -> Result<bool> {
     let extra: String = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [id], |f| f.get(0))?;
-    let mut o: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&extra).unwrap_or_default();
+    let mut o: serde_json::Map<String, serde_json::Value> = crate::sync::from_stored(&extra).unwrap_or_default();
     if o.get(DATA) == data.as_ref() {
         return Ok(false);
     }
@@ -2554,7 +2573,7 @@ pub fn set_review_reason(db: &mut Connection, id: &str, reason: &str) -> Result<
 pub(crate) fn set_review_reason_in(tx: &Transaction, id: &str, reason: &str) -> Result<bool> {
     let Some(reason) = clean_review_reason(reason) else { return Ok(false) };
     let extra: String = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [id], |f| f.get(0))?;
-    let mut o: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&extra).unwrap_or_default();
+    let mut o: serde_json::Map<String, serde_json::Value> = crate::sync::from_stored(&extra).unwrap_or_default();
     if o.get(REVIEW_REASON_KEY).and_then(|v| v.as_str()) == Some(reason.as_str()) {
         return Ok(false);
     }
@@ -2580,7 +2599,7 @@ pub fn set_validity(db: &mut Connection, id: &str, from: Option<&str>, until: Op
 /// change it in a protected memory.
 pub(crate) fn set_validity_in(tx: &Transaction, id: &str, from: Option<&str>, until: Option<&str>, actor: Actor) -> Result<(Option<crate::validity::Validity>, bool)> {
     let extra: String = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [id], |f| f.get(0))?;
-    let mut o: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&extra).unwrap_or_default();
+    let mut o: serde_json::Map<String, serde_json::Value> = crate::sync::from_stored(&extra).unwrap_or_default();
     let before = o.get(crate::validity::KEY).and_then(|v| crate::validity::from_column(Some(&v.to_string())));
     let after = crate::validity::changed(before.as_ref(), from, until)?;
     if after == before {
@@ -2610,7 +2629,7 @@ pub fn add_evidence(db: &mut Connection, id: &str, new_ones: &[crate::evidence::
 /// [`add_evidence`] inside an already open transaction (the caller commits), with the full id.
 pub(crate) fn add_evidence_in(tx: &Transaction, id: &str, new_ones: &[crate::evidence::Evidence]) -> Result<bool> {
     let extra: String = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [id], |f| f.get(0))?;
-    let mut o: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&extra).unwrap_or_default();
+    let mut o: serde_json::Map<String, serde_json::Value> = crate::sync::from_stored(&extra).unwrap_or_default();
     if !crate::evidence::add(&mut o, new_ones) {
         return Ok(false);
     }

@@ -620,3 +620,48 @@ fn pruning_only_touches_the_daily_copies() {
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
     assert!(name.starts_with("omoikane-20") && name != "omoikane-2020-01-01.db" && path.exists(), "today's copy: {list}");
 }
+
+/// 1.24.1: until 1.24.0 data could be saved so deep that, once in the trash, it could not be read: the
+/// memory was missing from the copy without a word, and `restore` refused it. That data is now read, and
+/// new data that deep is not accepted.
+#[test]
+fn very_nested_data_is_not_lost_in_the_trash() {
+    let e = Env::new("anidado");
+    let nested = |n: usize| format!("{}1{}", "{\"a\":".repeat(n), "}".repeat(n));
+    for n in [126, 127] {
+        let (db, db2) = (format!("o{n}.db"), format!("o{n}b.db"));
+        let id = e.id(&db, "fact", "Perfil de la factoría", "Con datos muy anidados.");
+        // As 1.24.0 left it: this version doesn't accept it.
+        let extra = format!("{{\"data\":{}}}", nested(n));
+        rusqlite::Connection::open(e.file(&db)).unwrap().execute("UPDATE memory SET extra = ?2 WHERE id = ?1", [&id, &extra]).unwrap();
+        let has_data = |db: &str| {
+            let got: String = rusqlite::Connection::open(e.file(db)).unwrap().query_row("SELECT extra FROM memory WHERE id = ?1", [&id], |f| f.get(0)).unwrap();
+            assert!(got.contains(&nested(n)), "{n} levels, {db}: {got}");
+        };
+        // Live, it goes in the copy with its data.
+        assert!(e.ok(&db, &["export", "--all"]).contains(&nested(n)), "{n} levels, live");
+        e.ok(&db, &["forget", &id, "--yes"]);
+        assert!(e.ok(&db, &["trash"]).contains("Perfil de la factoría"), "{n} levels: the trash doesn't show its title");
+        let copy = e.ok(&db, &["export", "--all"]);
+        assert!(copy.contains("\"type\":\"forgotten\"") && copy.contains(&nested(n)), "{n} levels: missing from the copy: {copy}");
+        e.ok(&db, &["restore", &id]);
+        has_data(&db);
+        let f = e.file(&format!("copia{n}.jsonl"));
+        std::fs::write(&f, &copy).unwrap();
+        e.ok(&db2, &["import", f.to_str().unwrap()]);
+        e.ok(&db2, &["restore", &id]);
+        has_data(&db2);
+    }
+
+    e.ok("o.db", &["remember", "-k", "fact", "-t", "Cien niveles", "--data", &nested(100), "Entra."]);
+    let o = e.omoi("o.db", &["remember", "-k", "fact", "-t", "Ciento uno", "--data", &nested(101), "No entra."], None);
+    assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("100 levels"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!e.ok("o.db", &["export", "--all"]).contains("Ciento uno"), "a refused one leaves no memory behind");
+
+    // What can't be read at all stops the copy instead of being left out.
+    let id = e.id("o.db", "fact", "Papelera rota", "Su copia se estropea.");
+    e.ok("o.db", &["forget", &id, "--yes"]);
+    rusqlite::Connection::open(e.file("o.db")).unwrap().execute("UPDATE forgotten SET memory = '{' WHERE id = ?1", [&id]).unwrap();
+    let o = e.omoi("o.db", &["export", "--all"], None);
+    assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains(&id), "{}", String::from_utf8_lossy(&o.stderr));
+}

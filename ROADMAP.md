@@ -49,6 +49,7 @@ Decided against, with the reason:
 
 | Version | Date | What it brought |
 |---|---|---|
+| 1.24.1 | 2027-01-02 | A forgotten memory with very deeply nested data is no longer missing from the `omoi export` copy, and can be restored; fewer repeated and failed CI runs |
 | 1.24.0 | 2027-01-01 | `omoi export` says which memories hold what looks like a secret or hidden text before you share the copy; the meaning model is tested in CI on the three systems; dependencies checked for known vulnerabilities every day |
 | 1.23.1 | 2026-12-23 | Keys with no shape of their own (Twilio, Datadog, Cloudflare, Heroku, Algolia) are redacted when the sentence, the line before or the title names them |
 | 1.23.0 | 2026-12-23 | `forget` says what it leaves behind (broken links, memories that hold again, skills), before or after doing it; `omoi verify --protect on` keeps agents from changing the memories you verified: what they want to change waits as a proposal you accept or reject |

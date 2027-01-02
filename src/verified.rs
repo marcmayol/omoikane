@@ -171,7 +171,7 @@ fn forget_recorded(db: &Connection, remove: impl Fn(&[u8]) -> bool) -> Result<us
         q.query_map([], |f| Ok((f.get(0)?, f.get(1)?)))?.collect::<rusqlite::Result<_>>()?
     };
     for (id, extra) in rows {
-        let Some(v) = serde_json::from_str::<serde_json::Value>(&extra).ok().and_then(|mut e| e.get_mut(VERIFIED_KEY).map(serde_json::Value::take)) else { continue };
+        let Some(v) = crate::sync::from_stored::<serde_json::Value>(&extra).ok().and_then(|mut e| e.get_mut(VERIFIED_KEY).map(serde_json::Value::take)) else { continue };
         if is_own_seal(&l, &id, &v) {
             continue;
         }
@@ -268,7 +268,7 @@ pub fn after_key_change(db: &Connection) -> Result<(usize, usize)> {
     let tx = db.unchecked_transaction()?;
     let seal_of = |id: &str| -> Result<Option<(serde_json::Value, Seal)>> {
         let extra: Option<String> = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [id], |f| f.get(0)).optional()?;
-        let v = extra.and_then(|e| serde_json::from_str::<serde_json::Value>(&e).ok()).and_then(|mut e| e.get_mut(VERIFIED_KEY).map(serde_json::Value::take));
+        let v = extra.and_then(|e| crate::sync::from_stored::<serde_json::Value>(&e).ok()).and_then(|mut e| e.get_mut(VERIFIED_KEY).map(serde_json::Value::take));
         Ok(v.and_then(|v| serde_json::from_value::<Seal>(v.clone()).ok().map(|s| (v, s))))
     };
     // Other-person marks that no longer apply: their signature holds with the current keys.
@@ -535,7 +535,7 @@ pub fn unverify(db: &mut Connection, id: &str) -> Result<bool> {
     let had = set_seal(&tx, id, None)?;
     if had {
         let extra: String = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [id], |f| f.get(0))?;
-        let mut o: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&extra).unwrap_or_default();
+        let mut o: serde_json::Map<String, serde_json::Value> = crate::sync::from_stored(&extra).unwrap_or_default();
         let now: String = tx.query_row(&format!("SELECT {NOW}"), [], |f| f.get(0))?;
         o.insert(UNVERIFIED_AT_KEY.into(), now.into());
         tx.execute("UPDATE memory SET extra = ?2 WHERE id = ?1", params![id, serde_json::to_string(&o)?])?;
@@ -549,14 +549,14 @@ pub(crate) fn unverified_at(db: &Connection, id: &str) -> Result<Option<String>>
     let extra: Option<String> = db.query_row("SELECT extra FROM memory WHERE id = ?1", [id], |f| f.get(0)).optional()?;
     Ok(extra
         .filter(|e| e.contains(UNVERIFIED_AT_KEY))
-        .and_then(|e| serde_json::from_str::<serde_json::Value>(&e).ok())
+        .and_then(|e| crate::sync::from_stored::<serde_json::Value>(&e).ok())
         .and_then(|v| v.get(UNVERIFIED_AT_KEY).and_then(|x| x.as_str()).map(str::to_string)))
 }
 
 /// Puts or removes the seal with a new timestamp. `false` if there was nothing to remove.
 fn set_seal(tx: &Connection, id: &str, seal: Option<serde_json::Value>) -> Result<bool> {
     let extra: String = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [id], |f| f.get(0))?;
-    let mut o: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&extra).unwrap_or_default();
+    let mut o: serde_json::Map<String, serde_json::Value> = crate::sync::from_stored(&extra).unwrap_or_default();
     let changed = match seal {
         Some(s) => {
             o.insert(VERIFIED_KEY.into(), s);
@@ -580,7 +580,7 @@ fn set_seal(tx: &Connection, id: &str, seal: Option<serde_json::Value>) -> Resul
 pub(crate) fn remove_on_change(tx: &Transaction, id: &str, before: &Memory) -> Result<Option<Verified>> {
     let extra: Option<String> = tx.query_row("SELECT extra FROM memory WHERE id = ?1", [id], |f| f.get(0)).optional()?;
     let Some(extra) = extra.filter(|e| e.contains("\"verified\"")) else { return Ok(None) };
-    let mut o: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&extra).unwrap_or_default();
+    let mut o: serde_json::Map<String, serde_json::Value> = crate::sync::from_stored(&extra).unwrap_or_default();
     if o.remove(VERIFIED_KEY).is_none() {
         return Ok(None);
     }

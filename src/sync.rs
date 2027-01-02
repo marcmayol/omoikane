@@ -627,7 +627,7 @@ fn only_unknown(mut extra: Extra, known_fields: &[&str]) -> Extra {
 
 /// `extra` from the JSON stored in the database (`'{}'` or anything not understood: empty).
 pub(crate) fn extra_from(text: &str) -> Extra {
-    serde_json::from_str(text).unwrap_or_default()
+    from_stored(text).unwrap_or_default()
 }
 
 /// `extra` as stored in the database.
@@ -787,10 +787,43 @@ pub(crate) fn to_trash_json(m: &Memory, extra: &Extra, line_extra: &Extra) -> Re
     Ok(v.to_string())
 }
 
+/// Reads JSON Omoikane wrote, also when it is nested deeper than serde_json accepts: until 1.24.0 data of 126
+/// or 127 levels could be saved, and wrapped in the trash or in a line it goes over its limit of 127.
+pub(crate) fn from_stored<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
+    /// Above the deepest thing that could be written (127 and its wrappings), and far from filling the stack.
+    const MAX: usize = 140;
+    let e = match serde_json::from_str(text) {
+        Ok(v) => return Ok(v),
+        Err(e) => e,
+    };
+    let (mut depth, mut deepest, mut in_string, mut escaped) = (0usize, 0usize, false, false);
+    for b in text.bytes() {
+        match b {
+            _ if escaped => escaped = false,
+            b'\\' if in_string => escaped = true,
+            b'"' => in_string = !in_string,
+            b'{' | b'[' if !in_string => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b'}' | b']' if !in_string => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    if !(128..=MAX).contains(&deepest) {
+        return Err(e);
+    }
+    let mut d = serde_json::Deserializer::from_str(text);
+    d.disable_recursion_limit();
+    let v = T::deserialize(&mut d)?;
+    d.end()?;
+    Ok(v)
+}
+
 /// What `forgotten.memory` stores: the memory and its unknown fields (the memory's and the
 /// line's). `None` if it isn't understood.
 pub(crate) fn from_trash_json(text: &str) -> Option<(Memory, Extra, Extra)> {
-    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let v: serde_json::Value = from_stored(text).ok()?;
     let object = |k: &str| v.get(k).and_then(|x| x.as_object()).cloned().unwrap_or_default();
     let (extra, line_extra) = (object(TRASH_EXTRA), object(TRASH_LINE_EXTRA));
     Some((serde_json::from_value(v).ok()?, extra, line_extra))
@@ -2594,7 +2627,7 @@ fn import(db: &mut Connection, clone_dir: &Path, files: &[PathBuf], config: &Con
                 *r.bad_by_file.entry(rel_path.clone()).or_default() += 1;
                 continue;
             };
-            let x = match serde_json::from_str::<Line>(&plain) {
+            let x = match from_stored::<Line>(&plain) {
                 Ok(x) => x,
                 // A line type from a newer version: counted separately, to ask for an
                 // update, and it will be reread then.

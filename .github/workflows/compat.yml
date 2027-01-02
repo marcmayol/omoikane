@@ -8,7 +8,10 @@ on:
   # On branches; on a tag, release.yml runs it before publishing.
   push:
     branches: ["**"]
+    # Only text changed: nothing here to build or test.
+    paths-ignore: ["*.md", "docs/**"]
   pull_request:
+    paths-ignore: ["*.md", "docs/**"]
   workflow_call:
 
 # Read-only token: these jobs only read the repository and public Releases.
@@ -17,21 +20,14 @@ permissions:
 
 jobs:
   compat:
+    # A branch of this repository already runs on its push: the pull request would repeat it.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # The checksums are pinned: they are the v1.0.0 Release's (its signed SHA256SUMS). If anyone
-          # changed the Release's files, this would fail.
-          - os: ubuntu-latest
-            package: omoi-x86_64-unknown-linux-gnu.tar.gz
-            sha256: 307044e710693951125d11857ed0c4eed656b650819877002a33c2f93fcc1f99
-          - os: windows-latest
-            package: omoi-x86_64-pc-windows-msvc.zip
-            sha256: 33d7b1606d8093a6aa8e6004b15d5a32f61f9bb375ca8b2e9448ca57c57ea929
-          - os: macos-latest
-            package: omoi-aarch64-apple-darwin.tar.gz
-            sha256: 9793111b8fdf0e9755e20a7542437ba47cb5027ed4d6fc5386427ee35813e100
+        # GitHub has few Macs and a job that gets none fails: other branches go without it. master, what
+        # gets published and pull requests from forks always have it.
+        os: ${{ fromJSON((github.ref == 'refs/heads/master' || github.ref_type == 'tag' || github.event_name == 'pull_request') && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -49,20 +45,27 @@ jobs:
 
       - name: Download omoi 1.0.0
         run: |
+          # The checksums are pinned: they are the v1.0.0 Release's (its signed SHA256SUMS). If anyone
+          # changed the Release's files, this would fail.
+          case "$RUNNER_OS" in
+            Linux) package=omoi-x86_64-unknown-linux-gnu.tar.gz; sha256=307044e710693951125d11857ed0c4eed656b650819877002a33c2f93fcc1f99 ;;
+            Windows) package=omoi-x86_64-pc-windows-msvc.zip; sha256=33d7b1606d8093a6aa8e6004b15d5a32f61f9bb375ca8b2e9448ca57c57ea929 ;;
+            macOS) package=omoi-aarch64-apple-darwin.tar.gz; sha256=9793111b8fdf0e9755e20a7542437ba47cb5027ed4d6fc5386427ee35813e100 ;;
+          esac
           d="$RUNNER_TEMP/omoi-1.0.0"
           mkdir -p "$d/bin"
           cd "$d"
           base=https://github.com/marcmayol/omoikane/releases/download/v1.0.0
-          curl -sSfL --retry 3 -o "${{ matrix.package }}" "$base/${{ matrix.package }}"
+          curl -sSfL --retry 3 -o "$package" "$base/$package"
           curl -sSfL --retry 3 -o SHA256SUMS "$base/SHA256SUMS"
           sha256of() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
-          actual=$(sha256of "${{ matrix.package }}")
+          actual=$(sha256of "$package")
           # The file's checksum, against the pinned one and against the Release's SHA256SUMS.
-          test "$actual" = "${{ matrix.sha256 }}" || { echo "SHA-256 mismatch: $actual"; exit 1; }
-          grep -qx "$actual  ${{ matrix.package }}" SHA256SUMS || { echo "does not match SHA256SUMS"; exit 1; }
-          case "${{ matrix.package }}" in
-            *.zip) 7z x -y -obin "${{ matrix.package }}" >/dev/null; bin="$d/bin/omoi.exe" ;;
-            *) tar -xzf "${{ matrix.package }}" -C bin; bin="$d/bin/omoi" ;;
+          test "$actual" = "$sha256" || { echo "SHA-256 mismatch: $actual"; exit 1; }
+          grep -qx "$actual  $package" SHA256SUMS || { echo "does not match SHA256SUMS"; exit 1; }
+          case "$package" in
+            *.zip) 7z x -y -obin "$package" >/dev/null; bin="$d/bin/omoi.exe" ;;
+            *) tar -xzf "$package" -C bin; bin="$d/bin/omoi" ;;
           esac
           "$bin" --version | grep -x "omoi 1.0.0" >/dev/null
           echo "OMOIKANE_COMPAT_BIN=$bin" >> "$GITHUB_ENV"

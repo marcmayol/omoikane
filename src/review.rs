@@ -1633,7 +1633,7 @@ pub fn history_secrets(db: &Connection) -> Result<BTreeMap<String, Vec<HistoryFi
     }
     let mut found: BTreeMap<String, Vec<HistoryFinding>> = BTreeMap::new();
     let mut extra_of = |id: &str, extra: &str| {
-        if let Ok(serde_json::Value::Object(mut o)) = serde_json::from_str::<serde_json::Value>(extra) {
+        if let Ok(serde_json::Value::Object(mut o)) = crate::sync::from_stored::<serde_json::Value>(extra) {
             for (place, kind) in crate::memory::redact_extra(&mut o) {
                 found.entry(id.to_string()).or_default().push((place.into(), kind.into()));
             }
